@@ -31,3 +31,26 @@ Use `.claude/skills/` for the same workspace-level skills when using Claude.
 - Keep root docs client-neutral unless a selected-client section explicitly says
   otherwise.
 - Do not add a client target outside the generated `apps/` layout.
+
+## Planning and engineering workflow
+
+Matt Pocock's skills, pinned in `skills-lock.json`, cover how work is planned,
+recorded and built:
+
+- `setup-matt-pocock-skills`: run once to configure the issue tracker, triage
+  labels and domain docs.
+- `wayfinder`: plan work too big for one session as a map of decision tickets.
+- `grill-with-docs`, `grilling`, `grill-me`: stress-test a plan.
+  `grill-with-docs` and `domain-modeling` record terms in `GLOSSARY.md` and
+  decisions as ADRs.
+- `to-spec`, `to-tickets`, `triage`: turn a plan into a spec and tracer-bullet
+  tickets, and move them through triage.
+- `implement`, `tdd`, `code-review`, `codebase-design`, `pr`: build a ticket
+  test-first, review it, and write the pull request.
+- `prototype`, `research`: answer a design question with a throwaway prototype
+  or a cited research note.
+- `ask-matt`: which of these fits the situation.
+
+`CONTEXT.md` and `CONTEXT-MAP.md` hold this project's engineering rules, not a domain glossary;
+the glossary is `GLOSSARY.md`. If `setup-matt-pocock-skills` offers to rename
+them to `GLOSSARY`, decline.

@@ -130,6 +130,13 @@ agent routers, and a root lockfile; platform skills stay in each app. Next, Go,
 Rust, Android/Kotlin, Swift/SwiftUI, and the egui component skills are scoped to
 the generated app, not to the smokeforge CLI repo.
 
+Every template that ships skills (each app template and the `monorepo` root) also
+ships Matt Pocock's planning and engineering skills (`wayfinder`,
+`grill-with-docs`, `to-spec`, `to-tickets`, `triage`, `implement` and the rest),
+copied from one pinned commit of
+[mattpocock/skills](https://github.com/mattpocock/skills) and recorded in each
+`skills-lock.json`.
+
 ## Release format
 
 Registry releases publish:

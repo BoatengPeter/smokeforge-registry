@@ -12,6 +12,10 @@ Read [AGENTS.md](AGENTS.md), [CONTEXT.md](CONTEXT.md), and
 - `.claude/skills/workspace-orchestration/SKILL.md`
 - `.claude/skills/api-contract/SKILL.md`
 - `.claude/skills/cross-client-testing/SKILL.md`
+- Matt Pocock's planning and engineering skills under `.claude/skills/`
+  (`wayfinder`, `grill-with-docs`, `to-spec`, `to-tickets`, `triage`,
+  `implement` and the rest): see "Planning and engineering workflow" in
+  `AGENTS.md`.
 
 ## Rules
 

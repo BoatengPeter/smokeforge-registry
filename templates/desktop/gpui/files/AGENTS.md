@@ -61,3 +61,25 @@ Before writing or changing any GPUI code or UI, you **MUST** invoke and read bot
 
 Do not start implementation until both are loaded and their Coding Guides and Design Guides have been read. If context is lost, reload both. Also invoke the matching Rust skills when changing async, patterns, tests, or review-sensitive code.
 
+## Planning and engineering workflow
+
+Matt Pocock's skills, pinned in `skills-lock.json`, cover how work is planned,
+recorded and built:
+
+- `setup-matt-pocock-skills`: run once to configure the issue tracker, triage
+  labels and domain docs.
+- `wayfinder`: plan work too big for one session as a map of decision tickets.
+- `grill-with-docs`, `grilling`, `grill-me`: stress-test a plan.
+  `grill-with-docs` and `domain-modeling` record terms in `GLOSSARY.md` and
+  decisions as ADRs.
+- `to-spec`, `to-tickets`, `triage`: turn a plan into a spec and tracer-bullet
+  tickets, and move them through triage.
+- `implement`, `tdd`, `code-review`, `codebase-design`, `pr`: build a ticket
+  test-first, review it, and write the pull request.
+- `prototype`, `research`: answer a design question with a throwaway prototype
+  or a cited research note.
+- `ask-matt`: which of these fits the situation.
+
+`CONTEXT.md` holds this project's engineering rules, not a domain glossary;
+the glossary is `GLOSSARY.md`. If `setup-matt-pocock-skills` offers to rename
+it to `GLOSSARY`, decline.

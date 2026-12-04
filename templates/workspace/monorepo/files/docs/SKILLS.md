@@ -6,6 +6,12 @@ Root skills cover workspace-wide work only:
   load app-local skills.
 - `api-contract`: auth, error, DTO, and environment consistency across clients.
 - `cross-client-testing`: verification matrix and failure triage.
+- Matt Pocock's planning and engineering skills (`setup-matt-pocock-skills`,
+  `wayfinder`, `grill-with-docs`, `grilling`, `grill-me`, `domain-modeling`,
+  `to-spec`, `to-tickets`, `triage`, `implement`, `tdd`, `code-review`,
+  `codebase-design`, `pr`, `prototype`, `research`, `ask-matt`): how work is
+  planned, recorded and built across the workspace. See `AGENTS.md`. Each app
+  ships the same set, so an app keeps them when it's used on its own.
 
 Platform skills live under each app:
 
