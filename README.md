@@ -115,8 +115,8 @@ tests/                                 # contract/build matrix
 - Tailwind 4, Jest, Zod, Pino.
 - Metadata API, OpenGraph image, sitemap, robots.
 - Overlays: Postgres/Drizzle, Better Auth/RHF, Zustand, TanStack Query,
-  API JWT BFF, Playwright E2E, PostHog, Docker, CI. CI runs E2E only when the E2E overlay is
-  present.
+  API JWT BFF, Playwright E2E, PostHog, Docker, CI. `ci` requires `testing:e2e` on Next.js and
+  Electron (manifest `stackRequires`), so CI always runs Playwright there.
 - Required overlays are auto-added; removal is guarded unless `--cascade`.
 
 Full stack and version details: [STACKS.md](https://github.com/BoatengPeter/smokeforge/blob/main/STACKS.md).

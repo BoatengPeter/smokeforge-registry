@@ -20,6 +20,11 @@ all-client shape, API + desktop without web, client-only, and API-only. It check
 root agent files, skills, docs, Make targets, CI jobs, and selected-only app
 references.
 
+`verify-feature-requirements.sh` checks per-stack feature requirements: `ci`
+adds `testing:e2e` (and `playwright.config.ts`) on Next.js and Electron, and
+leaves Go and egui projects without it. It needs a CLI that understands
+`stackRequires` (0.3.11+).
+
 All scripts require `SMOKEFORGE_BIN` pointing to a built smokeforge binary.
 The Rust script also requires `cargo` and a Rust toolchain.
 

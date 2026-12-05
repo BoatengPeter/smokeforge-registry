@@ -1,4 +1,5 @@
 schemaVersion: 1
+minCliVersion: 0.3.11
 name: smokeforge-registry
 kinds:
   backend:
@@ -182,6 +183,9 @@ features:
           desktop/electron: overlays/desktop/electron/ci/github
           desktop/egui: overlays/desktop/egui/ci/github
           desktop/gpui: overlays/desktop/gpui/ci/github
+        stackRequires:
+          next: [testing:e2e]
+          desktop/electron: [testing:e2e]
   - id: database
     name: Database
     kinds: [backend, frontend]
