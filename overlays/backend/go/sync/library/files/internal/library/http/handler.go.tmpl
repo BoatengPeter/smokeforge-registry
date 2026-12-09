@@ -1,3 +1,4 @@
+// Package http exposes the Library resource and change feed over Gin.
 package http
 
 import (
@@ -17,16 +18,19 @@ import (
 	"go.uber.org/zap"
 )
 
+// Handler serves the authenticated /api/v1/library routes.
 type Handler struct {
 	service  *library.Service
 	verifier auth.TokenVerifier
 	logger   *zap.Logger
 }
 
+// NewHandler returns a Handler that authenticates requests with verifier.
 func NewHandler(service *library.Service, verifier auth.TokenVerifier, logger *zap.Logger) *Handler {
 	return &Handler{service: service, verifier: verifier, logger: logger}
 }
 
+// RegisterRoutes mounts the Library routes on router.
 func (h *Handler) RegisterRoutes(router gin.IRouter) {
 	group := router.Group("/api/v1/library", authhttp.RequireAuth(h.verifier))
 	group.GET("/snapshot", h.snapshot)
@@ -43,11 +47,13 @@ func (h *Handler) snapshot(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
+
 	snapshot, err := h.service.Snapshot(c.Request.Context(), identity.UserID)
 	if err != nil {
 		response.WriteInternalError(c, h.logger, err)
 		return
 	}
+
 	response.OK(c, snapshot)
 }
 
@@ -57,13 +63,16 @@ func (h *Handler) changes(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
+
 	cursor, _ := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "200"))
+
 	changes, err := h.service.Changes(c.Request.Context(), identity.UserID, cursor, limit)
 	if err != nil {
 		response.WriteInternalError(c, h.logger, err)
 		return
 	}
+
 	response.OK(c, changes)
 }
 
@@ -73,16 +82,19 @@ func (h *Handler) get(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
+
 	itemID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		response.WriteNotFound(c, "The requested resource does not exist.")
 		return
 	}
+
 	item, err := h.service.Get(c.Request.Context(), identity.UserID, itemID)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
+
 	response.OK(c, item)
 }
 
@@ -92,11 +104,13 @@ func (h *Handler) create(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
+
 	raw, err := c.GetRawData()
 	if err != nil {
 		response.WriteError(c, response.NewError(http.StatusBadRequest, "invalid_request", "Invalid request", "The request body could not be read."))
 		return
 	}
+
 	var input struct {
 		ID          uuid.UUID `json:"id"`
 		Title       string    `json:"title"`
@@ -108,6 +122,7 @@ func (h *Handler) create(c *gin.Context) {
 		response.WriteError(c, response.NewError(http.StatusUnprocessableEntity, "validation_failed", "Validation failed", "The item is invalid."))
 		return
 	}
+
 	result, err := h.service.Create(c.Request.Context(), identity.UserID, library.CreateInput{
 		ID: input.ID, Title: strings.TrimSpace(input.Title), Description: input.Description, Status: input.Status, Tags: input.Tags,
 	}, c.GetHeader("Idempotency-Key"), library.RequestHash(c.Request.Method, c.Request.URL.Path, raw))
@@ -115,6 +130,7 @@ func (h *Handler) create(c *gin.Context) {
 		h.writeServiceError(c, err)
 		return
 	}
+
 	h.writeResult(c, result)
 }
 
@@ -124,17 +140,21 @@ func (h *Handler) update(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
-	itemID, err := uuid.Parse(c.Param("id"))
+
+	itemID, idErr := uuid.Parse(c.Param("id"))
 	version, versionErr := parseVersion(c.GetHeader("If-Match"))
-	if err != nil || versionErr != nil {
+
+	if idErr != nil || versionErr != nil {
 		response.WriteError(c, response.NewError(http.StatusPreconditionRequired, "version_required", "Version required", "Send a valid If-Match version."))
 		return
 	}
+
 	raw, err := c.GetRawData()
 	if err != nil {
 		response.WriteError(c, response.NewError(http.StatusBadRequest, "invalid_request", "Invalid request", "The request body could not be read."))
 		return
 	}
+
 	var input struct {
 		Title       string   `json:"title"`
 		Description string   `json:"description"`
@@ -145,6 +165,7 @@ func (h *Handler) update(c *gin.Context) {
 		response.WriteError(c, response.NewError(http.StatusUnprocessableEntity, "validation_failed", "Validation failed", "The item is invalid."))
 		return
 	}
+
 	result, err := h.service.Update(c.Request.Context(), identity.UserID, itemID, version, library.UpdateInput{
 		Title: strings.TrimSpace(input.Title), Description: input.Description, Status: input.Status, Tags: input.Tags,
 	}, c.GetHeader("Idempotency-Key"), library.RequestHash(c.Request.Method, c.Request.URL.Path, raw))
@@ -152,6 +173,7 @@ func (h *Handler) update(c *gin.Context) {
 		h.writeServiceError(c, err)
 		return
 	}
+
 	h.writeResult(c, result)
 }
 
@@ -161,17 +183,21 @@ func (h *Handler) delete(c *gin.Context) {
 		response.WriteUnauthorized(c, "A valid access token is required.")
 		return
 	}
-	itemID, err := uuid.Parse(c.Param("id"))
+
+	itemID, idErr := uuid.Parse(c.Param("id"))
 	version, versionErr := parseVersion(c.GetHeader("If-Match"))
-	if err != nil || versionErr != nil {
+
+	if idErr != nil || versionErr != nil {
 		response.WriteError(c, response.NewError(http.StatusPreconditionRequired, "version_required", "Version required", "Send a valid If-Match version."))
 		return
 	}
+
 	result, err := h.service.Delete(c.Request.Context(), identity.UserID, itemID, version, c.GetHeader("Idempotency-Key"), library.RequestHash(c.Request.Method, c.Request.URL.Path, nil))
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
+
 	h.writeResult(c, result)
 }
 
@@ -179,6 +205,7 @@ func (h *Handler) writeResult(c *gin.Context, result library.Result) {
 	if result.Replayed {
 		c.Header("Idempotent-Replayed", "true")
 	}
+
 	c.Data(result.Status, "application/json; charset=utf-8", result.Body)
 }
 
@@ -203,17 +230,21 @@ func validInput(title, status string, tags []string) bool {
 	if strings.TrimSpace(title) == "" || len(title) > 160 {
 		return false
 	}
+
 	if status != "draft" && status != "active" && status != "archived" {
 		return false
 	}
+
 	if len(tags) > 12 {
 		return false
 	}
+
 	for _, tag := range tags {
 		if strings.TrimSpace(tag) == "" || len(tag) > 32 {
 			return false
 		}
 	}
+
 	return true
 }
 

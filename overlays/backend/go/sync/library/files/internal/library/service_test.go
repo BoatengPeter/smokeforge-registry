@@ -23,10 +23,12 @@ func TestRequestHashDeterministic(t *testing.T) {
 			t.Parallel()
 
 			first := RequestHash(tt.method, tt.path, tt.body)
+
 			second := RequestHash(tt.method, tt.path, tt.body)
 			if first != second {
 				t.Fatalf("hash changed: %q != %q", first, second)
 			}
+
 			if len(first) != 64 {
 				t.Fatalf("hash length = %d, want 64", len(first))
 			}

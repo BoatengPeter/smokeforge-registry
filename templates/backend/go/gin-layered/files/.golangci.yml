@@ -101,6 +101,13 @@ linters:
       - api\.gen\.go$
       - models\.gen\.go$
       - db\.gen\.go$
+    rules:
+      # The composition root is assembled by overlay anchors: every feature
+      # adds its own setup block to run(), so its size tracks the feature set.
+      - path: cmd/api/main\.go$
+        linters:
+          - gocyclo
+          - funlen
 
   settings:
     dupl:
@@ -136,5 +143,7 @@ formatters:
       - third_party$
       - builtin$
       - examples$
-      # The composition root is managed by overlay import anchors.
+      # The composition roots are managed by overlay import anchors.
       - 'cmd/api/main\.go$'
+      - 'cmd/worker/main\.go$'
+      - 'cmd/scheduler/main\.go$'

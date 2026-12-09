@@ -11,6 +11,14 @@ if [[ -z "$CLI_BIN" || ! -x "$CLI_BIN" ]]; then
   exit 1
 fi
 
+# Generated projects run `golangci-lint run ./...` in `make ci`; keep them clean
+# against their own .golangci.yml with the version their CI pins.
+GOLANGCI_LINT="${GOLANGCI_LINT_BIN:-golangci-lint}"
+if ! command -v "$GOLANGCI_LINT" >/dev/null 2>&1; then
+  echo "golangci-lint v2.11.0 is required (set GOLANGCI_LINT_BIN to override)" >&2
+  exit 1
+fi
+
 stacks=(
   go/gin-flat
   go/gin-layered
@@ -58,6 +66,8 @@ if missing:
     sys.exit(1)
 PY
   (cd "$project" && GOWORK=off make install && GOWORK=off go test ./... && GOWORK=off go vet ./... && GOWORK=off go build ./...)
+  echo "  golangci-lint (generated .golangci.yml)"
+  (cd "$project" && GOWORK=off "$GOLANGCI_LINT" run ./...)
   assert_auth_boundaries "$project"
 }
 
@@ -114,6 +124,7 @@ for stack in "${stacks[@]}"; do
     --feature search:meilisearch \
     --feature search-sync:rabbitmq \
     --feature pagination \
+    --feature sync:library \
     --feature docker \
     --feature ci:github \
     --var "module_path=example.com/verify/$slug/full" \
