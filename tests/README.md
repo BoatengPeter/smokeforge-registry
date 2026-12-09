@@ -1,7 +1,8 @@
 # Registry verification
 
 `verify-templates.sh` builds generated Go projects from this registry and
-validates them.
+validates them, including `golangci-lint run ./...` against each project's own
+`.golangci.yml` (requires golangci-lint v2.11.0, the version generated CI pins).
 
 `verify-rust-templates.sh` builds `rust/axum` with the base and `api` presets,
 runs rustfmt, clippy, tests, and the release build, and checks database, auth,
@@ -18,7 +19,14 @@ Simulator. It requires macOS, Xcode, XcodeGen, and `SMOKEFORGE_BIN`.
 `verify-workspace.sh` generates composable workspace projects, including the
 all-client shape, API + desktop without web, client-only, and API-only. It checks
 root agent files, skills, docs, Make targets, CI jobs, and selected-only app
-references.
+references. It also covers the `workspace/fullstack` and `workspace/mobile`
+roots, asserts that root CI renders exactly the selected targets' jobs, and
+runs `check-workflows.sh` on the generated workflows.
+
+`check-workflows.sh` rejects job-level `if:` conditions that call
+`hashFiles()` in any workflow template (GitHub refuses the whole workflow).
+Given project directories, it also runs actionlint on their rendered
+workflows; it needs `actionlint` on `PATH` or `ACTIONLINT_BIN`.
 
 `verify-feature-requirements.sh` checks per-stack feature requirements: `ci`
 adds `testing:e2e` (and `playwright.config.ts`) on Next.js and Electron, and

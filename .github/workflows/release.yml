@@ -11,7 +11,7 @@ jobs:
   registry:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package registry
         run: |
           set -euo pipefail
@@ -24,9 +24,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: >-
-            Registry release with the composable workspace root, iOS SwiftUI
-            and mobile composition, fullstack desktop, offline Library sync,
-            versioned idempotent APIs, and conflict/retry support.
+            Fixes: workspace, fullstack, and mobile root CI render jobs only for
+            the selected targets (no job-level hashFiles, which GitHub rejects);
+            workflow templates use Node 24 action majors (checkout v7,
+            pnpm/action-setup v6, setup-go v7, setup-node v7, setup-java v6,
+            setup-android v4, golangci-lint-action v9); the Go sync:library
+            overlay passes the generated golangci-lint config; generated docs
+            explain how the skills CLI rewrites skills-lock.json. Requires
+            smokeforge 0.3.12+.
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" \
