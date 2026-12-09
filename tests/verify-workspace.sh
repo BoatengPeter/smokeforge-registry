@@ -42,6 +42,27 @@ check_absent() {
   done
 }
 
+# `! grep` never fails under `set -e`, so negative checks go through refute.
+refute() {
+  if "$@"; then
+    echo "unexpected match: $*" >&2
+    exit 1
+  fi
+}
+
+# Root CI renders exactly the jobs for the selected targets.
+check_jobs() {
+  local workflow="$1/.github/workflows/ci.yml"
+  shift
+  local want actual
+  want="$(printf '%s\n' "$@" | sort | tr '\n' ' ')"
+  actual="$(awk '/^jobs:/ {in_jobs = 1; next} /^[^ ]/ {in_jobs = 0} in_jobs && /^  [a-z][a-z-]*:$/ {gsub(/[ :]/, ""); print}' "$workflow" | sort | tr '\n' ' ')"
+  if [[ "$actual" != "$want" ]]; then
+    echo "$workflow jobs = [$actual], want [$want]" >&2
+    exit 1
+  fi
+}
+
 check_make_target() {
   local project="$1"
   shift
@@ -77,6 +98,9 @@ for app in api web desktop android ios; do
   test -d "$all/apps/$app"
 done
 test -f "$all/.github/workflows/ci.yml"
+check_jobs "$all" api web electron android ios
+grep -q 'actions/setup-go@' "$all/.github/workflows/ci.yml"
+refute grep -q 'hashFiles' "$all/.github/workflows/ci.yml"
 grep -q 'apps/api/AGENTS.md' "$all/AGENTS.md"
 grep -q 'apps/web/AGENTS.md' "$all/AGENTS.md"
 grep -q 'apps/desktop/AGENTS.md' "$all/AGENTS.md"
@@ -98,10 +122,11 @@ desktop="$TMP/desktop"
   --no-input --no-git
 check_root "$desktop"
 check_absent "$desktop" web android ios
-grep -q 'rust-desktop:' "$desktop/.github/workflows/ci.yml"
-! grep -q 'web:' "$desktop/.github/workflows/ci.yml"
+check_jobs "$desktop" api rust-desktop
+grep -q 'dtolnay/rust-toolchain' "$desktop/.github/workflows/ci.yml"
+refute grep -q 'setup-go' "$desktop/.github/workflows/ci.yml"
 grep -q 'desktop-dev:' "$desktop/Makefile"
-! grep -q '^web-dev:' "$desktop/Makefile"
+refute grep -q '^web-dev:' "$desktop/Makefile"
 check_make_target "$desktop" api-dev desktop-dev
 
 echo "== workspace: client only, web + iOS"
@@ -119,9 +144,9 @@ client="$TMP/client"
   --no-input --no-git
 check_root "$client"
 check_absent "$client" api desktop android
-test -f "$client/.github/workflows/ci.yml"
-! grep -q 'apps/api/AGENTS.md' "$client/AGENTS.md"
-! grep -q 'api-dev:' "$client/Makefile"
+check_jobs "$client" web ios
+refute grep -q 'apps/api/AGENTS.md' "$client/AGENTS.md"
+refute grep -q 'api-dev:' "$client/Makefile"
 grep -q 'web-dev:' "$client/Makefile"
 grep -q 'mobile-build:' "$client/Makefile"
 check_make_target "$client" web-dev mobile-build
@@ -140,5 +165,64 @@ check_root "$api"
 check_absent "$api" web desktop android ios
 grep -q 'api-dev:' "$api/Makefile"
 check_make_target "$api" api-dev
+
+echo "== workspace: hexagonal API + web + Electron with sync, BFF, Docker, CI"
+shape="$TMP/shape"
+"$CLI_BIN" new "$shape" \
+  --registry "$ROOT" \
+  --kind workspace \
+  --backend go/gin-hexagonal \
+  --frontend next \
+  --desktop electron \
+  --feature database:postgres --feature auth:jwt --feature totp \
+  --feature pagination --feature auth:bff --feature auth:electron \
+  --feature sync:library --feature sync:library-client \
+  --feature storage:sqlite --feature data:tanstack-query \
+  --feature state:zustand --feature docker --feature ci:github \
+  --name "Verify Workspace Shape" \
+  --var module_path=example.com/shape \
+  --var package_manager=npm \
+  --var bundle_id=com.example.shape \
+  --var api_url=http://localhost:8080 \
+  --no-input --no-git
+check_root "$shape"
+check_jobs "$shape" api web electron
+refute grep -q 'pnpm/action-setup' "$shape/.github/workflows/ci.yml"
+
+echo "== fullstack root: API + web + Android, CI"
+fullstack="$TMP/fullstack"
+"$CLI_BIN" new "$fullstack" \
+  --registry "$ROOT" \
+  --kind fullstack --preset fullstack-api \
+  --backend go/gin-layered \
+  --frontend next \
+  --mobile android/compose \
+  --name "Verify Fullstack Android" \
+  --var module_path=example.com/fullstack \
+  --var package_manager=pnpm \
+  --var application_id=com.example.fullstack \
+  --var package_name=com.example.fullstack \
+  --var api_base_url=http://10.0.2.2:8080 \
+  --no-input --no-git
+check_jobs "$fullstack" api web mobile
+
+echo "== mobile root: Rust API + iOS, CI"
+mobile="$TMP/mobile"
+"$CLI_BIN" new "$mobile" \
+  --registry "$ROOT" \
+  --kind fullstack --preset mobile-api \
+  --backend rust/axum \
+  --mobile ios/swiftui \
+  --name "Verify Mobile iOS" \
+  --var crate_name=verify_mobile \
+  --var http_port=8080 \
+  --var package_manager=pnpm \
+  --var bundle_id=com.example.mobile \
+  --var ios_api_base_url=http://127.0.0.1:8080 \
+  --no-input --no-git
+check_jobs "$mobile" api ios
+
+echo "== workflow contract and actionlint"
+"$ROOT/tests/check-workflows.sh" "$all" "$desktop" "$client" "$shape" "$fullstack" "$mobile"
 
 echo "Workspace template checks passed."

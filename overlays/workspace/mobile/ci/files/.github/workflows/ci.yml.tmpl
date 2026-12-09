@@ -12,45 +12,45 @@ jobs:
   api:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - if: hashFiles('apps/api/go.mod') != ''
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: apps/api/go.mod
-          cache: false
-      - if: hashFiles('apps/api/Cargo.toml') != ''
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+{{- if eq .workspace_api "rust/axum"}}
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - if: hashFiles('apps/api/Cargo.toml') != ''
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/api
       - name: Install API dependencies
         run: make -C apps/api install
+      - name: Rust checks
+        run: make -C apps/api fmt-check clippy test build
+{{- else}}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/api/go.mod
+          cache: false
+      - name: Install API dependencies
+        run: make -C apps/api install
       - name: Go checks
-        if: hashFiles('apps/api/go.mod') != ''
         run: |
           cd apps/api
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -race ./...
           go build ./...
-      - name: Rust checks
-        if: hashFiles('apps/api/Cargo.toml') != ''
-        run: make -C apps/api fmt-check clippy test build
+{{- end}}
+{{- if .workspace_android}}
 
   android:
-    if: hashFiles('apps/android/settings.gradle.kts') != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
       - name: Accept Android SDK licenses
@@ -58,13 +58,14 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager "platforms;android-37.1" "build-tools;36.1.0"
       - run: make -C apps/android ci
+{{- end}}
+{{- if .workspace_ios}}
 
   ios:
-    if: hashFiles('apps/ios/project.yml') != ''
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install XcodeGen
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.48.0/xcodegen.zip
@@ -72,3 +73,4 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - run: make -C apps/ios ci
+{{- end}}
