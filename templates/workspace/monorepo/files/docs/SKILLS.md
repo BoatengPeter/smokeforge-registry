@@ -19,3 +19,21 @@ Platform skills live under each app:
 
 Do not copy app-specific skill payloads into the root. The root
 `skills-lock.json` records only workspace-level skills.
+
+## Adding or updating skills
+
+Install extra skills with the skills CLI from the directory that owns them (the
+root for workspace skills, `apps/<app>` for app skills), for example:
+
+```bash
+npx skills add mattpocock/skills -s <skill> -a claude-code --copy -y
+```
+
+The skills CLI rewrites `skills-lock.json` in its own format: it sorts keys,
+records local entries as `"source": "./smokeforge-registry"`, and adds
+`computedHash` to entries it installs. smokeforge does not read those fields,
+so this is safe. If a smokeforge overlay recorded `skills-lock.json` (for
+example the API's `cache:redis` or `queue:rabbitmq`), `smokeforge doctor`
+reports the file as drifted afterwards, and `smokeforge add` needs `--force`.
+Run `smokeforge add` before installing skills by hand, or commit the
+skills CLI change first and pass `--force`.

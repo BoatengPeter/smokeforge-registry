@@ -105,6 +105,10 @@ Base skills installed:
 
 `skills-lock.json` records sources and hashes. Update it with the skills CLI when
 changing installed skills; do not edit skill copies by hand.
+The skills CLI rewrites the file in its own format (sorted keys, `./`-prefixed
+local sources); smokeforge does not read those fields. When `cache:redis` or
+`queue:rabbitmq` recorded the file, `smokeforge doctor` then reports it as
+drifted and `smokeforge add` needs `--force`, so add smokeforge features first.
 
 ## Planning and engineering workflow
 
