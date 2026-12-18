@@ -58,10 +58,16 @@ Limits are counted per process. With more than one instance, select the
 
 - Set `APP_ENV=production`, and take secrets from the platform, never from a
   committed file.
-- Run migrations before the new version starts.
+- Run migrations before the new version starts. Any number of instances may run
+  them at once.
 
 ## 5. Backups
 
-If you host PostgreSQL yourself, arrange backups before the first real user and
-restore one to prove they work. A managed database needs its automatic backups
-turned on.
+If you host PostgreSQL yourself, select the `backup:wal-g` feature before the
+first real user, and follow `docs/runbooks/postgres-backup-and-restore.md`.
+
+> **Save the backup encryption key (`WALG_LIBSODIUM_KEY`) in two places off the
+> server.** Without it every backup is permanently unreadable.
+
+Then restore one backup to prove it works. A managed database needs its automatic
+backups turned on.

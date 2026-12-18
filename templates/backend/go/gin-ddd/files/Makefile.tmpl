@@ -17,6 +17,8 @@ LDFLAGS := -s -w \
 # smokeforge:anchor search-phony
 # smokeforge:anchor docker-phony
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install          Download and tidy Go modules"
 	@echo "make run              Run the API"

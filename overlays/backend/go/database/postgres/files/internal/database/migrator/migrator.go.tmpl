@@ -5,11 +5,20 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"io/fs"
 
 	"{{.module_path}}/internal/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
+)
+
+// A replica polls for the migration lock every lockPollSeconds and gives up
+// after lockAttempts, ten minutes in all.
+const (
+	lockPollSeconds = 1
+	lockAttempts    = 600
 )
 
 //go:embed migrations/*.sql
@@ -17,6 +26,17 @@ var migrations embed.FS
 
 // Up applies every pending migration embedded in the binary.
 func Up(ctx context.Context, cfg config.Config) error {
+	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return fmt.Errorf("open migrations: %w", err)
+	}
+
+	return up(ctx, cfg, files)
+}
+
+// up runs on its own connection, without the pool's statement and lock
+// timeouts, because an index build may legitimately take minutes.
+func up(ctx context.Context, cfg config.Config, files fs.FS) error {
 	connConfig, err := pgx.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("parse migration connection: %w", err)
@@ -25,21 +45,31 @@ func Up(ctx context.Context, cfg config.Config) error {
 	connConfig.ConnectTimeout = cfg.DatabaseConnectTimeout
 
 	db := stdlib.OpenDB(*connConfig)
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(cfg.DatabaseMaxConnLifetime)
 
 	defer func() {
 		_ = db.Close()
 	}()
 
-	goose.SetBaseFS(migrations)
-
-	if err := goose.SetDialect("postgres"); err != nil {
-		return fmt.Errorf("set migration dialect: %w", err)
+	// The locker polls pg_try_advisory_lock. A blocking wait would hold a
+	// transaction open, and CREATE INDEX CONCURRENTLY waits for every open
+	// transaction: a deadlock PostgreSQL cannot see.
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(lockPollSeconds, lockAttempts))
+	if err != nil {
+		return fmt.Errorf("create migration lock: %w", err)
 	}
 
-	if err := goose.UpContext(ctx, db, "migrations"); err != nil {
+	// A feature added later can bring a lower-numbered migration than the ones
+	// already applied; features never depend on a later number.
+	provider, err := goose.NewProvider(
+		goose.DialectPostgres, db, files,
+		goose.WithSessionLocker(locker),
+		goose.WithAllowOutofOrder(true),
+	)
+	if err != nil {
+		return fmt.Errorf("load migrations: %w", err)
+	}
+
+	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 

@@ -4,6 +4,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"{{.module_path}}/internal/config"
@@ -33,6 +34,11 @@ func New(ctx context.Context, cfg config.Config) (*DB, error) {
 	poolConfig.ConnConfig.ConnectTimeout = cfg.DatabaseConnectTimeout
 	poolConfig.ConnConfig.RuntimeParams["application_name"] = cfg.ServiceName
 
+	// A backstop for work that escaped its request context. Migrations use their
+	// own connection without these limits.
+	poolConfig.ConnConfig.RuntimeParams["statement_timeout"] = milliseconds(cfg.DatabaseStatementTimeout)
+	poolConfig.ConnConfig.RuntimeParams["lock_timeout"] = milliseconds(cfg.DatabaseLockTimeout)
+
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("create database pool: %w", err)
@@ -45,6 +51,10 @@ func New(ctx context.Context, cfg config.Config) (*DB, error) {
 	}
 
 	return &DB{pool: pool}, nil
+}
+
+func milliseconds(duration time.Duration) string {
+	return strconv.FormatInt(duration.Milliseconds(), 10)
 }
 
 func waitForDatabase(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) error {

@@ -1,0 +1,89 @@
+# PostgreSQL with continuous archiving, deployed apart from the application so
+# an application release never restarts the database. Copy .env.example to .env
+# in this directory, then: docker compose -f compose.db.yml up -d --build --wait
+name: ${DB_PROJECT:-postgres}
+
+x-walg: &walg
+  WALG_S3_PREFIX: ${WALG_S3_PREFIX:?set WALG_S3_PREFIX}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY}
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_ENDPOINT: ${AWS_ENDPOINT:-}
+  AWS_S3_FORCE_PATH_STYLE: ${AWS_S3_FORCE_PATH_STYLE:-true}
+  WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY:?set WALG_LIBSODIUM_KEY}
+  WALG_LIBSODIUM_KEY_TRANSFORM: hex
+  WALG_COMPRESSION_METHOD: brotli
+
+services:
+  db:
+    build: .
+    image: ${DB_IMAGE:-postgres-walg:17}
+    restart: unless-stopped
+    environment:
+      <<: *walg
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      # A failed push keeps the segment and retries. An unreachable bucket loses
+      # nothing, but the disk fills if it lasts.
+      - -c
+      - archive_command=wal-g wal-push %p
+      # At most a minute of commits exists only on this host.
+      - -c
+      - archive_timeout=60
+    volumes:
+      - data:/var/lib/postgresql/data
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  # A full backup at start and every night, keeping seven.
+  backup:
+    image: ${DB_IMAGE:-postgres-walg:17}
+    restart: unless-stopped
+    environment:
+      <<: *walg
+      PGDATA: /var/lib/postgresql/data
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - data:/var/lib/postgresql/data:ro
+    networks: [app]
+    init: true
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if wal-g backup-push "$$PGDATA" && wal-g delete retain FULL 7 --confirm; then
+            echo "base backup done: $$(date -u +%FT%TZ)"
+            sleep 86400
+          else
+            echo "base backup FAILED, retrying in 5 minutes: $$(date -u +%FT%TZ)" >&2
+            sleep 300
+          fi
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  data:
+    # A restore goes into a new volume; changing this name switches to it.
+    name: ${POSTGRES_VOLUME:-postgres-data}
+
+networks:
+  app:
+    external: true
+    name: ${APP_NETWORK:-app}

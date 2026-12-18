@@ -37,6 +37,10 @@ run_generated_checks() {
     echo "  generated .env must not export GIN_MODE to Gin" >&2
     return 1
   fi
+  if make -s -C "$project" help | grep -q 'smokeforge:'; then
+    echo "  make help prints template markers" >&2
+    return 1
+  fi
   for doc in docs/README.md docs/ARCHITECTURE.md docs/API.md; do
     if [[ ! -f "$project/$doc" ]]; then
       echo "  generated docs are missing: $doc" >&2
@@ -141,6 +145,7 @@ for stack in "${stacks[@]}"; do
     --feature search-sync:rabbitmq \
     --feature pagination \
     --feature sync:library \
+    --feature backup:wal-g \
     --feature docker \
     --feature ci:github \
     --var "module_path=example.com/verify/$slug/full" \

@@ -24,3 +24,22 @@ Database tests run when `TEST_DATABASE_URL` is set; otherwise they skip:
 ```bash
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/app make test
 ```
+
+## Timeouts
+
+`DATABASE_STATEMENT_TIMEOUT_SECONDS` and `DATABASE_LOCK_TIMEOUT_SECONDS` apply to the
+API's pool. They are a backstop for work that escaped its request, so the
+statement timeout must be at least `LONG_REQUEST_TIMEOUT_SECONDS`. Migrations use
+their own connection without them.
+
+## Migrations with several replicas
+
+Migrators take turns by polling an advisory lock, so any number may start at
+once, and a migration may use `CREATE INDEX CONCURRENTLY`
+(start the file with `-- no-transaction`). A feature added later may bring a
+lower-numbered migration; it is applied too.
+
+## Backups
+
+The database in `compose.db.yaml` is for development and has no backups. To host
+PostgreSQL yourself, add them with `smokeforge add backup:wal-g`.

@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 use crate::{config::Config, error::AppError, state::Readiness};
 
@@ -14,10 +17,28 @@ pub struct Database {
 impl Database {
     /// Opens a bounded pool and verifies connectivity.
     pub async fn connect(config: &Config) -> Result<Self, AppError> {
+        // A backstop for work that escaped its request. Migrations use their own
+        // connection without these limits.
+        let options = config
+            .database_url
+            .parse::<PgConnectOptions>()
+            .map_err(|_| AppError::internal("DATABASE_URL is invalid"))?
+            .application_name(&config.service_name)
+            .options([
+                (
+                    "statement_timeout",
+                    format!("{}s", config.database_statement_timeout_seconds),
+                ),
+                (
+                    "lock_timeout",
+                    format!("{}s", config.database_lock_timeout_seconds),
+                ),
+            ]);
+
         let pool = PgPoolOptions::new()
             .max_connections(config.database_max_connections)
             .acquire_timeout(Duration::from_secs(config.database_connect_timeout_seconds))
-            .connect(&config.database_url)
+            .connect_with(options)
             .await
             .map_err(|error| {
                 tracing::error!(error = %error, "database connection failed");

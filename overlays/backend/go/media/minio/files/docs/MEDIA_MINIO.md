@@ -2,8 +2,8 @@
 
 `make media-up` starts MinIO, imgproxy, and nginx with the locally available images:
 
-- `minio/minio:latest` stores private objects.
-- `minio/mc:latest` creates the `media` bucket and leaves anonymous access disabled.
+- MinIO (the Chainguard build, pinned by digest) stores private objects.
+- The MinIO client creates the `media` bucket and leaves anonymous access disabled.
 - `darthsim/imgproxy:v3.30.1` reads from the bucket and signs transform URLs.
 - `nginx:1.28.2-alpine` caches transformed responses at `http://localhost:8081`.
 

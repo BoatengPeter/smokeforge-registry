@@ -7,6 +7,8 @@ ops:
       - {path: internal/database/migrator/migrator.go.tmpl, dest: internal/database/migrator/migrator.go}
       - {path: internal/database/migrator/migrations/00001_init.sql, dest: internal/database/migrator/migrations/00001_init.sql}
       - {path: internal/config/config_database.go.tmpl, dest: internal/config/config_database.go}
+      - {path: internal/config/config_database_test.go, dest: internal/config/config_database_test.go}
+      - {path: internal/database/migrator/migrator_integration_test.go.tmpl, dest: internal/database/migrator/migrator_integration_test.go}
       - {path: cmd/migrate/main.go.tmpl, dest: cmd/migrate/main.go}
       - {path: compose.db.yaml, dest: compose.db.yaml}
       - {path: compose.override.yaml, dest: compose.override.yaml}
@@ -25,6 +27,8 @@ ops:
         DatabaseMaxConnIdleTime   time.Duration `env:"DATABASE_MAX_CONN_IDLE_TIME" envDefault:"15m"`
         DatabaseHealthCheckPeriod time.Duration `env:"DATABASE_HEALTH_CHECK_PERIOD" envDefault:"1m"`
         DatabaseConnectTimeout    time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
+        DatabaseStatementTimeout  time.Duration `env:"DATABASE_STATEMENT_TIMEOUT" envDefault:"25s"`
+        DatabaseLockTimeout       time.Duration `env:"DATABASE_LOCK_TIMEOUT" envDefault:"10s"`
         DatabaseConnectRetries    int           `env:"DATABASE_CONNECT_RETRIES" envDefault:"5"`
         DatabaseConnectBackoff    time.Duration `env:"DATABASE_CONNECT_BACKOFF" envDefault:"1s"`
   - insertAfter:
@@ -38,6 +42,8 @@ ops:
         DatabaseMaxConnIdleTime:   15 * time.Minute,
         DatabaseHealthCheckPeriod: time.Minute,
         DatabaseConnectTimeout:    5 * time.Second,
+        DatabaseStatementTimeout:  25 * time.Second,
+        DatabaseLockTimeout:       10 * time.Second,
         DatabaseConnectRetries:    3,
         DatabaseConnectBackoff:    time.Second,
   - insertAfter:
@@ -111,5 +117,7 @@ ops:
   - env: {key: DATABASE_MAX_CONN_IDLE_TIME, example: 15m}
   - env: {key: DATABASE_HEALTH_CHECK_PERIOD, example: 1m}
   - env: {key: DATABASE_CONNECT_TIMEOUT, example: 5s}
+  - env: {key: DATABASE_STATEMENT_TIMEOUT, example: 25s}
+  - env: {key: DATABASE_LOCK_TIMEOUT, example: 10s}
   - env: {key: DATABASE_CONNECT_RETRIES, example: "5"}
   - env: {key: DATABASE_CONNECT_BACKOFF, example: 1s}

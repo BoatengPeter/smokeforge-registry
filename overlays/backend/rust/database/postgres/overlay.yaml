@@ -4,6 +4,8 @@ files: files
 ops:
   - addFiles:
       - {path: src/db/mod.rs, dest: src/db/mod.rs}
+      - {path: src/db/migrate.rs, dest: src/db/migrate.rs}
+      - {path: tests/migrate_test.rs.tmpl, dest: tests/migrate_test.rs}
       - {path: src/db/pool.rs.tmpl, dest: src/db/pool.rs}
       - {path: src/bin/migrate.rs.tmpl, dest: src/bin/migrate.rs}
       - {path: migrations/0001_init.sql, dest: migrations/0001_init.sql}
@@ -21,6 +23,8 @@ ops:
         pub database_url: String,
         pub database_max_connections: u32,
         pub database_connect_timeout_seconds: u64,
+        pub database_statement_timeout_seconds: u64,
+        pub database_lock_timeout_seconds: u64,
   - insertAfter:
       file: src/config.rs
       anchor: config-defaults
@@ -29,6 +33,8 @@ ops:
         database_url: "postgres://postgres:postgres@localhost:5432/app".to_owned(),
         database_max_connections: 10,
         database_connect_timeout_seconds: 5,
+        database_statement_timeout_seconds: 25,
+        database_lock_timeout_seconds: 10,
   - insertAfter:
       file: src/config.rs
       anchor: config-validation
@@ -39,6 +45,19 @@ ops:
         {
             return Err(ConfigError::Invalid(
                 "DATABASE_URL must be a PostgreSQL URL".to_owned(),
+            ));
+        }
+
+        if self.database_lock_timeout_seconds == 0 {
+            return Err(ConfigError::Invalid(
+                "DATABASE_LOCK_TIMEOUT_SECONDS must be positive".to_owned(),
+            ));
+        }
+
+        if self.database_statement_timeout_seconds < self.long_request_timeout_seconds {
+            return Err(ConfigError::Invalid(
+                "DATABASE_STATEMENT_TIMEOUT_SECONDS must be at least LONG_REQUEST_TIMEOUT_SECONDS"
+                    .to_owned(),
             ));
         }
   - insertAfter:
@@ -95,3 +114,5 @@ ops:
   - env: {key: DATABASE_URL, example: "postgres://postgres:postgres@localhost:5432/app"}
   - env: {key: DATABASE_MAX_CONNECTIONS, example: "10"}
   - env: {key: DATABASE_CONNECT_TIMEOUT_SECONDS, example: "5"}
+  - env: {key: DATABASE_STATEMENT_TIMEOUT_SECONDS, example: "25"}
+  - env: {key: DATABASE_LOCK_TIMEOUT_SECONDS, example: "10"}
