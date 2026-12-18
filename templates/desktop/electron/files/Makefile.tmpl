@@ -12,6 +12,8 @@ INSTALL := bun install
 .PHONY: help install dev dev-inspect desktop-entry build start package package-dir lint typecheck test test-watch ci clean
 # smokeforge:anchor test-phony
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install      Install dependencies"
 	@echo "make dev          Start Electron with hot reload (renderer HMR, main/preload watch)"

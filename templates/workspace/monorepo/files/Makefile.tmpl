@@ -1,6 +1,8 @@
 .PHONY: help install test ci clean
 # smokeforge:anchor workspace-phony
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install    Install selected client dependencies"
 	@echo "make test       Run selected client tests"

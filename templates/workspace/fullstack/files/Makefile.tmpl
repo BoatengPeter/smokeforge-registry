@@ -2,6 +2,8 @@
 # smokeforge:anchor desktop-phony
 # smokeforge:anchor mobile-phony
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install    Install API and web dependencies"
 	@echo "make api-dev    Run the API"

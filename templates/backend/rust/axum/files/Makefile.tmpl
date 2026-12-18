@@ -9,6 +9,8 @@
 CARGO ?= cargo
 # smokeforge:anchor docker-compose-vars
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install          Fetch dependencies"
 	@echo "make run              Run the API"

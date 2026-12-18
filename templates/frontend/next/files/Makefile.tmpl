@@ -13,6 +13,8 @@ INSTALL := bun install
 # smokeforge:anchor test-phony
 # smokeforge:anchor db-phony
 
+# Keeps feature markers in the recipe out of the output.
+.SILENT: help
 help:
 	@echo "make install      Install dependencies"
 	@echo "make dev          Start the development server"
