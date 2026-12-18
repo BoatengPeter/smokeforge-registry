@@ -55,3 +55,17 @@ The pool reads `DATABASE_MAX_CONNS`, `DATABASE_MIN_CONNS`,
 `DATABASE_MAX_CONN_LIFETIME`, `DATABASE_MAX_CONN_IDLE_TIME`,
 `DATABASE_HEALTH_CHECK_PERIOD`, `DATABASE_CONNECT_TIMEOUT`,
 `DATABASE_CONNECT_RETRIES`, and `DATABASE_CONNECT_BACKOFF`.
+
+## Timeouts
+
+`DATABASE_STATEMENT_TIMEOUT` and `DATABASE_LOCK_TIMEOUT` apply to the
+API's pool. They are a backstop for work that escaped its request, so the
+statement timeout must be at least `LONG_REQUEST_TIMEOUT`. Migrations use
+their own connection without them.
+
+## Migrations with several replicas
+
+Migrators take turns by polling an advisory lock, so any number may start at
+once, and a migration may use `CREATE INDEX CONCURRENTLY`
+(`-- +goose NO TRANSACTION`). A feature added later may bring a
+lower-numbered migration; it is applied too.

@@ -141,6 +141,7 @@ for stack in "${stacks[@]}"; do
     --feature search-sync:rabbitmq \
     --feature pagination \
     --feature sync:library \
+    --feature backup:wal-g \
     --feature docker \
     --feature ci:github \
     --var "module_path=example.com/verify/$slug/full" \

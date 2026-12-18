@@ -1,0 +1,123 @@
+//go:build integration
+
+package migrator
+
+import (
+	"context"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/database"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// newDatabase creates an empty database and returns a config for it.
+func newDatabase(t *testing.T) config.Config {
+	t.Helper()
+
+	base := os.Getenv("TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	admin, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	name := "test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err := admin.Exec(t.Context(), "CREATE DATABASE "+name); err != nil {
+		t.Fatalf("create database: %v", err)
+	}
+
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(ctx)
+	})
+
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+
+	target.Path = "/" + name
+
+	return config.Config{
+		DatabaseURL: target.String(), DatabaseConnectTimeout: 5 * time.Second,
+		DatabaseMaxConns: 2, DatabaseMaxConnLifetime: time.Minute,
+		DatabaseMaxConnIdleTime: time.Minute, DatabaseHealthCheckPeriod: time.Minute,
+		DatabaseStatementTimeout: 200 * time.Millisecond, DatabaseLockTimeout: time.Second,
+	}
+}
+
+func file(content string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(content)}
+}
+
+func TestConcurrentMigrators(t *testing.T) {
+	t.Parallel()
+
+	cfg := newDatabase(t)
+	files := fstest.MapFS{
+		"00001_table.sql": file("-- +goose Up\nCREATE TABLE items (id int);\nINSERT INTO items SELECT generate_series(1, 100000);\n"),
+		"00002_index.sql": file("-- +goose NO TRANSACTION\n-- +goose Up\nCREATE INDEX CONCURRENTLY items_id ON items (id);\n"),
+		"00003_slow.sql":  file("-- +goose Up\nSELECT pg_sleep(0.5);\n"),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+
+	results := make(chan error, 3)
+
+	for range cap(results) {
+		go func() { results <- up(ctx, cfg, files) }()
+	}
+
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Errorf("migrate: %v", err)
+		}
+	}
+}
+
+func TestFeatureAddedLaterMigrates(t *testing.T) {
+	t.Parallel()
+
+	cfg := newDatabase(t)
+	files := fstest.MapFS{
+		"00001_first.sql": file("-- +goose Up\nCREATE TABLE first (id int);\n"),
+		"00003_third.sql": file("-- +goose Up\nCREATE TABLE third (id int);\n"),
+	}
+
+	if err := up(t.Context(), cfg, files); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	files["00002_second.sql"] = file("-- +goose Up\nCREATE TABLE second (id int);\n")
+
+	if err := up(t.Context(), cfg, files); err != nil {
+		t.Fatalf("migrate with an added feature: %v", err)
+	}
+}
+
+func TestPoolCancelsLongStatements(t *testing.T) {
+	t.Parallel()
+
+	db, err := database.New(t.Context(), newDatabase(t))
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+
+	t.Cleanup(db.Close)
+
+	_, err = db.Pool().Exec(t.Context(), "SELECT pg_sleep(5)")
+	if err == nil || !strings.Contains(err.Error(), "statement timeout") {
+		t.Fatalf("error = %v, want a statement timeout", err)
+	}
+}

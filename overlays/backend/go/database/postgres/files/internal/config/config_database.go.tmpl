@@ -1,6 +1,10 @@
 package config
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 func (c Config) validateDatabase() error {
 	if c.DatabaseMaxConns < 1 {
@@ -14,6 +18,17 @@ func (c Config) validateDatabase() error {
 	if c.DatabaseMaxConnLifetime <= 0 || c.DatabaseMaxConnIdleTime <= 0 ||
 		c.DatabaseHealthCheckPeriod <= 0 || c.DatabaseConnectTimeout <= 0 {
 		return errors.New("database lifetimes and timeouts must be positive")
+	}
+
+	if c.DatabaseLockTimeout < time.Millisecond {
+		return errors.New("DATABASE_LOCK_TIMEOUT must be at least 1ms")
+	}
+
+	if c.DatabaseStatementTimeout < c.LongRequestTimeout {
+		return fmt.Errorf(
+			"DATABASE_STATEMENT_TIMEOUT (%s) must be at least LONG_REQUEST_TIMEOUT (%s)",
+			c.DatabaseStatementTimeout, c.LongRequestTimeout,
+		)
 	}
 
 	if c.DatabaseConnectRetries < 0 {

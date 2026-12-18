@@ -1,0 +1,109 @@
+use std::{error::Error, path::PathBuf};
+
+use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator};
+use uuid::Uuid;
+#[rustfmt::skip]
+use {{.crate_name}}::{config::Config, db};
+
+struct Scratch {
+    admin: PgConnection,
+    name: String,
+    url: String,
+    directory: PathBuf,
+}
+
+async fn scratch() -> Result<Option<Scratch>, Box<dyn Error>> {
+    let Ok(base) = std::env::var("TEST_DATABASE_URL") else {
+        return Ok(None);
+    };
+    let name = format!("test_{}", Uuid::new_v4().simple());
+    let mut admin = PgConnection::connect(&base).await?;
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE {name}")))
+        .execute(&mut admin)
+        .await?;
+
+    let (address, query) = base.split_once('?').unwrap_or((&base, ""));
+    let (server, _) = address.rsplit_once('/').ok_or("database name missing")?;
+    let directory = std::env::temp_dir().join(&name);
+    std::fs::create_dir(&directory)?;
+
+    Ok(Some(Scratch {
+        url: format!("{server}/{name}?{query}"),
+        admin,
+        name,
+        directory,
+    }))
+}
+
+impl Scratch {
+    async fn remove(mut self) -> Result<(), Box<dyn Error>> {
+        std::fs::remove_dir_all(&self.directory)?;
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&mut self.admin)
+        .await?;
+
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn concurrent_migrators_build_an_index_concurrently() -> Result<(), Box<dyn Error>> {
+    let Some(scratch) = scratch().await? else {
+        return Ok(());
+    };
+    for (name, sql) in [
+        (
+            "1_table.sql",
+            "CREATE TABLE items (id int); INSERT INTO items SELECT generate_series(1, 100000);",
+        ),
+        (
+            "2_index.sql",
+            "-- no-transaction\nCREATE INDEX CONCURRENTLY items_id ON items (id);",
+        ),
+        ("3_slow.sql", "SELECT pg_sleep(0.5);"),
+    ] {
+        std::fs::write(scratch.directory.join(name), sql)?;
+    }
+
+    let mut runs = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let migrator = Migrator::new(scratch.directory.clone()).await?;
+        let url = scratch.url.clone();
+        runs.spawn(async move { db::migrate(&url, migrator).await });
+    }
+
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while let Some(result) = runs.join_next().await {
+            result??;
+        }
+        Ok::<_, Box<dyn Error>>(())
+    })
+    .await??;
+
+    scratch.remove().await
+}
+
+#[tokio::test]
+async fn pool_cancels_long_statements() -> Result<(), Box<dyn Error>> {
+    let Ok(database_url) = std::env::var("TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let database = db::Database::connect(&Config {
+        database_url,
+        database_statement_timeout_seconds: 1,
+        ..Config::default()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let error = sqlx::query("SELECT pg_sleep(5)")
+        .execute(database.pool())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("statement timeout"), "{error}");
+
+    Ok(())
+}

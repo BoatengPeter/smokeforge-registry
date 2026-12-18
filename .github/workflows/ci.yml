@@ -150,6 +150,32 @@ jobs:
         run: ./tests/verify-contract.sh
         working-directory: registry
 
+  verify-postgres-backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.3.12
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - name: Restore drill
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+        run: ./tests/verify-postgres-backup.sh
+        working-directory: registry
+
   verify-fullstack:
     runs-on: ubuntu-latest
     timeout-minutes: 30

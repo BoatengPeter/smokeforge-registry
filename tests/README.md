@@ -41,6 +41,9 @@ the scenarios in `contract/run.py` against both, and fails on any difference a
 client could see. It needs `DATABASE_SERVER`, a PostgreSQL URL without a
 database name.
 
+`verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
+just before the drop by executing the `drill` blocks of the generated runbook.
+
 `verify-templates.sh` also runs the Go database tests when `TEST_DATABASE_URL`
 is set. The Rust tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` the same way.
 

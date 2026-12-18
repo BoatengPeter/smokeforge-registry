@@ -207,6 +207,26 @@ features:
           go/gin-ddd: overlays/backend/go/database/postgres
           rust/axum: overlays/backend/rust/database/postgres
           next: overlays/next/database/postgres
+  - id: backup
+    name: "Backups — point-in-time recovery for a self-hosted PostgreSQL"
+    kinds: [backend]
+    requires: [database:postgres]
+    variants:
+      - id: wal-g
+        name: WAL-G
+        default: true
+        stacks:
+          - go/gin-flat
+          - go/gin-layered
+          - go/gin-hexagonal
+          - go/gin-ddd
+          - rust/axum
+        overlays:
+          go/gin-flat: overlays/backend/backup/wal-g
+          go/gin-layered: overlays/backend/backup/wal-g
+          go/gin-hexagonal: overlays/backend/backup/wal-g
+          go/gin-ddd: overlays/backend/backup/wal-g
+          rust/axum: overlays/backend/backup/wal-g
   - id: cache
     name: "Cache — enable if you need Redis caching"
     kinds: [backend]
