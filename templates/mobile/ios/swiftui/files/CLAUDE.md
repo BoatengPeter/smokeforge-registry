@@ -33,3 +33,8 @@ make ci
 - Keep UI strings in package Localizable.strings resources.
 - Invoke `.agents/skills/write-swift`, `.agents/skills/swiftui-pro`, and
   `.agents/skills/swiftui-expert-skill` before relevant changes.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

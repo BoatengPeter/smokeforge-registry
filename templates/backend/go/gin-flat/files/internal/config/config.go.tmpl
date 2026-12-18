@@ -19,22 +19,37 @@ import (
 
 // Config contains all runtime settings for the API.
 type Config struct {
-	AppEnv               string        `env:"APP_ENV" envDefault:"development"`
-	ServiceName          string        `env:"SERVICE_NAME" envDefault:"{{.project_slug}}"`
-	APITitle             string        `env:"API_TITLE" envDefault:"{{.project_name}} API"`
-	HTTPPort             int           `env:"HTTP_PORT" envDefault:"{{.http_port}}"`
-	PublicBaseURL        string        `env:"PUBLIC_BASE_URL" envDefault:"http://localhost:{{.http_port}}"`
-	LogLevel             string        `env:"LOG_LEVEL" envDefault:"info"`
-	GinMode              string        `env:"APP_GIN_MODE" envDefault:"auto"`
-	RequestTimeout       time.Duration `env:"REQUEST_TIMEOUT" envDefault:"30s"`
-	ShutdownTimeout      time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
-	ReadHeaderTimeout    time.Duration `env:"READ_HEADER_TIMEOUT" envDefault:"5s"`
-	ReadTimeout          time.Duration `env:"READ_TIMEOUT" envDefault:"15s"`
-	WriteTimeout         time.Duration `env:"WRITE_TIMEOUT" envDefault:"30s"`
-	IdleTimeout          time.Duration `env:"IDLE_TIMEOUT" envDefault:"60s"`
-	MaxBodyBytes         int64         `env:"MAX_BODY_BYTES" envDefault:"1048576"`
-	RateLimitRPS         float64       `env:"RATE_LIMIT_RPS" envDefault:"20"`
-	RateLimitBurst       int           `env:"RATE_LIMIT_BURST" envDefault:"40"`
+	AppEnv              string        `env:"APP_ENV" envDefault:"development"`
+	ServiceName         string        `env:"SERVICE_NAME" envDefault:"{{.project_slug}}"`
+	APITitle            string        `env:"API_TITLE" envDefault:"{{.project_name}} API"`
+	HTTPPort            int           `env:"HTTP_PORT" envDefault:"{{.http_port}}"`
+	PublicBaseURL       string        `env:"PUBLIC_BASE_URL" envDefault:"http://localhost:{{.http_port}}"`
+	LogLevel            string        `env:"LOG_LEVEL" envDefault:"info"`
+	GinMode             string        `env:"APP_GIN_MODE" envDefault:"auto"`
+	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" envDefault:"15s"`
+	LongRequestTimeout  time.Duration `env:"LONG_REQUEST_TIMEOUT" envDefault:"25s"`
+	LongRoutes          []string      `env:"LONG_REQUEST_ROUTES" envSeparator:","`
+	StreamingRoutes     []string      `env:"STREAMING_ROUTES" envSeparator:","`
+	ShutdownTimeout     time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
+	ReadHeaderTimeout   time.Duration `env:"READ_HEADER_TIMEOUT" envDefault:"5s"`
+	ReadTimeout         time.Duration `env:"READ_TIMEOUT" envDefault:"15s"`
+	WriteTimeout        time.Duration `env:"WRITE_TIMEOUT" envDefault:"30s"`
+	IdleTimeout         time.Duration `env:"IDLE_TIMEOUT" envDefault:"60s"`
+	MaxBodyBytes        int64         `env:"MAX_BODY_BYTES" envDefault:"1048576"`
+	MaxUploadBytes      int64         `env:"MAX_UPLOAD_BYTES" envDefault:"10485760"`
+	UploadRoutes        []string      `env:"UPLOAD_ROUTES" envSeparator:","`
+	RateLimitRPS        float64       `env:"RATE_LIMIT_RPS" envDefault:"20"`
+	RateLimitBurst      int           `env:"RATE_LIMIT_BURST" envDefault:"40"`
+	RateLimitUserRPS    float64       `env:"RATE_LIMIT_USER_RPS" envDefault:"40"`
+	RateLimitUserBurst  int           `env:"RATE_LIMIT_USER_BURST" envDefault:"80"`
+	RateLimitWriteRPS   float64       `env:"RATE_LIMIT_WRITE_RPS" envDefault:"10"`
+	RateLimitWriteBurst int           `env:"RATE_LIMIT_WRITE_BURST" envDefault:"20"`
+	RateLimitLoginRPS   float64       `env:"RATE_LIMIT_LOGIN_RPS" envDefault:"0.1"`
+	RateLimitLoginBurst int           `env:"RATE_LIMIT_LOGIN_BURST" envDefault:"10"`
+
+	RateLimitExemptRoutes []string `env:"RATE_LIMIT_EXEMPT_ROUTES" envSeparator:","`
+	JSONUnknownFields     string   `env:"JSON_UNKNOWN_FIELDS" envDefault:"log"`
+
 	CORSAllowedOrigins   []string      `env:"CORS_ALLOWED_ORIGINS" envSeparator:","`
 	CORSAllowedMethods   []string      `env:"CORS_ALLOWED_METHODS" envSeparator:","`
 	CORSAllowedHeaders   []string      `env:"CORS_ALLOWED_HEADERS" envSeparator:","`
@@ -113,20 +128,67 @@ func (c Config) validateTimeouts() error {
 		return errors.New("request and shutdown timeouts must be positive")
 	}
 
-	if c.MaxBodyBytes <= 0 {
-		return errors.New("max body bytes must be positive")
+	if err := c.validateBudgets(); err != nil {
+		return err
 	}
 
-	if c.RateLimitRPS < 0 || c.RateLimitBurst < 0 {
-		return errors.New("rate limits must not be negative")
+	if err := c.validateRateLimits(); err != nil {
+		return err
 	}
 
-	if c.RateLimitRPS > 0 && c.RateLimitBurst < 1 {
-		return errors.New("rate limit burst must be at least 1 when rate limiting is enabled")
+	if !slices.Contains([]string{"log", "reject"}, c.JSONUnknownFields) {
+		return fmt.Errorf("JSON_UNKNOWN_FIELDS %q must be log or reject", c.JSONUnknownFields)
 	}
 
 	if !slices.Contains([]string{"auto", "debug", "release", "test"}, c.GinMode) {
 		return fmt.Errorf("gin mode %q must be auto, debug, release, or test", c.GinMode)
+	}
+
+	return nil
+}
+
+func (c Config) validateRateLimits() error {
+	limits := []struct {
+		name  string
+		rate  float64
+		burst int
+	}{
+		{name: "RATE_LIMIT", rate: c.RateLimitRPS, burst: c.RateLimitBurst},
+		{name: "RATE_LIMIT_USER", rate: c.RateLimitUserRPS, burst: c.RateLimitUserBurst},
+		{name: "RATE_LIMIT_WRITE", rate: c.RateLimitWriteRPS, burst: c.RateLimitWriteBurst},
+		{name: "RATE_LIMIT_LOGIN", rate: c.RateLimitLoginRPS, burst: c.RateLimitLoginBurst},
+	}
+
+	for _, limit := range limits {
+		if limit.rate < 0 || limit.burst < 0 {
+			return fmt.Errorf("%s values must not be negative", limit.name)
+		}
+
+		if limit.rate > 0 && limit.burst < 1 {
+			return fmt.Errorf("%s_BURST must be at least 1 when the limit is enabled", limit.name)
+		}
+	}
+
+	return nil
+}
+
+// validateBudgets keeps each inner time budget shorter than the layer around it,
+// so a client receives the 504 instead of a dropped connection.
+func (c Config) validateBudgets() error {
+	if c.LongRequestTimeout < c.RequestTimeout {
+		return fmt.Errorf("LONG_REQUEST_TIMEOUT (%s) must be at least REQUEST_TIMEOUT (%s)", c.LongRequestTimeout, c.RequestTimeout)
+	}
+
+	if c.WriteTimeout <= c.LongRequestTimeout {
+		return fmt.Errorf("WRITE_TIMEOUT (%s) must be longer than LONG_REQUEST_TIMEOUT (%s)", c.WriteTimeout, c.LongRequestTimeout)
+	}
+
+	if c.MaxBodyBytes <= 0 {
+		return errors.New("max body bytes must be positive")
+	}
+
+	if c.MaxUploadBytes < c.MaxBodyBytes {
+		return fmt.Errorf("MAX_UPLOAD_BYTES (%d) must be at least MAX_BODY_BYTES (%d)", c.MaxUploadBytes, c.MaxBodyBytes)
 	}
 
 	return nil
@@ -255,6 +317,10 @@ func validateOrigin(origin string, allowCredentials bool) error {
 func (c *Config) normalize() {
 	c.CORSAllowedOrigins = compact(c.CORSAllowedOrigins)
 	c.TrustedProxies = compact(c.TrustedProxies)
+	c.LongRoutes = compact(c.LongRoutes)
+	c.StreamingRoutes = compact(c.StreamingRoutes)
+	c.UploadRoutes = compact(c.UploadRoutes)
+	c.RateLimitExemptRoutes = compact(c.RateLimitExemptRoutes)
 
 	if len(c.CORSAllowedOrigins) == 0 {
 		return
@@ -270,11 +336,18 @@ func (c *Config) normalize() {
 			"Content-Type",
 			"X-Requested-With",
 			"X-Refresh-Token-Transport",
+			"Idempotency-Key",
+			"If-Match",
 		}
 	}
 
-	if !slices.Contains(c.CORSExposedHeaders, "X-Request-ID") {
-		c.CORSExposedHeaders = append(c.CORSExposedHeaders, "X-Request-ID")
+	for _, header := range []string{
+		"X-Request-ID", "Retry-After", "Idempotent-Replayed",
+		"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset",
+	} {
+		if !slices.Contains(c.CORSExposedHeaders, header) {
+			c.CORSExposedHeaders = append(c.CORSExposedHeaders, header)
+		}
 	}
 }
 

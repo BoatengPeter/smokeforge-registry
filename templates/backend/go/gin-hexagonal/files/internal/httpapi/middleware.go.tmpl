@@ -1,27 +1,18 @@
 package httpapi
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
-	"golang.org/x/time/rate"
-)
-
-const (
-	limiterTTL  = 3 * time.Minute
-	maxLimiters = 10000
 )
 
 // RequestID returns the server-generated request identifier.
@@ -40,6 +31,9 @@ func RequestIDMiddleware() gin.HandlerFunc {
 
 		response.SetRequestID(c, requestID.String())
 		c.Header("X-Request-ID", requestID.String())
+
+		// Code below the Gin layer logs the route pattern, not the raw path.
+		c.Request.Pattern = c.FullPath()
 		c.Next()
 	}
 }
@@ -103,26 +97,6 @@ func SecurityHeaders(production bool) gin.HandlerFunc {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 
-		c.Next()
-	}
-}
-
-// BodyLimit rejects oversized request bodies before handlers read them.
-func BodyLimit(maxBytes int64) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if maxBytes <= 0 {
-			c.Next()
-
-			return
-		}
-
-		if c.Request.ContentLength > maxBytes {
-			response.WriteError(c, response.NewError(http.StatusRequestEntityTooLarge, "request_too_large", "Request too large", "The request body exceeds the configured limit."))
-
-			return
-		}
-
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
 		c.Next()
 	}
 }
@@ -353,105 +327,4 @@ func normalizeOrigin(value string) (string, bool) {
 	}
 
 	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host), true
-}
-
-// RateLimit limits requests per client IP. A non-positive rate disables
-// limiting.
-func RateLimit(requestsPerSecond float64, burst int) gin.HandlerFunc {
-	if requestsPerSecond <= 0 {
-		return func(c *gin.Context) {
-			c.Next()
-		}
-	}
-
-	limiter := newIPLimiter(rate.Limit(requestsPerSecond), burst)
-
-	return func(c *gin.Context) {
-		if !limiter.Allow(c.ClientIP(), time.Now()) {
-			c.Header("Retry-After", "1")
-			response.WriteTooManyRequests(c)
-
-			return
-		}
-
-		c.Next()
-	}
-}
-
-// Timeout adds a request-scoped deadline and returns a error response when a
-// handler outlives it without writing a response.
-func Timeout(timeout time.Duration) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if timeout <= 0 {
-			c.Next()
-
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
-		defer cancel()
-
-		c.Request = c.Request.WithContext(ctx)
-		c.Next()
-
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && !c.Writer.Written() {
-			response.WriteError(c, response.NewError(http.StatusGatewayTimeout, "request_timeout", "Request timed out", "The request exceeded the configured timeout."))
-		}
-	}
-}
-
-type limiterEntry struct {
-	limiter  *rate.Limiter
-	lastSeen time.Time
-}
-
-type ipLimiter struct {
-	mu          sync.Mutex
-	limit       rate.Limit
-	burst       int
-	entries     map[string]*limiterEntry
-	lastCleanup time.Time
-}
-
-func newIPLimiter(limit rate.Limit, burst int) *ipLimiter {
-	return &ipLimiter{
-		limit:   limit,
-		burst:   burst,
-		entries: make(map[string]*limiterEntry),
-	}
-}
-
-func (l *ipLimiter) Allow(key string, now time.Time) bool {
-	if key == "" {
-		key = "unknown"
-	}
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if now.Sub(l.lastCleanup) >= time.Minute || len(l.entries) >= maxLimiters {
-		l.cleanup(now)
-	}
-
-	entry, ok := l.entries[key]
-	if !ok {
-		entry = &limiterEntry{
-			limiter: rate.NewLimiter(l.limit, l.burst),
-		}
-		l.entries[key] = entry
-	}
-
-	entry.lastSeen = now
-
-	return entry.limiter.AllowN(now, 1)
-}
-
-func (l *ipLimiter) cleanup(now time.Time) {
-	for key, entry := range l.entries {
-		if now.Sub(entry.lastSeen) > limiterTTL {
-			delete(l.entries, key)
-		}
-	}
-
-	l.lastCleanup = now
 }

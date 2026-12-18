@@ -13,7 +13,11 @@ use super::{
     Transform,
     service::{MediaResponse, MediaService, UploadResponse},
 };
-use crate::{auth::AuthService, error::AppError};
+use crate::{
+    auth::{AuthService, CurrentUser},
+    error::AppError,
+    json::ValidJson,
+};
 
 pub fn router(media: Arc<MediaService>, auth: Arc<AuthService>) -> Router {
     Router::new()
@@ -33,12 +37,10 @@ pub struct CreateUploadRequest {
 }
 
 async fn create_upload(
-    Extension(auth): Extension<Arc<AuthService>>,
+    CurrentUser(user): CurrentUser,
     Extension(media): Extension<Arc<MediaService>>,
-    headers: HeaderMap,
-    Json(input): Json<CreateUploadRequest>,
+    ValidJson(input): ValidJson<CreateUploadRequest>,
 ) -> Result<(StatusCode, Json<UploadResponse>), AppError> {
-    let user = auth.current_user(bearer(&headers)?).await?;
     let upload = media
         .create_upload(
             user.id,

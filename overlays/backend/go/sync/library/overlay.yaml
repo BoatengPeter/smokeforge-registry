@@ -6,6 +6,7 @@ ops:
       - {path: internal/database/migrator/migrations/00006_library_sync.sql, dest: internal/database/migrator/migrations/00006_library_sync.sql}
       - {path: internal/library/service.go, dest: internal/library/service.go}
       - {path: internal/library/service_test.go, dest: internal/library/service_test.go}
+      - {path: internal/library/idempotency_integration_test.go.tmpl, dest: internal/library/idempotency_integration_test.go}
       - {path: internal/library/http/handler.go.tmpl, dest: internal/library/http/handler.go}
       - {path: internal/library/http/spec.go, dest: internal/library/http/spec.go}
       - {path: internal/library/http/openapi.yaml, dest: internal/library/http/openapi.yaml}

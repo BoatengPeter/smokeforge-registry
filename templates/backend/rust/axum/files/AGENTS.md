@@ -23,6 +23,9 @@ src/lib.rs         crate composition, router, OpenAPI
 src/config.rs      figment + dotenv configuration
 src/error.rs       application error type and status mapping
 src/response.rs    success helpers and RFC 9457 problem responses
+src/json.rs        ValidJson extractor: use it instead of axum::Json for input
+src/budget.rs      time and size budgets per route class
+src/ratelimit/     GCRA limiter, client address, and stores
 src/state.rs       cheaply cloneable AppState and readiness
 src/health/        liveness and readiness routes
 src/db/            sqlx pool and database adapters (overlay)
@@ -48,6 +51,18 @@ changing code:
 - `rust-patterns` — ownership, errors, traits, and domain module structure.
 
 `skills-lock.json` records sources and content hashes.
+
+## Changelog and features
+
+Two files record what is being built. Update both in the same change as the
+code, before reporting completion:
+
+- [FEATURES.md](FEATURES.md): the list of features, with status and where each
+  one lives. Read it first to learn what already exists.
+- [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+
+Skip them only when nothing a user or operator would notice has changed, such
+as a refactor or a formatting fix.
 
 ## Planning and engineering workflow
 

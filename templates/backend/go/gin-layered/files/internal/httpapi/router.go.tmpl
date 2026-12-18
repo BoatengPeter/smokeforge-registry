@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/ratelimit"
 	"{{.module_path}}/internal/response"
 	"{{.module_path}}/internal/swagger"
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,10 @@ type options struct {
 	pinger     Pinger
 	readiness  Readiness
 	registrars []Registrar
+
+	rateLimitStore ratelimit.Store
+	identity       IdentityResolver
+	loginRoutes    []string
 }
 
 // Option customizes the HTTP server.
@@ -48,6 +53,28 @@ func WithReadiness(readiness Readiness) Option {
 func WithRegistrar(registrar Registrar) Option {
 	return func(options *options) {
 		options.registrars = append(options.registrars, registrar)
+	}
+}
+
+// WithRateLimitStore shares rate limits between instances.
+func WithRateLimitStore(store ratelimit.Store) Option {
+	return func(options *options) {
+		options.rateLimitStore = store
+	}
+}
+
+// WithIdentityResolver limits authenticated callers by identity, not address.
+func WithIdentityResolver(resolver IdentityResolver) Option {
+	return func(options *options) {
+		options.identity = resolver
+	}
+}
+
+// WithLoginRoutes applies the strict login policy to route patterns that accept
+// credentials or one-time codes.
+func WithLoginRoutes(routes ...string) Option {
+	return func(options *options) {
+		options.loginRoutes = append(options.loginRoutes, routes...)
 	}
 }
 
@@ -80,9 +107,18 @@ func New(cfg config.Config, logger *zap.Logger, opts ...Option) (*gin.Engine, er
 			AllowCredentials: cfg.CORSAllowCredentials,
 			MaxAge:           cfg.CORSMaxAge,
 		}),
-		BodyLimit(cfg.MaxBodyBytes),
-		RateLimit(cfg.RateLimitRPS, cfg.RateLimitBurst),
-		Timeout(cfg.RequestTimeout),
+		BodyLimit(BodyLimits{
+			Default:      cfg.MaxBodyBytes,
+			Upload:       cfg.MaxUploadBytes,
+			UploadRoutes: cfg.UploadRoutes,
+		}),
+		Deadline(Budgets{
+			Default:         cfg.RequestTimeout,
+			Long:            cfg.LongRequestTimeout,
+			LongRoutes:      cfg.LongRoutes,
+			StreamingRoutes: cfg.StreamingRoutes,
+		}, logger),
+		newRateLimiter(cfg, serverOptions, logger).handle,
 	)
 
 	requestHandler := newHandler(

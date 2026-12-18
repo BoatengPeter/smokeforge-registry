@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use thiserror::Error;
 
 use crate::response::{self, FieldError};
@@ -13,6 +13,7 @@ pub struct AppError {
     title: &'static str,
     detail: String,
     fields: Vec<FieldError>,
+    retry_after: Option<u64>,
 }
 
 impl AppError {
@@ -29,6 +30,7 @@ impl AppError {
             title,
             detail: detail.into(),
             fields: Vec::new(),
+            retry_after: None,
         }
     }
 
@@ -40,7 +42,73 @@ impl AppError {
             title: "Validation failed",
             detail: "One or more fields are invalid.".to_owned(),
             fields,
+            retry_after: None,
         }
+    }
+
+    /// Tells the client how many seconds to wait before retrying.
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
+    }
+
+    /// Returns the stable error code.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// Creates a 400 error for a request that could not be parsed.
+    pub fn invalid_request(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Invalid request",
+            detail,
+        )
+    }
+
+    /// Creates a 400 error for a JSON field the endpoint does not declare.
+    pub fn unknown_field(field: String) -> Self {
+        let mut error = Self::new(
+            StatusCode::BAD_REQUEST,
+            "unknown_field",
+            "Unknown field",
+            "The request contains a field this endpoint does not accept.",
+        );
+        error.fields = vec![FieldError::new(field, "This field is not recognized.")];
+        error
+    }
+
+    /// Creates a 413 error.
+    pub fn request_too_large() -> Self {
+        Self::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "request_too_large",
+            "Request too large",
+            "The request body exceeds the configured limit.",
+        )
+    }
+
+    /// Creates a 429 error.
+    pub fn rate_limited(retry_after: u64) -> Self {
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many requests",
+            "The request rate limit was exceeded.",
+        )
+        .with_retry_after(retry_after)
+    }
+
+    /// Creates a 504 error for a request that ran out of budget.
+    pub fn request_timeout() -> Self {
+        Self::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "request_timeout",
+            "Request timed out",
+            "The request exceeded its time budget.",
+        )
     }
 
     /// Creates a 401 unauthorized error.
@@ -78,6 +146,14 @@ impl axum::response::IntoResponse for AppError {
             problem = problem.with_errors(self.fields);
         }
 
-        response::problem_response(problem)
+        let mut response = response::problem_response(problem);
+
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+
+        response
     }
 }

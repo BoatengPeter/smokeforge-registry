@@ -1,0 +1,66 @@
+package rediscache
+
+import (
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/ratelimit"
+	"github.com/alicebob/miniredis/v2"
+)
+
+func TestTakeSharesLimitBetweenInstances(t *testing.T) {
+	t.Parallel()
+
+	server := miniredis.RunT(t)
+	now := time.Unix(1_700_000_000, 0)
+	server.SetTime(now)
+
+	cfg := config.Config{
+		ServiceName: "test", RedisURL: "redis://" + server.Addr(), RedisPoolSize: 2,
+		RedisDialTimeout: time.Second, RedisReadTimeout: time.Second, RedisWriteTimeout: time.Second,
+	}
+
+	var instances [2]*Store
+
+	for index := range instances {
+		store, err := New(cfg)
+		if err != nil {
+			t.Fatalf("new store: %v", err)
+		}
+
+		instances[index] = store
+
+		t.Cleanup(func() { _ = store.Close() })
+	}
+
+	policy := ratelimit.Policy{Name: "test", Rate: 20, Burst: 2}
+	take := func(instance int) ratelimit.Decision {
+		decision, err := instances[instance].Take(t.Context(), "client", policy)
+		if err != nil {
+			t.Fatalf("take: %v", err)
+		}
+
+		return decision
+	}
+
+	if first, second := take(0), take(1); !first.Allowed || first.Remaining != 1 || !second.Allowed || second.Remaining != 0 {
+		t.Fatalf("decisions = %+v, %+v", first, second)
+	}
+
+	if got := take(0); got.Allowed || got.RetryAfter != 50*time.Millisecond || got.ResetAfter != 100*time.Millisecond {
+		t.Fatalf("limited decision = %+v", got)
+	}
+
+	server.SetTime(now.Add(50 * time.Millisecond))
+
+	if got := take(1); !got.Allowed {
+		t.Fatalf("replenished decision = %+v", got)
+	}
+
+	server.Close()
+
+	if _, err := instances[0].Take(t.Context(), "client", policy); err == nil {
+		t.Fatal("expected an error from a stopped server")
+	}
+}

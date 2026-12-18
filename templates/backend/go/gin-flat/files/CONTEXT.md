@@ -109,7 +109,10 @@ Rules:
 - Validate every request body at the transport boundary with `validator`.
 - Panic recovery returns a generic 500 and logs the panic with Zap.
 - CORS origins are explicit. Wildcards are rejected.
-- Rate limiting is per client IP with bounded, periodically cleaned state.
+- Rate limiting is per identity, or per client IP when anonymous; state is bounded.
+- Bind JSON with `c.ShouldBindJSON` and report failures with
+  `response.WriteValidationError`, which maps 400, 413, and 422.
+- Name slow, streaming, and upload routes in configuration (`docs/API.md`).
 
 ## Configuration and logging
 

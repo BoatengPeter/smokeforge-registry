@@ -134,7 +134,10 @@ ops:
       file: cmd/api/main.go
       anchor: http-options
       marker: auth:jwt-http
-      content: 'httpapi.WithRegistrar(authHandler),'
+      content: |-
+        httpapi.WithRegistrar(authHandler),
+        httpapi.WithIdentityResolver(authhttp.ResolveIdentity(authService)),
+        httpapi.WithLoginRoutes(authhttp.LoginRoutes()...),
   - insertAfter:
       file: Makefile
       anchor: db-phony

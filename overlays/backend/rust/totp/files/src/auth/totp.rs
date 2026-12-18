@@ -16,8 +16,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::OpenApi;
 use uuid::Uuid;
 
-use super::{AuthService, SecondFactor};
-use crate::error::AppError;
+use super::{AuthService, CurrentUser, SecondFactor};
+use crate::{error::AppError, json::ValidJson};
 
 const DIGITS: u32 = 6;
 const PERIOD: u64 = 30;
@@ -291,11 +291,10 @@ async fn setup(
     )
 )]
 async fn enable(
+    CurrentUser(user): CurrentUser,
     Extension(service): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
-    Json(input): Json<CodeRequest>,
+    ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<Json<EnableResponse>, AppError> {
-    let user = service.current_user(bearer(&headers)?).await?;
     let totp = TotpService::new(service.pool().clone());
 
     Ok(Json(EnableResponse {
@@ -315,11 +314,10 @@ async fn enable(
     )
 )]
 async fn disable(
+    CurrentUser(user): CurrentUser,
     Extension(service): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
-    Json(input): Json<CodeRequest>,
+    ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<StatusCode, AppError> {
-    let user = service.current_user(bearer(&headers)?).await?;
     let totp = TotpService::new(service.pool().clone());
     totp.disable(user.id, &input.code).await?;
 
@@ -338,11 +336,10 @@ async fn disable(
     )
 )]
 async fn verify(
+    CurrentUser(user): CurrentUser,
     Extension(service): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
-    Json(input): Json<CodeRequest>,
+    ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<StatusCode, AppError> {
-    let user = service.current_user(bearer(&headers)?).await?;
     let totp = TotpService::new(service.pool().clone());
     totp.verify(user.id, &input.code).await?;
 

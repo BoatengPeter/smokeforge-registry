@@ -17,3 +17,8 @@ Matt Pocock's planning and engineering skills live under `.claude/skills/`
 (`wayfinder`, `grill-with-docs`, `to-spec`, `to-tickets`, `triage`,
 `implement` and the rest): see "Planning and engineering workflow" in
 `AGENTS.md`. Platform skills live in each app.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

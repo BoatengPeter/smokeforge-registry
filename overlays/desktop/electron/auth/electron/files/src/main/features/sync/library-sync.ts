@@ -5,6 +5,7 @@ import { loadConfig } from "../../infra/config";
 import { log } from "../../infra/logger";
 import { databaseClient } from "../../storage/database";
 import { libraryItems, syncConflicts, syncCursor, syncOutbox } from "../../storage/schema";
+import { classifyFailedPush } from "./sync-response";
 import { registerLocalSyncHandler } from "../../storage/sync-bridge";
 import type { LocalSyncMutation } from "../../storage/sync-bridge";
 
@@ -181,7 +182,10 @@ async function push(): Promise<void> {
       continue;
     }
 
-    if (response.status === 409) {
+    const problem = (await response.json().catch(() => null)) as { code?: string } | null;
+    const failure = classifyFailedPush(response.status, problem?.code);
+
+    if (failure === "conflict") {
       const remote = await fetchRemote(row.entityId);
       db.update(syncOutbox).set({ status: "conflict", lastError: "version_conflict", updatedAt: Date.now() }).where(eq(syncOutbox.id, row.id)).run();
       db.update(libraryItems).set({ syncStatus: "conflict" }).where(eq(libraryItems.id, row.entityId)).run();
@@ -196,14 +200,14 @@ async function push(): Promise<void> {
       continue;
     }
 
-    const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+    const retryable = failure === "retry";
     const attempts = row.attempts + 1;
     const retryAfter = Number(response.headers.get("retry-after"));
     const delay = Number.isFinite(retryAfter) && retryAfter > 0
       ? retryAfter * 1000
       : backoff(attempts);
     db.update(syncOutbox).set({
-      status: retryable ? "failed" : "failed",
+      status: "failed",
       attempts,
       nextAttemptAt: retryable ? Date.now() + delay : Date.now() + 86_400_000,
       lastError: `HTTP ${response.status}`,

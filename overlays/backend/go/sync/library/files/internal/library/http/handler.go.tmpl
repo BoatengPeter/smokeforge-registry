@@ -2,7 +2,6 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"{{.module_path}}/internal/response"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -107,7 +107,7 @@ func (h *Handler) create(c *gin.Context) {
 
 	raw, err := c.GetRawData()
 	if err != nil {
-		response.WriteError(c, response.NewError(http.StatusBadRequest, "invalid_request", "Invalid request", "The request body could not be read."))
+		response.WriteValidationError(c, err)
 		return
 	}
 
@@ -118,7 +118,12 @@ func (h *Handler) create(c *gin.Context) {
 		Status      string    `json:"status"`
 		Tags        []string  `json:"tags"`
 	}
-	if err := json.Unmarshal(raw, &input); err != nil || input.ID == uuid.Nil || !validInput(input.Title, input.Status, input.Tags) {
+	if err := binding.JSON.BindBody(raw, &input); err != nil {
+		response.WriteValidationError(c, err)
+		return
+	}
+
+	if input.ID == uuid.Nil || !validInput(input.Title, input.Status, input.Tags) {
 		response.WriteError(c, response.NewError(http.StatusUnprocessableEntity, "validation_failed", "Validation failed", "The item is invalid."))
 		return
 	}
@@ -151,7 +156,7 @@ func (h *Handler) update(c *gin.Context) {
 
 	raw, err := c.GetRawData()
 	if err != nil {
-		response.WriteError(c, response.NewError(http.StatusBadRequest, "invalid_request", "Invalid request", "The request body could not be read."))
+		response.WriteValidationError(c, err)
 		return
 	}
 
@@ -161,7 +166,12 @@ func (h *Handler) update(c *gin.Context) {
 		Status      string   `json:"status"`
 		Tags        []string `json:"tags"`
 	}
-	if err := json.Unmarshal(raw, &input); err != nil || !validInput(input.Title, input.Status, input.Tags) {
+	if err := binding.JSON.BindBody(raw, &input); err != nil {
+		response.WriteValidationError(c, err)
+		return
+	}
+
+	if !validInput(input.Title, input.Status, input.Tags) {
 		response.WriteError(c, response.NewError(http.StatusUnprocessableEntity, "validation_failed", "Validation failed", "The item is invalid."))
 		return
 	}
@@ -218,7 +228,10 @@ func (h *Handler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, library.ErrDuplicate):
 		response.WriteConflict(c, "item_exists", "An item with that identifier already exists.")
 	case errors.Is(err, library.ErrIdempotencyMismatch):
-		response.WriteConflict(c, "idempotency_key_reused", "The idempotency key was reused with a different request.")
+		response.WriteError(c, response.NewError(http.StatusUnprocessableEntity, "idempotency_key_reused", "Idempotency key reused", "The idempotency key was reused with a different request."))
+	case errors.Is(err, library.ErrIdempotencyInProgress):
+		c.Header("Retry-After", "1")
+		response.WriteConflict(c, "idempotency_in_progress", "The first request with this idempotency key is still running.")
 	case errors.Is(err, library.ErrIdempotencyKey):
 		response.WriteError(c, response.NewError(http.StatusBadRequest, "idempotency_key_required", "Idempotency key required", "Send an Idempotency-Key header."))
 	default:

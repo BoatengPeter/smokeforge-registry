@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Json, Router,
-    extract::Query,
-    http::{HeaderMap, StatusCode, header},
+    extract::{FromRequestParts, Query},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -14,7 +14,30 @@ use super::{
     service::{AuthService, LoginOutcome, TokenResponse},
     user::UserResponse,
 };
-use crate::error::AppError;
+use crate::{error::AppError, json::ValidJson};
+
+/// Resolves the caller from a valid access token without a database query.
+pub fn identity_resolver(service: Arc<AuthService>) -> crate::ratelimit::IdentityResolver {
+    Arc::new(move |headers| {
+        let token = bearer(headers).ok()?;
+
+        service.authenticate(token).ok().map(|id| id.to_string())
+    })
+}
+
+/// Lists the routes that accept credentials or one-time codes.
+pub fn login_routes() -> impl Iterator<Item = String> {
+    [
+        "/api/v1/auth/login",
+        "/api/v1/auth/login/totp",
+        "/api/v1/auth/register",
+        "/api/v1/auth/forgot-password",
+        "/api/v1/auth/reset-password",
+        "/api/v1/auth/verify-email",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+}
 
 /// Builds the auth router.
 pub fn router(service: Arc<AuthService>) -> Router {
@@ -55,7 +78,7 @@ pub struct RefreshRequest {
 #[utoipa::path(post, path = "/api/v1/auth/register", request_body = RegisterRequest, responses((status = 201, body = UserResponse), (status = 409, body = crate::response::ProblemDetails)))]
 async fn register(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<RegisterRequest>,
+    ValidJson(input): ValidJson<RegisterRequest>,
 ) -> Result<(StatusCode, Json<UserResponse>), AppError> {
     let user = service.register(input.email, input.password).await?;
 
@@ -74,7 +97,7 @@ async fn register(
 )]
 async fn login(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<LoginRequest>,
+    ValidJson(input): ValidJson<LoginRequest>,
 ) -> Result<Response, AppError> {
     match service.login(input.email, input.password).await? {
         LoginOutcome::Tokens(tokens) => Ok((StatusCode::OK, Json(tokens)).into_response()),
@@ -115,7 +138,7 @@ pub struct CompleteMfaRequest {
 )]
 async fn login_totp(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<CompleteMfaRequest>,
+    ValidJson(input): ValidJson<CompleteMfaRequest>,
 ) -> Result<Json<TokenResponse>, AppError> {
     Ok(Json(
         service.complete_mfa(input.challenge, input.code).await?,
@@ -149,7 +172,7 @@ pub struct ResetPasswordRequest {
 )]
 async fn verify_email(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<TokenRequest>,
+    ValidJson(input): ValidJson<TokenRequest>,
 ) -> Result<StatusCode, AppError> {
     service.verify_email(input.token).await?;
 
@@ -164,7 +187,7 @@ async fn verify_email(
 )]
 async fn forgot_password(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<ForgotPasswordRequest>,
+    ValidJson(input): ValidJson<ForgotPasswordRequest>,
 ) -> Result<StatusCode, AppError> {
     service.forgot_password(input.email).await;
 
@@ -183,7 +206,7 @@ async fn forgot_password(
 )]
 async fn reset_password(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<ResetPasswordRequest>,
+    ValidJson(input): ValidJson<ResetPasswordRequest>,
 ) -> Result<StatusCode, AppError> {
     service.reset_password(input.token, input.password).await?;
 
@@ -231,7 +254,7 @@ async fn google_callback(
 #[utoipa::path(post, path = "/api/v1/auth/refresh", request_body = RefreshRequest, responses((status = 200, body = TokenResponse), (status = 401, body = crate::response::ProblemDetails)))]
 async fn refresh(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<RefreshRequest>,
+    ValidJson(input): ValidJson<RefreshRequest>,
 ) -> Result<Json<TokenResponse>, AppError> {
     Ok(Json(service.refresh(input.refresh_token).await?))
 }
@@ -239,7 +262,7 @@ async fn refresh(
 #[utoipa::path(post, path = "/api/v1/auth/logout", request_body = RefreshRequest, responses((status = 204), (status = 401, body = crate::response::ProblemDetails)))]
 async fn logout(
     Extension(service): Extension<Arc<AuthService>>,
-    Json(input): Json<RefreshRequest>,
+    ValidJson(input): ValidJson<RefreshRequest>,
 ) -> Result<StatusCode, AppError> {
     service.logout(input.refresh_token).await?;
 
@@ -254,6 +277,25 @@ async fn me(
     let token = bearer(&headers)?;
 
     Ok(Json(service.current_user(token).await?))
+}
+
+/// The signed-in caller. List it before the body extractor, so an anonymous
+/// request is refused before its body is read.
+pub struct CurrentUser(pub UserResponse);
+
+impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let service = parts
+            .extensions
+            .get::<Arc<AuthService>>()
+            .cloned()
+            .ok_or_else(|| AppError::internal("auth service is not configured"))?;
+        let user = service.current_user(bearer(&parts.headers)?).await?;
+
+        Ok(Self(user))
+    }
 }
 
 fn bearer(headers: &HeaderMap) -> Result<&str, AppError> {

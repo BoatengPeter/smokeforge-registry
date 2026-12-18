@@ -1,0 +1,111 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"{{.module_path}}/internal/response"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+// Budgets sets how long each class of route may run. Routes are matched by
+// pattern (/reports/:id), never by raw path.
+type Budgets struct {
+	Default         time.Duration
+	Long            time.Duration
+	LongRoutes      []string
+	StreamingRoutes []string
+}
+
+// Deadline bounds the request context so queries and outbound calls stop when
+// the budget runs out, and answers 504 when the handler wrote nothing.
+// Streaming routes get no deadline; they own their heartbeat and idle timeout.
+func Deadline(budgets Budgets, logger *zap.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		route := c.FullPath()
+		if slices.Contains(budgets.StreamingRoutes, route) {
+			clearConnectionDeadlines(c.Writer)
+			c.Next()
+
+			return
+		}
+
+		budget := budgets.Default
+		if slices.Contains(budgets.LongRoutes, route) {
+			budget = budgets.Long
+		}
+
+		if budget <= 0 {
+			c.Next()
+
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(c.Request.Context(), budget)
+		defer cancel()
+
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return
+		}
+
+		logger.Warn(
+			"request exceeded its time budget",
+			zap.String("route", route),
+			zap.String("method", c.Request.Method),
+			zap.Duration("budget", budget),
+			zap.String("request_id", RequestID(c)),
+		)
+
+		if !c.Writer.Written() {
+			response.WriteTimeout(c)
+		}
+	}
+}
+
+// clearConnectionDeadlines lifts the server's read and write timeouts, which
+// would otherwise cut a stream off. Test recorders do not support deadlines.
+func clearConnectionDeadlines(writer http.ResponseWriter) {
+	controller := http.NewResponseController(writer)
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+}
+
+// BodyLimits sets the largest body each class of route accepts.
+type BodyLimits struct {
+	Default      int64
+	Upload       int64
+	UploadRoutes []string
+}
+
+// BodyLimit refuses a declared oversized body before the handler runs and cuts
+// off a chunked one at the cap while it is read.
+func BodyLimit(limits BodyLimits) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		limit := limits.Default
+		if slices.Contains(limits.UploadRoutes, c.FullPath()) {
+			limit = limits.Upload
+		}
+
+		if limit <= 0 {
+			c.Next()
+
+			return
+		}
+
+		if c.Request.ContentLength > limit {
+			response.WriteRequestTooLarge(c)
+
+			return
+		}
+
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		c.Next()
+	}
+}

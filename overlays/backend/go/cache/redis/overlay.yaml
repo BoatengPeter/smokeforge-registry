@@ -7,6 +7,8 @@ ops:
       - {path: internal/cache/cache_test.go, dest: internal/cache/cache_test.go}
       - {path: internal/cache/redis/store.go.tmpl, dest: internal/cache/redis/store.go}
       - {path: internal/cache/redis/store_test.go.tmpl, dest: internal/cache/redis/store_test.go}
+      - {path: internal/cache/redis/ratelimit.go.tmpl, dest: internal/cache/redis/ratelimit.go}
+      - {path: internal/cache/redis/ratelimit_test.go.tmpl, dest: internal/cache/redis/ratelimit_test.go}
       - {path: internal/config/config_cache.go, dest: internal/config/config_cache.go}
       - {path: internal/config/config_cache_test.go, dest: internal/config/config_cache_test.go}
       - {path: compose.cache.yaml, dest: compose.cache.yaml}
@@ -74,6 +76,11 @@ ops:
         if err := cacheStore.Ping(ctx); err != nil {
         	logger.Warn("cache unavailable; continuing without cache", zap.Error(err))
         }
+  - insertAfter:
+      file: cmd/api/main.go
+      anchor: http-options
+      marker: cache:redis-http
+      content: 'httpapi.WithRateLimitStore(cacheStore),'
   - insertAfter:
       file: Makefile
       anchor: cache-phony

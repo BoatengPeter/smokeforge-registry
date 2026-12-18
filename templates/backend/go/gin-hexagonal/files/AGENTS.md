@@ -15,7 +15,7 @@ rules, skill routing, and required quality gate.
 - Zap structured logging
 - `go-playground/validator`
 - UUIDv7 identifiers
-- `golang.org/x/time/rate` per-IP rate limiting
+- GCRA rate limiting per identity or address, in memory or shared through Redis
 - Optional PostgreSQL, pgx, sqlc, and goose
 - Optional JWT auth with rotating refresh sessions and TOTP
 - Optional Docker and GitHub Actions overlays
@@ -111,6 +111,18 @@ The skills CLI rewrites the file in its own format (sorted keys, `./`-prefixed
 local sources); smokeforge does not read those fields. When `cache:redis` or
 `queue:rabbitmq` recorded the file, `smokeforge doctor` then reports it as
 drifted and `smokeforge add` needs `--force`, so add smokeforge features first.
+
+## Changelog and features
+
+Two files record what is being built. Update both in the same change as the
+code, before reporting completion:
+
+- [FEATURES.md](FEATURES.md): the list of features, with status and where each
+  one lives. Read it first to learn what already exists.
+- [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+
+Skip them only when nothing a user or operator would notice has changed, such
+as a refactor or a formatting fix.
 
 ## Planning and engineering workflow
 

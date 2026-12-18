@@ -40,3 +40,8 @@ make ci
 - Never build SQL with string concatenation.
 - Keep pprof on the separate opt-in listener.
 - Run `make ci` before claiming completion.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

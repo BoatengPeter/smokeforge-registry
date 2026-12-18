@@ -28,6 +28,8 @@ var (
 	ErrIdempotencyMismatch = errors.New("idempotency key reused with different request")
 	// ErrIdempotencyKey means a mutation arrived without an Idempotency-Key.
 	ErrIdempotencyKey = errors.New("idempotency key is required")
+	// ErrIdempotencyInProgress means the first request with the key is running.
+	ErrIdempotencyInProgress = errors.New("idempotency key is in progress")
 )
 
 const idempotencyTTL = 24 * time.Hour
@@ -269,6 +271,49 @@ func (s *Service) Delete(ctx context.Context, userID, itemID uuid.UUID, version 
 
 type mutation func(tx pgx.Tx) (Item, int64, int, error)
 
+// claimKey locks the key for the rest of the transaction and returns the stored
+// response when the key already completed. A duplicate of a running request is
+// refused at once rather than queued, so retries cannot exhaust the pool.
+func claimKey(ctx context.Context, tx pgx.Tx, userID uuid.UUID, key, hash string) (result Result, found bool, err error) {
+	var claimed bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, "idempotency:"+userID.String()+":"+key).Scan(&claimed); err != nil {
+		return Result{}, false, fmt.Errorf("claim idempotency key: %w", err)
+	}
+
+	if !claimed {
+		return Result{}, false, ErrIdempotencyInProgress
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE user_id = $1 AND key = $2 AND expires_at <= now()`, userID, key); err != nil {
+		return Result{}, false, fmt.Errorf("drop expired idempotency key: %w", err)
+	}
+
+	var storedHash string
+
+	stored := Result{Replayed: true}
+
+	err = tx.QueryRow(ctx, `
+		SELECT request_hash, status_code, response_body
+		FROM idempotency_keys
+		WHERE user_id = $1 AND key = $2`, userID, key).
+		Scan(&storedHash, &stored.Status, &stored.Body)
+
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Result{}, false, nil
+	case err != nil:
+		return Result{}, false, fmt.Errorf("read idempotency key: %w", err)
+	case storedHash != hash:
+		return Result{}, false, ErrIdempotencyMismatch
+	default:
+		return stored, true, nil
+	}
+}
+
+// mutate claims the key, applies the change, and stores the response in one
+// transaction, so they commit or roll back together and a failure, panic, or
+// lost connection always frees the key. PostgreSQL is the only store involved;
+// Redis being absent or down cannot affect the guarantee.
 func (s *Service) mutate(ctx context.Context, userID uuid.UUID, key, hash, operation string, apply mutation) (Result, error) {
 	if key == "" {
 		return Result{}, ErrIdempotencyKey
@@ -281,31 +326,9 @@ func (s *Service) mutate(ctx context.Context, userID uuid.UUID, key, hash, opera
 
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var (
-		storedHash string
-		status     int
-		body       []byte
-	)
-
-	err = tx.QueryRow(ctx, `
-		SELECT request_hash, status_code, response_body
-		FROM idempotency_keys
-		WHERE user_id = $1 AND key = $2 AND expires_at > now()`, userID, key).
-		Scan(&storedHash, &status, &body)
-	if err == nil {
-		if storedHash != hash {
-			return Result{}, ErrIdempotencyMismatch
-		}
-
-		if commitErr := tx.Commit(ctx); commitErr != nil {
-			return Result{}, fmt.Errorf("commit replayed mutation: %w", commitErr)
-		}
-
-		return Result{Status: status, Body: body, Replayed: true}, nil
-	}
-
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Result{}, fmt.Errorf("read idempotency key: %w", err)
+	stored, found, err := claimKey(ctx, tx, userID, key, hash)
+	if err != nil || found {
+		return stored, err
 	}
 
 	item, seq, status, err := apply(tx)

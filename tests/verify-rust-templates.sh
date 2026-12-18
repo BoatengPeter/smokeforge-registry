@@ -61,7 +61,7 @@ test -f "$TMP/base/tests/response_test.rs"
 test -d "$TMP/base/.sqlx"
 
 echo "== rust/axum api preset with database/auth/docker/ci"
-generate "$TMP/api" api --feature cache:redis --feature pagination --feature totp --feature search:meilisearch --feature search-sync:rabbitmq --feature media --feature media-provider:minio --feature queue:rabbitmq --feature scheduler:leader --feature dedupe:redis --feature compression:gzip --feature docker --feature ci:github
+generate "$TMP/api" api --feature sync:library --feature cache:redis --feature pagination --feature totp --feature search:meilisearch --feature search-sync:rabbitmq --feature media --feature media-provider:minio --feature queue:rabbitmq --feature scheduler:leader --feature dedupe:redis --feature compression:gzip --feature docker --feature ci:github
 check "$TMP/api"
 test -f "$TMP/api/tests/auth_db_test.rs"
 test -f "$TMP/api/tests/database_test.rs"

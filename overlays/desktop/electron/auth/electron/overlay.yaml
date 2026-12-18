@@ -9,6 +9,8 @@ ops:
       - {path: src/main/features/auth/auth-client.ts, dest: src/main/features/auth/auth-client.ts}
       - {path: src/main/features/auth/auth.ipc.ts, dest: src/main/features/auth/auth.ipc.ts}
       - {path: src/main/features/sync/library-sync.ts, dest: src/main/features/sync/library-sync.ts}
+      - {path: src/main/features/sync/sync-response.ts, dest: src/main/features/sync/sync-response.ts}
+      - {path: tests/unit/sync-response.test.ts, dest: tests/unit/sync-response.test.ts}
       - {path: src/main/features/sync/library-sync.ipc.ts, dest: src/main/features/sync/library-sync.ipc.ts}
       - {path: src/shared/ipc/sync.ts, dest: src/shared/ipc/sync.ts}
       - {path: src/renderer/src/features/auth/auth-hooks.ts, dest: src/renderer/src/features/auth/auth-hooks.ts}

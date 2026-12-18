@@ -44,3 +44,8 @@ cargo test --workspace
 
 A failing command blocks completion. Report actual output; do not claim success
 without fresh evidence.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

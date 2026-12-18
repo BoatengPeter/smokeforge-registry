@@ -64,7 +64,7 @@ ops:
       file: src/main.rs
       anchor: router-search
       marker: search-router
-      content: 'let application = application.merge(search::http::router(search_service));'
+      content: 'features.add_routes(search::http::router(search_service));'
   - insertAfter:
       file: Makefile
       anchor: search-phony

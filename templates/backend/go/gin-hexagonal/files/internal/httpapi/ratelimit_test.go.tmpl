@@ -1,0 +1,129 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/ratelimit"
+	"github.com/gin-gonic/gin"
+)
+
+type brokenStore struct{}
+
+func (brokenStore) Take(context.Context, string, ratelimit.Policy) (ratelimit.Decision, error) {
+	return ratelimit.Decision{}, errors.New("store down")
+}
+
+type limitedRequest struct {
+	method, path, body, peer, forwarded, user string
+}
+
+func rateLimitConfig() config.Config {
+	cfg := testConfig()
+	cfg.RateLimitRPS, cfg.RateLimitBurst = 0.001, 2
+	cfg.RateLimitUserRPS, cfg.RateLimitUserBurst = 0.001, 3
+	cfg.RateLimitWriteRPS, cfg.RateLimitWriteBurst = 0.001, 1
+	cfg.RateLimitLoginRPS, cfg.RateLimitLoginBurst = 0.001, 1
+	cfg.RateLimitExemptRoutes = []string{"/hooks"}
+
+	return cfg
+}
+
+func TestRateLimitPolicies(t *testing.T) {
+	t.Parallel()
+
+	get := limitedRequest{method: http.MethodGet, path: "/api/v1/ping", peer: "203.0.113.1:1"}
+	with := func(change func(*limitedRequest)) limitedRequest {
+		request := get
+		change(&request)
+
+		return request
+	}
+	login := func(email string) limitedRequest {
+		return limitedRequest{method: http.MethodPost, path: "/login", body: `{"email":"` + email + `"}`, peer: "203.0.113.9:1"}
+	}
+	write := limitedRequest{method: http.MethodPost, path: "/items", peer: "203.0.113.1:1", user: "a"}
+
+	tests := []struct {
+		name     string
+		requests []limitedRequest
+		proxies  []string
+		store    ratelimit.Store
+		last     int
+	}{
+		{name: "anonymous limit", requests: []limitedRequest{get, get, get}, last: http.StatusTooManyRequests},
+		{name: "separate clients", requests: []limitedRequest{get, get, with(func(r *limitedRequest) { r.peer = "203.0.113.2:1" })}, last: http.StatusOK},
+		{name: "users behind one address", requests: []limitedRequest{get, get, with(func(r *limitedRequest) { r.user = "a" })}, last: http.StatusOK},
+		{name: "spoofed forwarded address", requests: []limitedRequest{get, get, with(func(r *limitedRequest) { r.forwarded = "198.51.100.7" })}, last: http.StatusTooManyRequests},
+		{name: "trusted forwarded address", proxies: []string{"203.0.113.1"}, requests: []limitedRequest{get, get, with(func(r *limitedRequest) { r.forwarded = "198.51.100.7" })}, last: http.StatusOK},
+		{name: "health is exempt", requests: []limitedRequest{get, get, get, with(func(r *limitedRequest) { r.path = "/healthz" })}, last: http.StatusOK},
+		{name: "webhook is exempt", requests: []limitedRequest{get, get, get, with(func(r *limitedRequest) { r.method, r.path = http.MethodPost, "/hooks" })}, last: http.StatusOK},
+		{name: "write policy", requests: []limitedRequest{write, write}, last: http.StatusTooManyRequests},
+		{name: "login policy", requests: []limitedRequest{login("a@example.com"), login("A@example.com ")}, last: http.StatusTooManyRequests},
+		{name: "login policy per account", requests: []limitedRequest{login("a@example.com"), login("b@example.com")}, last: http.StatusOK},
+		{name: "store outage fails open", store: brokenStore{}, requests: []limitedRequest{get, get, get, get}, last: http.StatusOK},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := rateLimitConfig()
+			cfg.TrustedProxies = test.proxies
+			options := []Option{
+				WithPinger(stubPinger{message: "pong"}),
+				WithLoginRoutes("/login"),
+				WithIdentityResolver(func(c *gin.Context) (string, bool) {
+					user := c.GetHeader("X-Test-User")
+
+					return user, user != ""
+				}),
+				WithRegistrar(routeFunc(func(router gin.IRouter) {
+					for _, path := range []string{"/login", "/items", "/hooks"} {
+						router.POST(path, func(c *gin.Context) {
+							body, _ := c.GetRawData()
+							c.String(http.StatusOK, string(body))
+						})
+					}
+				})),
+			}
+
+			if test.store != nil {
+				options = append(options, WithRateLimitStore(test.store))
+			}
+
+			router := newTestRouterWithConfig(t, cfg, options...)
+
+			var recorder *httptest.ResponseRecorder
+
+			for _, item := range test.requests {
+				request := httptest.NewRequestWithContext(t.Context(), item.method, item.path, strings.NewReader(item.body))
+				request.RemoteAddr = item.peer
+				request.Header.Set("X-Forwarded-For", item.forwarded)
+				request.Header.Set("X-Test-User", item.user)
+
+				recorder = httptest.NewRecorder()
+				router.ServeHTTP(recorder, request)
+
+				if recorder.Code == http.StatusOK && item.body != "" && recorder.Body.String() != item.body {
+					t.Fatalf("handler read %q, want the original body", recorder.Body)
+				}
+			}
+
+			if recorder.Code != test.last {
+				t.Fatalf("last status = %d, want %d: %s", recorder.Code, test.last, recorder.Body)
+			}
+
+			if test.last == http.StatusTooManyRequests {
+				if problemCode(t, recorder) != "rate_limited" || recorder.Header().Get("RateLimit-Remaining") != "0" || recorder.Header().Get("Retry-After") != "1000" {
+					t.Fatalf("headers = %v, body = %s", recorder.Header(), recorder.Body)
+				}
+			}
+		})
+	}
+}

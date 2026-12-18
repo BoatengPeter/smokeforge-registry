@@ -8,6 +8,8 @@ with async `get`, `set`, `delete`, and `ping` methods.
 - Writes require an explicit positive TTL.
 - The API logs a warning when Redis is unavailable at startup; cache usage stays
   opt-in per feature.
+- API rate limits are shared between instances through one atomic script. If Redis
+  fails, requests are allowed.
 - Do not cache secrets or authorization decisions without a deliberate policy.
 
 ```bash

@@ -1,0 +1,165 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/response"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+type routeFunc func(router gin.IRouter)
+
+func (f routeFunc) RegisterRoutes(router gin.IRouter) { f(router) }
+
+func problemCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
+	t.Helper()
+
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/problem+json") {
+		t.Fatalf("content type = %q, want problem details", got)
+	}
+
+	var problem response.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("decode problem: %v", err)
+	}
+
+	return problem.Code
+}
+
+func TestRequestBudgets(t *testing.T) {
+	t.Parallel()
+
+	const (
+		short = 20 * time.Millisecond
+		long  = 10 * time.Second
+	)
+
+	waitThenFail := func(c *gin.Context) {
+		<-c.Request.Context().Done()
+		response.WriteInternalError(c, zap.NewNop(), errors.New("query cancelled"))
+	}
+	reportDeadline := func(c *gin.Context) {
+		deadline, ok := c.Request.Context().Deadline()
+		c.JSON(http.StatusOK, gin.H{"bounded": ok, "long": ok && time.Until(deadline) > short})
+	}
+
+	tests := []struct {
+		name     string
+		path     string
+		handler  gin.HandlerFunc
+		status   int
+		code     string
+		contains string
+	}{
+		{name: "silent handler", path: "/work", handler: func(c *gin.Context) { <-c.Request.Context().Done() }, status: http.StatusGatewayTimeout, code: "request_timeout"},
+		{name: "late server error", path: "/work", handler: waitThenFail, status: http.StatusGatewayTimeout, code: "request_timeout"},
+		{name: "early server error", path: "/work", handler: func(c *gin.Context) {
+			response.WriteInternalError(c, zap.NewNop(), errors.New("boom"))
+		}, status: http.StatusInternalServerError, code: "internal_error"},
+		{name: "response written in time", path: "/work", handler: func(c *gin.Context) {
+			c.String(http.StatusOK, "done")
+			<-c.Request.Context().Done()
+		}, status: http.StatusOK, contains: "done"},
+		{name: "long route", path: "/reports/:id", handler: reportDeadline, status: http.StatusOK, contains: `"long":true`},
+		{name: "streaming route", path: "/events/:id", handler: reportDeadline, status: http.StatusOK, contains: `"bounded":false`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := testConfig()
+			cfg.RequestTimeout = short
+			cfg.LongRequestTimeout = long
+			cfg.LongRoutes = []string{"/reports/:id"}
+			cfg.StreamingRoutes = []string{"/events/:id"}
+
+			router := newTestRouterWithConfig(t, cfg, WithRegistrar(routeFunc(func(router gin.IRouter) {
+				router.GET(test.path, test.handler)
+			})))
+			recorder := httptest.NewRecorder()
+			path := strings.ReplaceAll(test.path, ":id", "42")
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
+
+			if recorder.Code != test.status {
+				t.Fatalf("status = %d, want %d: %s", recorder.Code, test.status, recorder.Body)
+			}
+
+			if test.code != "" {
+				if got := problemCode(t, recorder); got != test.code {
+					t.Fatalf("code = %q, want %q", got, test.code)
+				}
+			}
+
+			if !strings.Contains(recorder.Body.String(), test.contains) {
+				t.Fatalf("body = %s, want %q", recorder.Body, test.contains)
+			}
+		})
+	}
+}
+
+func TestBodyLimits(t *testing.T) {
+	t.Parallel()
+
+	bind := func(c *gin.Context) {
+		var input struct {
+			Name string `json:"name"`
+		}
+		if err := c.ShouldBindJSON(&input); err != nil {
+			response.WriteValidationError(c, err)
+
+			return
+		}
+
+		c.Status(http.StatusNoContent)
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		chunked bool
+		status  int
+	}{
+		{name: "declared", path: "/items", status: http.StatusRequestEntityTooLarge},
+		{name: "cut off mid-read", path: "/items", chunked: true, status: http.StatusRequestEntityTooLarge},
+		{name: "upload route", path: "/uploads", status: http.StatusNoContent},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := testConfig()
+			cfg.MaxUploadBytes = 8192
+			cfg.UploadRoutes = []string{"/uploads"}
+			router := newTestRouterWithConfig(t, cfg, WithRegistrar(routeFunc(func(router gin.IRouter) {
+				router.POST(test.path, bind)
+			})))
+
+			var body io.Reader = strings.NewReader(`{"name":"` + strings.Repeat("x", 2048) + `"}`)
+			if test.chunked {
+				body = io.MultiReader(body)
+			}
+
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodPost, test.path, body))
+
+			if recorder.Code != test.status {
+				t.Fatalf("status = %d, want %d: %s", recorder.Code, test.status, recorder.Body)
+			}
+
+			if test.status == http.StatusRequestEntityTooLarge && problemCode(t, recorder) != "request_too_large" {
+				t.Fatalf("body = %s", recorder.Body)
+			}
+		})
+	}
+}

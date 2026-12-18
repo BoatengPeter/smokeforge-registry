@@ -94,7 +94,10 @@ ops:
       file: src/main.rs
       anchor: router-auth
       marker: auth:jwt-router
-      content: 'let application = application.merge(auth::router(auth_service.clone()));'
+      content: |-
+        features.add_routes(auth::router(auth_service.clone()));
+        features.identity = Some(auth::identity_resolver(auth_service.clone()));
+        features.login_routes.extend(auth::login_routes());
   - env: {key: JWT_SECRET, example: replace-with-a-generated-32-byte-secret, secret: true}
   - env: {key: JWT_ISSUER, example: smokeforge-api}
   - env: {key: JWT_AUDIENCE, example: smokeforge-clients}
