@@ -1,5 +1,40 @@
 # Runbook: PostgreSQL backup and restore
 
+## The encryption key: read this first
+
+> **If you lose `WALG_LIBSODIUM_KEY`, every backup is permanently unreadable.**
+> Nobody can recover it: not the storage provider, not WAL-G. The server that
+> holds the key is the same server you would be restoring after losing.
+
+Before the first real data goes in:
+
+1. Create the key once: `openssl rand -hex 32`.
+2. Save it in **two places off this server**, for example the team password
+   manager and a sealed copy with the business owner. Save the storage address
+   and access keys beside it; a restore needs all of them.
+3. Give at least two people access.
+4. Prove the saved copy works: do a restore on another machine using only what
+   you saved, not the server's `.env`. Repeat it in the quarterly drill.
+
+Never commit the key, send it in chat or email, or keep it in the same bucket as
+the backups.
+
+### Changing the key
+
+A new key cannot read old backups. Changing it starts a separate set:
+
+1. Keep the old key, labelled with the dates it covers.
+2. In `.env`, set the new key **and a new, empty `WALG_S3_PREFIX`**, so the two
+   sets never mix.
+3. `docker compose up -d`, then check that `backup-list` shows a new base backup.
+4. Delete the old set and the old key only once you no longer need to restore to
+   a date before the change.
+
+If the key leaked, do the same at once, then delete the old set: whoever has the
+key and the bucket can read the data.
+
+## Conventions
+
 Run every command from `deploy/postgres`, next to `compose.db.yml` and `.env`.
 Set this once per shell:
 
@@ -18,13 +53,12 @@ archives to object storage, drops a table, and restores to just before the drop.
 | Base backup | A full copy, at start and nightly, newest seven kept | Restores reach back about seven days |
 
 A restore is the newest base backup **before** the target time plus every WAL
-segment up to it. Both are compressed and encrypted with `WALG_LIBSODIUM_KEY`;
-without that key they are unreadable, so keep a copy off the host.
+segment up to it. Both are compressed and encrypted with `WALG_LIBSODIUM_KEY`.
 
 ## First deployment
 
-1. `cp .env.example .env` and fill it in. Create the key with
-   `openssl rand -hex 32`.
+1. `cp .env.example .env` and fill it in. Create and **save the encryption key**
+   as described above.
 2. Create the application network if it does not exist: `docker network create app`.
 3. `docker compose up -d --build --wait`.
 4. Run the health checks below.
@@ -171,7 +205,7 @@ The temporary server archives to the same prefix on a new timeline. Set
 ## Quarterly drill
 
 A backup counts only once a restore from it has worked. Restore to a few hours
-ago in a temporary project, then record:
+ago in a temporary project, using the **saved copy** of the key, then record:
 
 | Date | Fetch + replay + promotion (RTO) | Newest row vs target (RPO) | By |
 | --- | --- | --- | --- |

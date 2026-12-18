@@ -38,3 +38,8 @@ Migrators take turns by polling an advisory lock, so any number may start at
 once, and a migration may use `CREATE INDEX CONCURRENTLY`
 (start the file with `-- no-transaction`). A feature added later may bring a
 lower-numbered migration; it is applied too.
+
+## Backups
+
+The database in `compose.db.yaml` is for development and has no backups. To host
+PostgreSQL yourself, add them with `smokeforge add backup:wal-g`.

@@ -24,14 +24,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: >-
-            Fixes: workspace, fullstack, and mobile root CI render jobs only for
-            the selected targets (no job-level hashFiles, which GitHub rejects);
-            workflow templates use Node 24 action majors (checkout v7,
-            pnpm/action-setup v6, setup-go v7, setup-node v7, setup-java v6,
-            setup-android v4, golangci-lint-action v9); the Go sync:library
-            overlay passes the generated golangci-lint config; generated docs
-            explain how the skills CLI rewrites skills-lock.json. Requires
-            smokeforge 0.3.12+.
+            Go and Rust APIs share one hardened HTTP contract: time and size
+            budgets per route, rate limits by user or address (shared through
+            Redis when selected), unknown JSON fields logged or rejected, and one
+            table of error codes. Idempotency keys run once, with or without
+            Redis. New backup:wal-g feature: encrypted point-in-time PostgreSQL
+            backups with a tested restore runbook. Every stack ships CHANGELOG.md
+            and FEATURES.md for agents to maintain. Fixes: Rust feature routes
+            bypassed the base middleware; adding a feature could break Go
+            migrations; MinIO images are replaced because upstream withdrew them.
+            IMPORTANT for new projects: set TRUSTED_PROXIES behind a load
+            balancer or proxy (docs/DEPLOYMENT.md), and save the backup
+            encryption key off the server. Requires smokeforge 0.3.12+.
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" \
