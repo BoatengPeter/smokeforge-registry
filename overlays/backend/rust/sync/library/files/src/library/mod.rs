@@ -4,4 +4,4 @@ pub mod routes;
 pub mod service;
 
 pub use routes::{document, router};
-pub use service::LibraryService;
+pub use service::{IdempotencyClaim, ItemFields, LibraryService};

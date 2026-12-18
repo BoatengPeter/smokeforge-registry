@@ -13,7 +13,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Content type for RFC 9457 problem responses.
 pub const PROBLEM_CONTENT_TYPE: &str = "application/problem+json; charset=utf-8";
@@ -141,7 +140,8 @@ pub fn problem_response(problem: ProblemDetails) -> Response {
     response
 }
 
-/// Adds request path and ID to any RFC 9457 response produced downstream.
+/// Turns every error into a complete RFC 9457 response and gives JSON responses
+/// the content type the Go API sends.
 pub async fn finalize_problem(request: Request, next: Next) -> Response {
     let instance = request.uri().path().to_owned();
     let request_id = request
@@ -150,7 +150,17 @@ pub async fn finalize_problem(request: Request, next: Next) -> Response {
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
 
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
+
+    if response.headers().get(header::CONTENT_TYPE)
+        == Some(&HeaderValue::from_static("application/json"))
+    {
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+    }
+
     let status = response.status();
     let is_problem = is_problem_response(&response);
     let is_error = status.is_client_error() || status.is_server_error();
@@ -159,66 +169,50 @@ pub async fn finalize_problem(request: Request, next: Next) -> Response {
         return response;
     }
 
+    // A typed JSON error is the handler's own contract; framework defaults are
+    // plain text or empty and never reach the client.
+    if !is_problem && is_json_response(&response) {
+        return response;
+    }
+
     let (mut parts, body) = response.into_parts();
-    let bytes = match to_bytes(body, MAX_PROBLEM_BYTES).await {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            let mut problem = ProblemDetails::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "response_read_failed",
-                "Internal server error",
-                "The response could not be finalized.",
-            )
-            .with_instance(instance.clone());
-
-            if let Some(request_id) = request_id.clone() {
-                problem = problem.with_request_id(request_id);
-            }
-
-            return problem_response(problem);
-        }
+    let problem = if is_problem {
+        to_bytes(body, MAX_PROBLEM_BYTES)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<ProblemDetails>(&bytes).ok())
+    } else {
+        None
     };
-
-    if !is_problem {
-        if !bytes.is_empty() {
-            return Response::from_parts(parts, Body::from(bytes));
-        }
-
+    let mut problem = problem.unwrap_or_else(|| {
         let title = status.canonical_reason().unwrap_or("Request failed");
-        let mut problem =
-            ProblemDetails::new(status, problem_code(status), title, title).with_instance(instance);
 
-        if let Some(request_id) = request_id {
-            problem = problem.with_request_id(request_id);
-        }
+        ProblemDetails::new(status, problem_code(status), title, title)
+    });
 
-        return problem_response(problem);
+    problem.instance.get_or_insert(instance);
+    if problem.request_id.is_none() {
+        problem.request_id = request_id;
     }
 
-    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
-        return Response::from_parts(parts, Body::from(bytes));
-    };
-
-    if let Some(object) = value.as_object_mut() {
-        object
-            .entry("instance")
-            .or_insert_with(|| Value::String(instance));
-
-        if let Some(request_id) = request_id {
-            object
-                .entry("request_id")
-                .or_insert_with(|| Value::String(request_id));
-        }
-    }
-
-    let Ok(body) = serde_json::to_vec(&value) else {
-        return Response::from_parts(parts, Body::from(bytes));
-    };
-
-    parts.status = status;
+    // Keep headers set downstream, such as Allow and Retry-After.
     parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(PROBLEM_CONTENT_TYPE),
+    );
 
-    Response::from_parts(parts, Body::from(body))
+    let body = serde_json::to_vec(&problem).map_or_else(|_| Body::empty(), Body::from);
+
+    Response::from_parts(parts, body)
+}
+
+fn is_json_response(response: &Response) -> bool {
+    response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"))
 }
 
 fn is_problem_response(response: &Response) -> bool {
@@ -231,19 +225,18 @@ fn is_problem_response(response: &Response) -> bool {
 
 fn problem_code(status: StatusCode) -> &'static str {
     match status.as_u16() {
-        400 => "bad_request",
+        400 => "invalid_request",
         401 => "unauthorized",
         403 => "forbidden",
         404 => "not_found",
         405 => "method_not_allowed",
-        408 => "request_timeout",
         413 => "request_too_large",
         422 => "validation_failed",
         429 => "rate_limited",
         500 => "internal_error",
         502 => "bad_gateway",
         503 => "service_unavailable",
-        504 => "gateway_timeout",
+        504 => "request_timeout",
         _ => "request_failed",
     }
 }

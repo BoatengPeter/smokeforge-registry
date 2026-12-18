@@ -24,6 +24,21 @@ skills under `.agents/skills` and `.claude/skills`.
 - When an API contract changes, update every client that uses it in the same
   change, and update [CONTEXT-MAP.md](CONTEXT-MAP.md) if a boundary moves.
 
+## Changelog and features
+
+Two files record what is being built. Update both in the same change as the
+code, before reporting completion:
+
+- [FEATURES.md](FEATURES.md): the list of features, with status and where each
+  one lives. Read it first to learn what already exists.
+- [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+
+These root files cover the product as a whole. Each app under `apps/` keeps its
+own pair; record app-level detail there.
+
+Skip them only when nothing a user or operator would notice has changed, such
+as a refactor or a formatting fix.
+
 ## Planning and engineering workflow
 
 Matt Pocock's skills, pinned in `skills-lock.json`, cover how work is planned,

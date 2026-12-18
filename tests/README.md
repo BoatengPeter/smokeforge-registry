@@ -33,7 +33,18 @@ adds `testing:e2e` (and `playwright.config.ts`) on Next.js and Electron, and
 leaves Go and egui projects without it. It needs a CLI that understands
 `stackRequires` (0.3.11+).
 
-All scripts require `SMOKEFORGE_BIN` pointing to a built smokeforge binary.
+`verify-agent-docs.sh` checks that every stack ships `CHANGELOG.md` and
+`FEATURES.md` and that its agent files link both. It is static and needs no CLI.
+
+`verify-contract.sh` starts a generated Go API and a generated Rust API, runs
+the scenarios in `contract/run.py` against both, and fails on any difference a
+client could see. It needs `DATABASE_SERVER`, a PostgreSQL URL without a
+database name.
+
+`verify-templates.sh` also runs the Go database tests when `TEST_DATABASE_URL`
+is set. The Rust tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` the same way.
+
+All other scripts require `SMOKEFORGE_BIN` pointing to a built smokeforge binary.
 The Rust script also requires `cargo` and a Rust toolchain.
 
 ```bash

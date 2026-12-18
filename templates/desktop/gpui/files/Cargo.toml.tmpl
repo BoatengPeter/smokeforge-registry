@@ -35,6 +35,9 @@ uuid = { version = "1.29.2", features = ["serde", "v4"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# The `inventory` macro behind `gpui_kit::actions!` names a target newer than the
+# pinned toolchain knows.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

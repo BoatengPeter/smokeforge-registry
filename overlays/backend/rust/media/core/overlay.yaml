@@ -82,7 +82,7 @@ ops:
       file: src/main.rs
       anchor: router-media
       marker: media-router
-      content: 'let application = application.merge(media::router(media_service, auth_service.clone()));'
+      content: 'features.add_routes(media::router(media_service, auth_service.clone()));'
   - env: {key: MEDIA_S3_ENDPOINT, example: "http://localhost:9000"}
   - env: {key: MEDIA_S3_PUBLIC_ENDPOINT, example: "http://localhost:9000"}
   - env: {key: MEDIA_S3_REGION, example: us-east-1}

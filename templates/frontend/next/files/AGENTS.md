@@ -117,6 +117,18 @@ of one-file routing/data/form/presentation mixes.
 - Run `lint`, `typecheck`, `test`, and `build` before finishing changes. See
   `CONTEXT.md`; never claim completion without fresh verification output.
 
+## Changelog and features
+
+Two files record what is being built. Update both in the same change as the
+code, before reporting completion:
+
+- [FEATURES.md](FEATURES.md): the list of features, with status and where each
+  one lives. Read it first to learn what already exists.
+- [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+
+Skip them only when nothing a user or operator would notice has changed, such
+as a refactor or a formatting fix.
+
 ## Planning and engineering workflow
 
 Matt Pocock's skills, pinned in `skills-lock.json`, cover how work is planned,

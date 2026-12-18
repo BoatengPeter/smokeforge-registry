@@ -1,0 +1,96 @@
+use std::{error::Error, sync::Arc};
+
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
+#[rustfmt::skip]
+use {{.crate_name}}::{error::AppError, library::{IdempotencyClaim, ItemFields, LibraryService}};
+
+async fn insert_user(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')")
+        .bind(id)
+        .bind(format!("{id}@example.com"))
+        .execute(pool)
+        .await?;
+
+    Ok(id)
+}
+
+async fn create(
+    service: &LibraryService,
+    user: Uuid,
+    item: Uuid,
+    key: &str,
+    hash: &str,
+) -> Result<bool, AppError> {
+    let (_, _, replayed) = service
+        .create(
+            user,
+            item,
+            ItemFields {
+                title: "item".to_owned(),
+                description: String::new(),
+                status: "draft".to_owned(),
+                tags: Vec::new(),
+            },
+            IdempotencyClaim {
+                key: key.to_owned(),
+                hash: hash.to_owned(),
+            },
+        )
+        .await?;
+
+    Ok(replayed)
+}
+
+#[tokio::test]
+async fn idempotency_keys_run_once() -> Result<(), Box<dyn Error>> {
+    let Ok(database_url) = std::env::var("TEST_DATABASE_URL") else {
+        return Ok(());
+    };
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&database_url)
+        .await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+
+    let service = Arc::new(LibraryService::new(pool.clone()));
+    let user = insert_user(&pool).await?;
+    let item = Uuid::new_v4();
+
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let service = service.clone();
+        calls.spawn(async move { create(&service, user, item, "same", "hash").await });
+    }
+
+    let mut fresh = 0;
+    while let Some(result) = calls.join_next().await {
+        match result? {
+            Ok(replayed) => fresh += u32::from(!replayed),
+            Err(error) => assert_eq!(error.code(), "idempotency_in_progress"),
+        }
+    }
+    assert_eq!(fresh, 1);
+    assert!(create(&service, user, item, "same", "hash").await?);
+
+    let reused = create(&service, user, Uuid::new_v4(), "same", "other").await;
+    assert_eq!(reused.unwrap_err().code(), "idempotency_key_reused");
+
+    let other = insert_user(&pool).await?;
+    assert!(!create(&service, other, Uuid::new_v4(), "same", "hash").await?);
+
+    sqlx::query(
+        "UPDATE idempotency_keys SET expires_at = now() - interval '1 hour' WHERE user_id = $1",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await?;
+    assert!(!create(&service, user, Uuid::new_v4(), "same", "fresh").await?);
+
+    let failed = create(&service, user, item, "retry", "hash").await;
+    assert_eq!(failed.unwrap_err().code(), "item_exists");
+    assert!(!create(&service, user, Uuid::new_v4(), "retry", "hash").await?);
+
+    Ok(())
+}

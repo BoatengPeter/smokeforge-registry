@@ -77,6 +77,22 @@ pub struct Mutation {
     pub change_seq: i64,
 }
 
+/// The editable fields of an item.
+#[derive(Clone, Debug)]
+pub struct ItemFields {
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub tags: Vec<String>,
+}
+
+/// An idempotency key and the fingerprint of the request that carries it.
+#[derive(Clone, Debug)]
+pub struct IdempotencyClaim {
+    pub key: String,
+    pub hash: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct LibraryService {
     pool: PgPool,
@@ -182,16 +198,12 @@ impl LibraryService {
         &self,
         user_id: Uuid,
         item_id: Uuid,
-        title: String,
-        description: String,
-        status: String,
-        tags: Vec<String>,
-        key: String,
-        hash: String,
+        fields: ItemFields,
+        claim: IdempotencyClaim,
     ) -> Result<(i32, String, bool), AppError> {
-        self.mutate(user_id, key, hash, move |tx| {
+        self.mutate(user_id, claim, move |tx| {
             Box::pin(async move {
-                let tags = serde_json::to_string(&tags).map_err(internal)?;
+                let tags = serde_json::to_string(&fields.tags).map_err(internal)?;
                 let row = sqlx::query_as::<_, ItemRow>(
                     "INSERT INTO library_items (id, user_id, title, description, status, tags)
                      VALUES ($1, $2, $3, $4, $5, $6::jsonb)
@@ -199,9 +211,9 @@ impl LibraryService {
                 )
                 .bind(item_id)
                 .bind(user_id)
-                .bind(title)
-                .bind(description)
-                .bind(status)
+                .bind(fields.title)
+                .bind(fields.description)
+                .bind(fields.status)
                 .bind(tags)
                 .fetch_one(&mut **tx)
                 .await
@@ -221,23 +233,19 @@ impl LibraryService {
         user_id: Uuid,
         item_id: Uuid,
         version: i64,
-        title: String,
-        description: String,
-        status: String,
-        tags: Vec<String>,
-        key: String,
-        hash: String,
+        fields: ItemFields,
+        claim: IdempotencyClaim,
     ) -> Result<(i32, String, bool), AppError> {
-        self.mutate(user_id, key, hash, move |tx| {
+        self.mutate(user_id, claim, move |tx| {
             Box::pin(async move {
-                let tags = serde_json::to_string(&tags).map_err(internal)?;
+                let tags = serde_json::to_string(&fields.tags).map_err(internal)?;
                 let row = sqlx::query_as::<_, ItemRow>(
                     "UPDATE library_items
                      SET title = $1, description = $2, status = $3, tags = $4::jsonb, version = version + 1, updated_at = now()
                      WHERE id = $5 AND user_id = $6 AND version = $7 AND deleted_at IS NULL
                      RETURNING id, title, description, status, tags::text AS tags, version, created_at, updated_at, deleted_at",
                 )
-                .bind(title).bind(description).bind(status).bind(tags)
+                .bind(fields.title).bind(fields.description).bind(fields.status).bind(tags)
                 .bind(item_id).bind(user_id).bind(version)
                 .fetch_optional(&mut **tx)
                 .await
@@ -256,10 +264,9 @@ impl LibraryService {
         user_id: Uuid,
         item_id: Uuid,
         version: i64,
-        key: String,
-        hash: String,
+        claim: IdempotencyClaim,
     ) -> Result<(i32, String, bool), AppError> {
-        self.mutate(user_id, key, hash, move |tx| {
+        self.mutate(user_id, claim, move |tx| {
             Box::pin(async move {
                 let row = sqlx::query_as::<_, ItemRow>(
                     "UPDATE library_items
@@ -283,8 +290,7 @@ impl LibraryService {
     async fn mutate<F>(
         &self,
         user_id: Uuid,
-        key: String,
-        hash: String,
+        IdempotencyClaim { key, hash }: IdempotencyClaim,
         apply: F,
     ) -> Result<(i32, String, bool), AppError>
     where
@@ -303,9 +309,36 @@ impl LibraryService {
             ));
         }
         let mut tx = self.pool.begin().await.map_err(internal)?;
+
+        // The lock is held until the transaction ends, so the key and the change
+        // commit or roll back together, with or without Redis. A duplicate is
+        // refused at once rather than queued, so retries cannot exhaust the pool.
+        let claimed: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("idempotency:{user_id}:{key}"))
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal)?;
+        if !claimed {
+            return Err(conflict(
+                "idempotency_in_progress",
+                "The first request with this idempotency key is still running.",
+            )
+            .with_retry_after(1));
+        }
+
+        sqlx::query(
+            "DELETE FROM idempotency_keys WHERE user_id = $1 AND key = $2 AND expires_at <= now()",
+        )
+        .bind(user_id)
+        .bind(&key)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal)?;
+
         let cached = sqlx::query(
             "SELECT request_hash, status_code, response_body::text AS response_body
-             FROM idempotency_keys WHERE user_id = $1 AND key = $2 AND expires_at > now()",
+             FROM idempotency_keys WHERE user_id = $1 AND key = $2",
         )
         .bind(user_id)
         .bind(&key)
@@ -315,8 +348,10 @@ impl LibraryService {
         if let Some(row) = cached {
             let stored_hash: String = row.try_get("request_hash").map_err(internal)?;
             if stored_hash != hash {
-                return Err(conflict(
+                return Err(AppError::new(
+                    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
                     "idempotency_key_reused",
+                    "Idempotency key reused",
                     "The idempotency key was reused with a different request.",
                 ));
             }
@@ -329,7 +364,7 @@ impl LibraryService {
         let body = serde_json::to_string(&response).map_err(internal)?;
         sqlx::query(
             "INSERT INTO idempotency_keys (user_id, key, request_hash, status_code, response_body, expires_at)
-             VALUES ($1, $2, $3, $4, $5::jsonb, now() + ($6 || ' hours')::interval)",
+             VALUES ($1, $2, $3, $4, $5::jsonb, now() + make_interval(hours => $6))",
         )
         .bind(user_id).bind(key).bind(hash).bind(status).bind(&body).bind(IDEMPOTENCY_TTL_HOURS)
         .execute(&mut *tx).await.map_err(internal)?;

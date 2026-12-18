@@ -5,6 +5,8 @@ ops:
   - addFiles:
       - {path: src/cache/mod.rs, dest: src/cache/mod.rs}
       - {path: src/cache/redis/mod.rs, dest: src/cache/redis/mod.rs}
+      - {path: src/cache/redis/ratelimit.rs, dest: src/cache/redis/ratelimit.rs}
+      - {path: tests/redis_ratelimit_test.rs.tmpl, dest: tests/redis_ratelimit_test.rs}
       - {path: src/config/config_cache.rs, dest: src/config/config_cache.rs}
       - {path: compose.cache.yaml, dest: compose.cache.yaml}
       - {path: compose.override.cache.yaml, dest: compose.override.cache.yaml}
@@ -46,7 +48,7 @@ ops:
       file: src/main.rs
       anchor: import-cache
       marker: cache-import
-      content: 'use {{.crate_name}}::cache::redis::RedisCache;'
+      content: 'use {{.crate_name}}::{cache::redis::RedisCache, ratelimit};'
   - insertAfter:
       file: src/main.rs
       anchor: main-cache
@@ -65,6 +67,14 @@ ops:
         {
             tracing::warn!(error = %error, "cache ping failed; continuing");
         }
+  - insertAfter:
+      file: src/main.rs
+      anchor: router-cache
+      marker: cache-rate-limit
+      content: |-
+        features.share_rate_limits(
+            cache.map(|cache| std::sync::Arc::new(cache) as std::sync::Arc<dyn ratelimit::Store>),
+        );
   - insertAfter:
       file: Makefile
       anchor: cache-phony

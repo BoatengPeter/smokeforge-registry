@@ -39,3 +39,8 @@ boundaries, data flow, repositories, or use cases. Invoke
 Invoke `.agents/skills/kotlin-testing` before writing or changing tests. Invoke
 `.agents/skills/mobile-android-design` before changing Compose layouts, theme,
 navigation, accessibility, or adaptive behaviour.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

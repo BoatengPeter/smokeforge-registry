@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Json, Router,
-    body::Bytes,
     extract::{Path, Query},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -13,8 +12,14 @@ use sha2::{Digest, Sha256};
 use utoipa::OpenApi;
 use uuid::Uuid;
 
-use super::service::{Changes, Item, LibraryService, Mutation, Snapshot};
-use crate::{auth::AuthService, error::AppError};
+use super::service::{
+    Changes, IdempotencyClaim, Item, ItemFields, LibraryService, Mutation, Snapshot,
+};
+use crate::{
+    auth::{AuthService, CurrentUser},
+    error::AppError,
+    json::RawJson,
+};
 
 #[derive(Debug, Deserialize)]
 struct ChangesQuery {
@@ -55,20 +60,18 @@ pub fn router(pool: sqlx::PgPool, auth: Arc<AuthService>) -> Router {
 
 async fn snapshot(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
+    CurrentUser(user): CurrentUser,
 ) -> Result<Json<Snapshot>, AppError> {
-    let user = current_user(&auth, &headers).await?;
+    let user = user.id;
     Ok(Json(service.snapshot(user).await?))
 }
 
 async fn changes(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
+    CurrentUser(user): CurrentUser,
     Query(query): Query<ChangesQuery>,
 ) -> Result<Json<Changes>, AppError> {
-    let user = current_user(&auth, &headers).await?;
+    let user = user.id;
     Ok(Json(
         service
             .changes(user, query.cursor.unwrap_or(0), query.limit.unwrap_or(200))
@@ -78,35 +81,37 @@ async fn changes(
 
 async fn get_item(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
-    headers: HeaderMap,
+    CurrentUser(user): CurrentUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Item>, AppError> {
-    let user = current_user(&auth, &headers).await?;
+    let user = user.id;
     Ok(Json(service.get(user, id).await?))
 }
 
 async fn create(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
+    CurrentUser(user): CurrentUser,
     headers: HeaderMap,
-    body: Bytes,
+    RawJson {
+        value: input,
+        bytes,
+    }: RawJson<CreateRequest>,
 ) -> Result<Response, AppError> {
-    let user = current_user(&auth, &headers).await?;
-    let input: CreateRequest = serde_json::from_slice(&body).map_err(|_| validation())?;
+    let user = user.id;
     validate(&input.title, input.status.as_deref(), input.tags.as_deref())?;
     let key = idempotency_key(&headers)?;
-    let hash = request_hash("POST", "/api/v1/library", &body);
+    let hash = request_hash("POST", "/api/v1/library", &bytes);
     let (status, body, replayed) = service
         .create(
             user,
             input.id,
-            input.title.trim().to_owned(),
-            input.description.unwrap_or_default(),
-            input.status.unwrap_or_else(|| "draft".to_owned()),
-            input.tags.unwrap_or_default(),
-            key,
-            hash,
+            ItemFields {
+                title: input.title.trim().to_owned(),
+                description: input.description.unwrap_or_default(),
+                status: input.status.unwrap_or_else(|| "draft".to_owned()),
+                tags: input.tags.unwrap_or_default(),
+            },
+            IdempotencyClaim { key, hash },
         )
         .await?;
     Ok(mutation_response(status, body, replayed))
@@ -114,28 +119,31 @@ async fn create(
 
 async fn update(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
+    CurrentUser(user): CurrentUser,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-    body: Bytes,
+    RawJson {
+        value: input,
+        bytes,
+    }: RawJson<UpdateRequest>,
 ) -> Result<Response, AppError> {
-    let user = current_user(&auth, &headers).await?;
-    let input: UpdateRequest = serde_json::from_slice(&body).map_err(|_| validation())?;
+    let user = user.id;
     validate(&input.title, input.status.as_deref(), input.tags.as_deref())?;
     let version = parse_version(&headers)?;
     let key = idempotency_key(&headers)?;
-    let hash = request_hash("PATCH", &format!("/api/v1/library/{id}"), &body);
+    let hash = request_hash("PATCH", &format!("/api/v1/library/{id}"), &bytes);
     let (status, body, replayed) = service
         .update(
             user,
             id,
             version,
-            input.title.trim().to_owned(),
-            input.description.unwrap_or_default(),
-            input.status.unwrap_or_else(|| "draft".to_owned()),
-            input.tags.unwrap_or_default(),
-            key,
-            hash,
+            ItemFields {
+                title: input.title.trim().to_owned(),
+                description: input.description.unwrap_or_default(),
+                status: input.status.unwrap_or_else(|| "draft".to_owned()),
+                tags: input.tags.unwrap_or_default(),
+            },
+            IdempotencyClaim { key, hash },
         )
         .await?;
     Ok(mutation_response(status, body, replayed))
@@ -143,27 +151,18 @@ async fn update(
 
 async fn delete_item(
     Extension(service): Extension<Arc<LibraryService>>,
-    Extension(auth): Extension<Arc<AuthService>>,
+    CurrentUser(user): CurrentUser,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let user = current_user(&auth, &headers).await?;
+    let user = user.id;
     let version = parse_version(&headers)?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("DELETE", &format!("/api/v1/library/{id}"), &[]);
-    let (status, body, replayed) = service.delete(user, id, version, key, hash).await?;
+    let (status, body, replayed) = service
+        .delete(user, id, version, IdempotencyClaim { key, hash })
+        .await?;
     Ok(mutation_response(status, body, replayed))
-}
-
-async fn current_user(auth: &AuthService, headers: &HeaderMap) -> Result<Uuid, AppError> {
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| AppError::unauthorized("A valid access token is required."))?;
-
-    Ok(auth.current_user(token).await?.id)
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, AppError> {
@@ -207,19 +206,16 @@ fn validate(title: &str, status: Option<&str>, tags: Option<&[String]>) -> Resul
     if title.trim().is_empty() || title.len() > 160 {
         return Err(validation());
     }
-    if let Some(status) = status {
-        if !matches!(status, "draft" | "active" | "archived") {
-            return Err(validation());
-        }
+    if status.is_some_and(|status| !matches!(status, "draft" | "active" | "archived")) {
+        return Err(validation());
     }
-    if let Some(tags) = tags {
-        if tags.len() > 12
+    if tags.is_some_and(|tags| {
+        tags.len() > 12
             || tags
                 .iter()
                 .any(|tag| tag.trim().is_empty() || tag.len() > 32)
-        {
-            return Err(validation());
-        }
+    }) {
+        return Err(validation());
     }
     Ok(())
 }

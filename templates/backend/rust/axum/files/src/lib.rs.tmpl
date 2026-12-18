@@ -1,8 +1,11 @@
 //! HTTP application composition for {{.project_name}}.
 
+pub mod budget;
 pub mod config;
 pub mod error;
 pub mod health;
+pub mod json;
+pub mod ratelimit;
 pub mod response;
 pub mod state;
 pub mod telemetry;
@@ -11,29 +14,31 @@ pub mod telemetry;
 use std::{sync::Arc, time::Duration};
 
 use axum::{
-    Json, Router,
-    extract::{DefaultBodyLimit, State},
+    Extension, Json, Router,
+    extract::State,
     http::{HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::{from_fn, from_fn_with_state},
     routing::get,
 };
 use serde::Serialize;
-use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::{
     catch_panic::CatchPanicLayer,
     compression::CompressionLayer,
     cors::{AllowMethods, AllowOrigin, CorsLayer},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     set_header::SetResponseHeaderLayer,
-    timeout::TimeoutLayer,
     trace::TraceLayer,
 };
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
+    budget::Budgets,
     config::Config,
     error::AppError,
     health::{health_check, ready_check},
+    json::UnknownFields,
+    ratelimit::{IdentityResolver, Limiter, Store},
     state::AppState,
 };
 
@@ -64,8 +69,42 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     document
 }
 
-/// Builds the HTTP router with the base middleware stack.
+/// What feature modules add to the application.
+#[derive(Default)]
+pub struct Features {
+    /// Feature routes; add to them with [`Features::add_routes`].
+    pub routes: Router,
+    /// Limits authenticated callers by identity instead of address.
+    pub identity: Option<IdentityResolver>,
+    /// Route patterns that accept credentials or one-time codes.
+    pub login_routes: Vec<String>,
+    /// Shares rate limits between instances.
+    pub rate_limit_store: Option<Arc<dyn Store>>,
+}
+
+impl Features {
+    /// Adds routes behind the same middleware as the base routes.
+    pub fn add_routes(&mut self, routes: Router) {
+        self.routes = std::mem::take(&mut self.routes).merge(routes);
+    }
+
+    /// Shares rate limits between instances when a store is available.
+    pub fn share_rate_limits(&mut self, store: Option<Arc<dyn Store>>) {
+        self.rate_limit_store = store;
+    }
+}
+
+/// Builds the HTTP router without feature routes.
 pub fn app(config: &Config, state: AppState) -> Result<Router, Box<dyn std::error::Error>> {
+    app_with_features(config, state, Features::default())
+}
+
+/// Builds the HTTP router with every route behind the base middleware stack.
+pub fn app_with_features(
+    config: &Config,
+    state: AppState,
+    features: Features,
+) -> Result<Router, Box<dyn std::error::Error>> {
     let request_id_header = header::HeaderName::from_static("x-request-id");
     let origins = config.cors_origins();
     let methods = parse_methods(&config.cors_allowed_methods)?;
@@ -103,23 +142,31 @@ pub fn app(config: &Config, state: AppState) -> Result<Router, Box<dyn std::erro
         cors
     };
 
-    let governor = GovernorConfigBuilder::default()
-        .per_second(config.rate_limit_per_second)
-        .burst_size(config.rate_limit_burst)
-        .finish()
-        .ok_or("invalid rate limit configuration")?;
+    let budgets = Budgets::new(config);
+    let limiter = Arc::new(Limiter::new(
+        config,
+        features.rate_limit_store,
+        features.identity,
+        features.login_routes,
+    )?);
+    let unknown_fields: UnknownFields = config.json_unknown_fields.parse()?;
 
+    // Layers run bottom to top: the last one added sees the request first.
     let router = Router::new()
         .route("/healthz", get(health_check))
         .route("/readyz", get(ready_check))
         .route("/api/v1/ping", get(ping))
         .merge(SwaggerUi::new("/docs").url("/openapi.json", openapi()))
-        .layer(GovernorLayer::new(Arc::new(governor)))
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(config.request_timeout_seconds),
-        ))
-        .layer(DefaultBodyLimit::max(config.max_body_bytes))
+        .with_state(state)
+        .merge(features.routes)
+        .fallback(not_found)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(Extension(unknown_fields))
+        .layer(from_fn_with_state(budgets.clone(), budget::deadline))
+        .layer(from_fn_with_state(limiter, ratelimit::limit))
+        .layer(from_fn_with_state(budgets, budget::body_limit))
+        .layer(CatchPanicLayer::new())
+        .layer(from_fn(response::finalize_problem))
         .layer(CompressionLayer::new())
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(
@@ -139,11 +186,8 @@ pub fn app(config: &Config, state: AppState) -> Result<Router, Box<dyn std::erro
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
         ))
         .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
-        .layer(axum::middleware::from_fn(response::finalize_problem))
         .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
-        .layer(TraceLayer::new_for_http())
-        .layer(CatchPanicLayer::new())
-        .with_state(state);
+        .layer(TraceLayer::new_for_http());
 
     if config.app_env == "production" {
         return Ok(router.layer(SetResponseHeaderLayer::overriding(
@@ -162,8 +206,18 @@ async fn ping(State(_state): State<AppState>) -> Result<Json<PingResponse>, AppE
     }))
 }
 
-/// Returns the HTTP status used when no route matches.
-pub const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
+async fn not_found() -> AppError {
+    AppError::not_found("The requested resource does not exist.")
+}
+
+async fn method_not_allowed() -> AppError {
+    AppError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "Method not allowed",
+        "The method is not supported for this resource.",
+    )
+}
 
 fn parse_methods(value: &str) -> Result<Vec<Method>, Box<dyn std::error::Error>> {
     value

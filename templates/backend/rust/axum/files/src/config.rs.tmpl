@@ -5,6 +5,8 @@ use figment::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::{json::UnknownFields, ratelimit::Network};
+
 // smokeforge:anchor config-modules
 
 /// Runtime configuration loaded from environment variables.
@@ -18,10 +20,24 @@ pub struct Config {
     pub public_base_url: String,
     pub log_level: String,
     pub request_timeout_seconds: u64,
+    pub long_request_timeout_seconds: u64,
+    pub long_request_routes: String,
+    pub streaming_routes: String,
     pub shutdown_timeout_seconds: u64,
     pub max_body_bytes: usize,
-    pub rate_limit_per_second: u64,
+    pub max_upload_bytes: usize,
+    pub upload_routes: String,
+    pub json_unknown_fields: String,
+    pub rate_limit_per_second: f64,
     pub rate_limit_burst: u32,
+    pub rate_limit_user_per_second: f64,
+    pub rate_limit_user_burst: u32,
+    pub rate_limit_write_per_second: f64,
+    pub rate_limit_write_burst: u32,
+    pub rate_limit_login_per_second: f64,
+    pub rate_limit_login_burst: u32,
+    pub rate_limit_exempt_routes: String,
+    pub trusted_proxies: String,
     pub cors_allowed_origins: String,
     pub cors_allowed_methods: String,
     pub cors_allowed_headers: String,
@@ -48,15 +64,30 @@ impl Default for Config {
             http_port: {{.http_port}},
             public_base_url: "http://localhost:{{.http_port}}".to_owned(),
             log_level: "info".to_owned(),
-            request_timeout_seconds: 30,
+            request_timeout_seconds: 15,
+            long_request_timeout_seconds: 25,
+            long_request_routes: String::new(),
+            streaming_routes: String::new(),
             shutdown_timeout_seconds: 10,
             max_body_bytes: 1_048_576,
-            rate_limit_per_second: 20,
+            max_upload_bytes: 10_485_760,
+            upload_routes: String::new(),
+            json_unknown_fields: "log".to_owned(),
+            rate_limit_per_second: 20.0,
             rate_limit_burst: 40,
+            rate_limit_user_per_second: 40.0,
+            rate_limit_user_burst: 80,
+            rate_limit_write_per_second: 10.0,
+            rate_limit_write_burst: 20,
+            rate_limit_login_per_second: 0.1,
+            rate_limit_login_burst: 10,
+            rate_limit_exempt_routes: String::new(),
+            trusted_proxies: String::new(),
             cors_allowed_origins: String::new(),
             cors_allowed_methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS".to_owned(),
-            cors_allowed_headers: "Authorization,Content-Type".to_owned(),
-            cors_exposed_headers: "X-Request-ID".to_owned(),
+            cors_allowed_headers: "Authorization,Content-Type,X-Requested-With,Idempotency-Key,If-Match"
+                .to_owned(),
+            cors_exposed_headers: "X-Request-ID,Retry-After,Idempotent-Replayed,RateLimit-Limit,RateLimit-Remaining,RateLimit-Reset".to_owned(),
             cors_allow_credentials: true,
             cors_max_age_seconds: 43_200,
             // smokeforge:anchor config-defaults
@@ -89,6 +120,66 @@ impl Config {
             .collect()
     }
 
+    /// Returns the proxies whose forwarding headers are trusted.
+    pub fn trusted_networks(&self) -> Result<Vec<Network>, String> {
+        list(&self.trusted_proxies)
+            .iter()
+            .map(|value| value.parse())
+            .collect()
+    }
+
+    fn validate_limits(&self) -> Result<(), String> {
+        if self.long_request_timeout_seconds < self.request_timeout_seconds {
+            return Err(
+                "LONG_REQUEST_TIMEOUT_SECONDS must be at least REQUEST_TIMEOUT_SECONDS".to_owned(),
+            );
+        }
+
+        if self.max_body_bytes == 0 {
+            return Err("MAX_BODY_BYTES must be positive".to_owned());
+        }
+
+        if self.max_upload_bytes < self.max_body_bytes {
+            return Err("MAX_UPLOAD_BYTES must be at least MAX_BODY_BYTES".to_owned());
+        }
+
+        for (name, per_second, burst) in [
+            (
+                "RATE_LIMIT",
+                self.rate_limit_per_second,
+                self.rate_limit_burst,
+            ),
+            (
+                "RATE_LIMIT_USER",
+                self.rate_limit_user_per_second,
+                self.rate_limit_user_burst,
+            ),
+            (
+                "RATE_LIMIT_WRITE",
+                self.rate_limit_write_per_second,
+                self.rate_limit_write_burst,
+            ),
+            (
+                "RATE_LIMIT_LOGIN",
+                self.rate_limit_login_per_second,
+                self.rate_limit_login_burst,
+            ),
+        ] {
+            if !per_second.is_finite() || per_second < 0.0 {
+                return Err(format!("{name}_PER_SECOND must not be negative"));
+            }
+
+            if per_second > 0.0 && burst == 0 {
+                return Err(format!("{name}_BURST must be at least 1"));
+            }
+        }
+
+        self.json_unknown_fields.parse::<UnknownFields>()?;
+        self.trusted_networks()?;
+
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         if !matches!(
             self.app_env.as_str(),
@@ -111,17 +202,7 @@ impl Config {
             ));
         }
 
-        if self.max_body_bytes == 0 {
-            return Err(ConfigError::Invalid(
-                "MAX_BODY_BYTES must be positive".to_owned(),
-            ));
-        }
-
-        if self.rate_limit_burst == 0 && self.rate_limit_per_second > 0 {
-            return Err(ConfigError::Invalid(
-                "RATE_LIMIT_BURST must be at least 1".to_owned(),
-            ));
-        }
+        self.validate_limits().map_err(ConfigError::Invalid)?;
 
         if self.cors_allow_credentials && self.cors_origins().contains(&"*") {
             return Err(ConfigError::Invalid(
@@ -132,5 +213,40 @@ impl Config {
         // smokeforge:anchor config-validation
 
         Ok(())
+    }
+}
+
+/// Splits a comma-separated setting into trimmed, non-empty values.
+#[must_use]
+pub fn list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn misordered_budgets_are_rejected() {
+        assert!(Config::default().validate_limits().is_ok());
+
+        let invalid: [fn(&mut Config); 5] = [
+            |config| config.long_request_timeout_seconds = 1,
+            |config| config.max_upload_bytes = 1,
+            |config| config.rate_limit_login_burst = 0,
+            |config| config.json_unknown_fields = "ignore".to_owned(),
+            |config| config.trusted_proxies = "nonsense".to_owned(),
+        ];
+
+        for change in invalid {
+            let mut config = Config::default();
+            change(&mut config);
+            assert!(config.validate_limits().is_err());
+        }
     }
 }

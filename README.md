@@ -59,6 +59,9 @@ tests/                                 # contract/build matrix
 - Spec-first OpenAPI with `oapi-codegen`; Swagger UI at `/docs`.
 - Gin, Zap, `caarlos0/env`, validator, RFC 9457, rate limiting, graceful
   shutdown.
+- Go and Rust share one HTTP contract: error codes, time and size budgets, rate
+  limits, and idempotency. `tests/verify-contract.sh` compares running servers.
+- Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
 - Presets: `api` (default backend: Postgres + JWT) and `api-custom` (choose features).
 - Frontend presets: `fullstack` (default) and `frontend`.
 - Mobile presets: `mobile` (client-only) and `mobile-api` (API + Postgres/JWT).

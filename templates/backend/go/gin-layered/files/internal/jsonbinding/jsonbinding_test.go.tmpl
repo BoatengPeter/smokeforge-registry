@@ -1,0 +1,67 @@
+package jsonbinding
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/response"
+	"github.com/go-playground/validator/v10"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+type input struct {
+	Name string `json:"name" binding:"required"`
+}
+
+func TestBinding(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		mode         Mode
+		body         string
+		unknownField string
+		invalid      bool
+		warnings     int
+	}{
+		{name: "known", mode: ModeReject, body: `{"name":"a"}`},
+		{name: "logged", mode: ModeLog, body: `{"name":"a","extra":"b"}`, warnings: 1},
+		{name: "rejected", mode: ModeReject, body: `{"name":"a","extra":"b"}`, unknownField: "extra", warnings: 1},
+		{name: "log mode validates", mode: ModeLog, body: `{"extra":"b"}`, invalid: true, warnings: 1},
+		{name: "reject mode validates", mode: ModeReject, body: `{}`, invalid: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zap.WarnLevel)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/items", strings.NewReader(test.body))
+
+			var target input
+
+			err := New(test.mode, zap.New(core)).Bind(request, &target)
+
+			unknown, isUnknown := errors.AsType[*response.UnknownFieldError](err)
+			if isUnknown != (test.unknownField != "") || (isUnknown && unknown.Field != test.unknownField) {
+				t.Fatalf("error = %v, want unknown field %q", err, test.unknownField)
+			}
+
+			if _, invalid := errors.AsType[validator.ValidationErrors](err); invalid != test.invalid {
+				t.Fatalf("error = %v, want validation failure %v", err, test.invalid)
+			}
+
+			if err == nil && target.Name != "a" {
+				t.Fatalf("target = %+v", target)
+			}
+
+			if logs.Len() != test.warnings {
+				t.Fatalf("logged %d warnings, want %d", logs.Len(), test.warnings)
+			}
+		})
+	}
+}

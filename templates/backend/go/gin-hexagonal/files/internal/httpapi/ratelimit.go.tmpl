@@ -1,0 +1,210 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/ratelimit"
+	"{{.module_path}}/internal/response"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+)
+
+// IdentityResolver returns the authenticated caller of a request. The limiter
+// calls it itself because it runs before any route-level auth middleware.
+type IdentityResolver func(c *gin.Context) (string, bool)
+
+type rateLimiter struct {
+	store       ratelimit.Store
+	identity    IdentityResolver
+	logger      *zap.Logger
+	anonymous   ratelimit.Policy
+	user        ratelimit.Policy
+	write       ratelimit.Policy
+	login       ratelimit.Policy
+	loginRoutes []string
+	exempt      []string
+
+	warnsProxy bool
+	proxyOnce  sync.Once
+}
+
+type rateCheck struct {
+	policy ratelimit.Policy
+	key    string
+}
+
+func newRateLimiter(cfg config.Config, options options, logger *zap.Logger) *rateLimiter {
+	store := options.rateLimitStore
+	if store == nil {
+		store = ratelimit.NewMemory()
+	}
+
+	return &rateLimiter{
+		store:       ratelimit.NewBreaker(store),
+		identity:    options.identity,
+		logger:      logger,
+		anonymous:   ratelimit.Policy{Name: "anonymous", Rate: cfg.RateLimitRPS, Burst: cfg.RateLimitBurst},
+		user:        ratelimit.Policy{Name: "user", Rate: cfg.RateLimitUserRPS, Burst: cfg.RateLimitUserBurst},
+		write:       ratelimit.Policy{Name: "write", Rate: cfg.RateLimitWriteRPS, Burst: cfg.RateLimitWriteBurst},
+		login:       ratelimit.Policy{Name: "login", Rate: cfg.RateLimitLoginRPS, Burst: cfg.RateLimitLoginBurst},
+		loginRoutes: options.loginRoutes,
+		exempt:      append([]string{"/healthz", "/readyz"}, cfg.RateLimitExemptRoutes...),
+		warnsProxy:  len(cfg.TrustedProxies) == 0,
+	}
+}
+
+// warnUnconfiguredProxy reports, once, that requests come through a proxy the
+// API does not trust: every anonymous client then shares the proxy's limit.
+func (l *rateLimiter) warnUnconfiguredProxy(c *gin.Context) {
+	if !l.warnsProxy || c.GetHeader("X-Forwarded-For") == "" {
+		return
+	}
+
+	l.proxyOnce.Do(func() {
+		l.logger.Warn(
+			"requests arrive through a proxy but TRUSTED_PROXIES is not set; "+
+				"anonymous clients share one rate limit (see docs/DEPLOYMENT.md)",
+			zap.String("proxy", c.RemoteIP()),
+		)
+	})
+}
+
+func (l *rateLimiter) handle(c *gin.Context) {
+	l.warnUnconfiguredProxy(c)
+
+	if slices.Contains(l.exempt, c.FullPath()) {
+		c.Next()
+
+		return
+	}
+
+	var tightest *ratelimit.Decision
+
+	for _, check := range l.checks(c) {
+		if !check.policy.Enabled() {
+			continue
+		}
+
+		decision, err := l.store.Take(c.Request.Context(), check.policy.Name+":"+check.key, check.policy)
+		if err != nil {
+			l.logFailure(c, check.policy, err)
+
+			continue
+		}
+
+		if tightest == nil || !decision.Allowed || decision.Remaining < tightest.Remaining {
+			tightest = &decision
+		}
+
+		if !decision.Allowed {
+			writeRateHeaders(c, decision)
+			c.Header("Retry-After", seconds(max(decision.RetryAfter, time.Second)))
+			response.WriteTooManyRequests(c)
+
+			return
+		}
+	}
+
+	if tightest != nil {
+		writeRateHeaders(c, *tightest)
+	}
+
+	c.Next()
+}
+
+func (l *rateLimiter) checks(c *gin.Context) []rateCheck {
+	address := "ip:" + c.ClientIP()
+	caller := rateCheck{policy: l.anonymous, key: address}
+
+	if l.identity != nil {
+		if user, ok := l.identity(c); ok {
+			caller = rateCheck{policy: l.user, key: "user:" + user}
+		}
+	}
+
+	checks := []rateCheck{caller}
+
+	switch {
+	case slices.Contains(l.loginRoutes, c.FullPath()):
+		checks = append(checks, rateCheck{policy: l.login, key: address + ":" + c.FullPath() + ":" + accountKey(c)})
+	case !slices.Contains([]string{http.MethodGet, http.MethodHead, http.MethodOptions}, c.Request.Method):
+		checks = append(checks, rateCheck{policy: l.write, key: caller.key})
+	}
+
+	return checks
+}
+
+// logFailure stays quiet while the breaker is open; the failures that opened it
+// are already logged.
+func (l *rateLimiter) logFailure(c *gin.Context, policy ratelimit.Policy, err error) {
+	if errors.Is(err, ratelimit.ErrStoreUnavailable) {
+		return
+	}
+
+	l.logger.Warn(
+		"rate limit store failed; request allowed",
+		zap.Error(err),
+		zap.String("policy", policy.Name),
+		zap.String("request_id", RequestID(c)),
+	)
+}
+
+// accountKey hashes the account named in a login body and restores the body for
+// the handler. The body is already capped by BodyLimit.
+func accountKey(c *gin.Context) string {
+	if c.Request.Body == nil {
+		return ""
+	}
+
+	body, err := io.ReadAll(c.Request.Body)
+	c.Request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), failedReader{err: err}))
+
+	var account struct {
+		Email string `json:"email"`
+	}
+	if err != nil || json.Unmarshal(body, &account) != nil {
+		return ""
+	}
+
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(account.Email))))
+
+	return hex.EncodeToString(sum[:8])
+}
+
+// failedReader replays the error that ended the original body, so an oversized
+// body still reaches the handler as a 413.
+type failedReader struct {
+	err error
+}
+
+// Read implements io.Reader.
+func (r failedReader) Read([]byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+
+	return 0, io.EOF
+}
+
+func writeRateHeaders(c *gin.Context, decision ratelimit.Decision) {
+	c.Header("RateLimit-Limit", strconv.Itoa(decision.Limit))
+	c.Header("RateLimit-Remaining", strconv.Itoa(decision.Remaining))
+	c.Header("RateLimit-Reset", seconds(decision.ResetAfter))
+}
+
+func seconds(duration time.Duration) string {
+	return strconv.FormatInt(int64(math.Ceil(duration.Seconds())), 10)
+}

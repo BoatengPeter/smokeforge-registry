@@ -24,3 +24,8 @@ Read [AGENTS.md](AGENTS.md), [CONTEXT.md](CONTEXT.md), and
 - Keep root guidance limited to cross-client behavior and workspace commands.
 - Run `make test` or `make ci` when changing more than one client.
 - Never persist or log tokens, passwords, or server secrets.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

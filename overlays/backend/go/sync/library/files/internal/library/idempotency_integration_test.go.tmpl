@@ -1,0 +1,172 @@
+//go:build integration
+
+package library
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/database/migrator"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func newTestService(t *testing.T) (service *Service, userID uuid.UUID) {
+	t.Helper()
+
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	if err := migrator.Up(t.Context(), config.Config{
+		DatabaseURL: url, DatabaseConnectTimeout: 5 * time.Second, DatabaseMaxConnLifetime: time.Minute,
+	}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	pool, err := pgxpool.New(t.Context(), url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	t.Cleanup(pool.Close)
+
+	return NewService(pool), insertUser(t, pool)
+}
+
+func insertUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
+	t.Helper()
+
+	id := uuid.New()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')`, id, id.String()+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+
+	return id
+}
+
+func create(ctx context.Context, service *Service, user uuid.UUID, key, hash string) (Result, error) {
+	return service.Create(ctx, user, CreateInput{ID: uuid.New(), Title: "item", Status: "draft", Tags: []string{}}, key, hash)
+}
+
+func TestConcurrentDuplicatesRunOnce(t *testing.T) {
+	service, user := newTestService(t)
+
+	var (
+		group    sync.WaitGroup
+		mu       sync.Mutex
+		fresh    int
+		runs     int
+		started  = make(chan struct{})
+		finish   = make(chan struct{})
+		rejected = make(chan struct{}, 8)
+	)
+
+	apply := func(pgx.Tx) (Item, int64, int, error) {
+		mu.Lock()
+		runs++
+		mu.Unlock()
+		close(started)
+		<-finish
+
+		return Item{}, 1, 201, nil
+	}
+
+	call := func() {
+		result, err := service.mutate(context.Background(), user, "same", "hash", "create", apply)
+
+		switch {
+		case errors.Is(err, ErrIdempotencyInProgress):
+			rejected <- struct{}{}
+		case err != nil:
+			t.Errorf("mutate: %v", err)
+		case !result.Replayed:
+			mu.Lock()
+			fresh++
+			mu.Unlock()
+		}
+	}
+
+	group.Go(call)
+	<-started
+
+	for range 7 {
+		group.Go(call)
+	}
+
+	for range 7 {
+		select {
+		case <-rejected:
+		case <-time.After(10 * time.Second):
+			t.Error("a duplicate waited instead of being refused")
+		}
+	}
+
+	close(finish)
+	group.Wait()
+
+	if runs != 1 || fresh != 1 {
+		t.Fatalf("runs = %d, fresh = %d, want 1 and 1", runs, fresh)
+	}
+}
+
+func TestIdempotencyKeyLifecycle(t *testing.T) {
+	service, user := newTestService(t)
+	ctx := t.Context()
+
+	first, err := create(ctx, service, user, "key", "hash")
+	if err != nil || first.Replayed {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+
+	if replay, err := create(ctx, service, user, "key", "hash"); err != nil || !replay.Replayed {
+		t.Fatalf("replay = %+v, %v", replay, err)
+	}
+
+	if _, err := create(ctx, service, user, "key", "other"); !errors.Is(err, ErrIdempotencyMismatch) {
+		t.Fatalf("reused key error = %v", err)
+	}
+
+	other := insertUser(t, service.pool)
+	if result, err := create(ctx, service, other, "key", "hash"); err != nil || result.Replayed {
+		t.Fatalf("other user = %+v, %v", result, err)
+	}
+
+	if _, err := service.pool.Exec(ctx, `UPDATE idempotency_keys SET expires_at = now() - interval '1 hour' WHERE user_id = $1`, user); err != nil {
+		t.Fatalf("expire key: %v", err)
+	}
+
+	if result, err := create(ctx, service, user, "key", "fresh"); err != nil || result.Replayed {
+		t.Fatalf("expired key = %+v, %v", result, err)
+	}
+}
+
+func TestFailureReleasesKey(t *testing.T) {
+	service, user := newTestService(t)
+
+	boom := errors.New("boom")
+	if _, err := service.mutate(t.Context(), user, "key", "hash", "create", func(pgx.Tx) (Item, int64, int, error) {
+		return Item{}, 0, 0, boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("error = %v", err)
+	}
+
+	func() {
+		defer func() { _ = recover() }()
+
+		_, _ = service.mutate(t.Context(), user, "key", "hash", "create", func(pgx.Tx) (Item, int64, int, error) {
+			panic("boom")
+		})
+	}()
+
+	if result, err := create(t.Context(), service, user, "key", "hash"); err != nil || result.Replayed {
+		t.Fatalf("retry = %+v, %v", result, err)
+	}
+}

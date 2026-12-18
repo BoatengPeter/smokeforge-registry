@@ -220,6 +220,12 @@ impl AuthService {
         Ok(())
     }
 
+    /// Verifies an access token and returns the caller's ID.
+    pub fn authenticate(&self, access_token: &str) -> Result<uuid::Uuid, AppError> {
+        verify_access(access_token, &self.jwt_secret, &self.issuer, &self.audience)
+            .map(|claims| claims.sub)
+    }
+
     pub async fn current_user(&self, access_token: &str) -> Result<UserResponse, AppError> {
         let claims = verify_access(access_token, &self.jwt_secret, &self.issuer, &self.audience)?;
 

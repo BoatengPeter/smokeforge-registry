@@ -2,6 +2,7 @@
 package response
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,16 @@ func RequestID(c *gin.Context) string {
 type FieldError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
+}
+
+// UnknownFieldError is a JSON field the request type does not declare.
+type UnknownFieldError struct {
+	Field string
+}
+
+// Error implements error.
+func (e *UnknownFieldError) Error() string {
+	return fmt.Sprintf("unknown json field %q", e.Field)
 }
 
 // ErrorResponse is an RFC 9457 error response with stable extensions.
@@ -99,6 +110,11 @@ func WriteError(c *gin.Context, payload ErrorResponse) {
 		payload.Status = http.StatusInternalServerError
 	}
 
+	// A cancelled query surfaces as a server error; the real cause is the budget.
+	if payload.Status >= http.StatusInternalServerError && errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
+		payload = timeoutError()
+	}
+
 	if payload.RequestID == "" {
 		payload.RequestID = RequestID(c)
 	}
@@ -118,8 +134,24 @@ func WriteError(c *gin.Context, payload ErrorResponse) {
 	c.Abort()
 }
 
-// WriteValidationError maps validator errors to a 422 error response.
+// WriteValidationError maps a body that failed to bind: 413 when it was cut off
+// at the size cap, 422 for validator errors, and 400 for anything else.
 func WriteValidationError(c *gin.Context, err error) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		WriteRequestTooLarge(c)
+
+		return
+	}
+
+	if unknown, ok := errors.AsType[*UnknownFieldError](err); ok {
+		payload := NewError(http.StatusBadRequest, "unknown_field", "Unknown field", "The request contains a field this endpoint does not accept.")
+		payload.Errors = []FieldError{{Field: unknown.Field, Message: "This field is not recognized."}}
+
+		WriteError(c, payload)
+
+		return
+	}
+
 	var validationErrors validator.ValidationErrors
 	if !errors.As(err, &validationErrors) {
 		WriteError(c, NewError(http.StatusBadRequest, "invalid_request", "Invalid request", "The request could not be parsed."))
@@ -176,6 +208,20 @@ func WriteConflict(c *gin.Context, code, detail string) {
 // WriteTooManyRequests writes a 429 error response.
 func WriteTooManyRequests(c *gin.Context) {
 	WriteError(c, NewError(http.StatusTooManyRequests, "rate_limited", "Too many requests", "The request rate limit was exceeded."))
+}
+
+// WriteRequestTooLarge writes a 413 error response.
+func WriteRequestTooLarge(c *gin.Context) {
+	WriteError(c, NewError(http.StatusRequestEntityTooLarge, "request_too_large", "Request too large", "The request body exceeds the configured limit."))
+}
+
+// WriteTimeout writes a 504 error response for a request that ran out of budget.
+func WriteTimeout(c *gin.Context) {
+	WriteError(c, timeoutError())
+}
+
+func timeoutError() ErrorResponse {
+	return NewError(http.StatusGatewayTimeout, "request_timeout", "Request timed out", "The request exceeded its time budget.")
 }
 
 func errorStatus(status int) int32 {

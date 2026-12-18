@@ -127,8 +127,12 @@ feature that owns the data.
 - Scope credentials per environment.
 - Do not store secrets or large blobs in the cache.
 
+## Rate limiting
+
+Selecting this overlay shares the API's rate limits between instances through one
+atomic script. If Redis fails, requests are allowed.
+
 ## Future overlays
 
-Distributed rate limiting, Redis-backed sessions, and distributed locks are
-separate overlays. They can depend on `cache:redis` but must define their own
+Redis-backed sessions and distributed locks are separate overlays. They can depend on `cache:redis` but must define their own
 failure and consistency rules.

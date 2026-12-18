@@ -28,3 +28,8 @@ This is a Next.js App Router application scaffolded by smokeforge.
 - PostHog capture stays opt-in until consent.
 - Keep robots rules crawl-safe: do not block `/_next/`, CSS, JS, or images.
 - Run `lint`, `typecheck`, `test`, and `build` before claiming completion.
+
+## Changelog and features
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code.

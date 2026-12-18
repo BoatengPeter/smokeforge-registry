@@ -85,8 +85,8 @@ RequestID
   → SecurityHeaders
   → CORS
   → BodyLimit
+  → Deadline
   → RateLimit
-  → Timeout
   → generated and feature routes
 ```
 
@@ -98,10 +98,11 @@ RequestID
 - `SecurityHeaders` sets defensive browser headers; HSTS is added in production.
 - `CORS` handles preflight and actual cross-origin requests before body or rate
   limiting so browser clients can read those errors.
-- `BodyLimit` rejects oversized bodies.
-- `RateLimit` applies a bounded per-client-IP token bucket.
-- `Timeout` attaches a request deadline and returns 504 if the handler outlives
-  it without writing a response.
+- `BodyLimit` rejects oversized bodies, declared or cut off while reading.
+- `Deadline` attaches the route's time budget and returns 504 when it runs out. A
+  5xx reported after the deadline becomes the 504 too.
+- `RateLimit` applies the named policies and resolves the caller itself, because
+  it runs before route-level auth.
 
 Middleware dependencies come from injected configuration and the logger. The
 middleware constructors have no package-global mutable state. Add global

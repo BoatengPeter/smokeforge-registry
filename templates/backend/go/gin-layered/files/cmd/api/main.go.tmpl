@@ -15,6 +15,7 @@ import (
 	"{{.module_path}}/internal/app"
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/httpapi"
+	"{{.module_path}}/internal/jsonbinding"
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/server"
 	// smokeforge:anchor import-cache
@@ -42,6 +43,8 @@ func run() error {
 	defer func() {
 		_ = logger.Sync()
 	}()
+
+	jsonbinding.Install(jsonbinding.Mode(cfg.JSONUnknownFields), logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

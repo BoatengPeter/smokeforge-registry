@@ -66,9 +66,25 @@ if missing:
     sys.exit(1)
 PY
   (cd "$project" && GOWORK=off make install && GOWORK=off go test ./... && GOWORK=off go vet ./... && GOWORK=off go build ./...)
+  run_database_tests "$project"
   echo "  golangci-lint (generated .golangci.yml)"
   (cd "$project" && GOWORK=off "$GOLANGCI_LINT" run ./...)
   assert_auth_boundaries "$project"
+}
+
+# Integration tests need TEST_DATABASE_URL; CI always sets it.
+run_database_tests() {
+  local project="$1"
+
+  if [[ -z "${TEST_DATABASE_URL:-}" || ! -d "$project/internal/database" ]]; then
+    return
+  fi
+
+  echo "  integration tests"
+  (cd "$project" && GOWORK=off go test -race -tags integration ./internal/database/... )
+  if [[ -d "$project/internal/library" ]]; then
+    (cd "$project" && GOWORK=off go test -race -tags integration ./internal/library)
+  fi
 }
 
 assert_auth_boundaries() {

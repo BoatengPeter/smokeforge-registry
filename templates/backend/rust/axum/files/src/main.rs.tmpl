@@ -3,7 +3,7 @@ use std::{error::Error, time::Duration};
 use tokio::{net::TcpListener, signal};
 use tracing::info;
 
-use {{.crate_name}}::{app, config::Config, state::AppState, telemetry};
+use {{.crate_name}}::{Features, app_with_features, config::Config, state::AppState, telemetry};
 // smokeforge:anchor import-database
 // smokeforge:anchor import-auth
 // smokeforge:anchor import-cache
@@ -28,10 +28,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let state = AppState::new(config.service_name.clone());
     // smokeforge:anchor main-state
 
-    let application = app(&config, state)?;
+    #[allow(unused_mut)] // feature overlays add routes and hooks
+    let mut features = Features::default();
+    // smokeforge:anchor router-cache
     // smokeforge:anchor router-auth
     // smokeforge:anchor router-search
     // smokeforge:anchor router-media
+
+    let application = app_with_features(&config, state, features)?;
 
     let listener = TcpListener::bind(format!("0.0.0.0:{}", config.http_port)).await?;
     info!(address = %listener.local_addr()?, "http server listening");

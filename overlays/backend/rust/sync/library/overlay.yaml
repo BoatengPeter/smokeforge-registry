@@ -7,6 +7,7 @@ ops:
       - {path: src/library/mod.rs, dest: src/library/mod.rs}
       - {path: src/library/service.rs, dest: src/library/service.rs}
       - {path: src/library/routes.rs, dest: src/library/routes.rs}
+      - {path: tests/library_db_test.rs.tmpl, dest: tests/library_db_test.rs}
       - {path: docs/LIBRARY_SYNC.md, dest: docs/LIBRARY_SYNC.md}
   - insertAfter:
       file: src/lib.rs
@@ -28,7 +29,7 @@ ops:
       anchor: router-auth
       marker: sync:library-router
       content: |-
-        let application = application.merge(library::router(
+        features.add_routes(library::router(
             database.pool().clone(),
             auth_service.clone(),
         ));

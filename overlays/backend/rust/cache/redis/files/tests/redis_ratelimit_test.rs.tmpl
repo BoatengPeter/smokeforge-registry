@@ -1,0 +1,40 @@
+use std::error::Error;
+
+use uuid::Uuid;
+#[rustfmt::skip]
+use {{.crate_name}}::{
+    cache::redis::RedisCache,
+    config::Config,
+    ratelimit::{Policy, Store},
+};
+
+#[tokio::test]
+async fn instances_share_one_limit() -> Result<(), Box<dyn Error>> {
+    let Ok(redis_url) = std::env::var("TEST_REDIS_URL") else {
+        return Ok(());
+    };
+    let config = Config {
+        redis_url,
+        redis_key_prefix: "test".to_owned(),
+        ..Config::default()
+    };
+    let instances = [
+        RedisCache::connect(&config).await?,
+        RedisCache::connect(&config).await?,
+    ];
+    let policy = Policy {
+        name: "test",
+        per_second: 0.01,
+        burst: 2,
+    };
+    let key = Uuid::new_v4().to_string();
+
+    assert_eq!(instances[0].take(&key, &policy).await?.remaining, 1);
+    assert_eq!(instances[1].take(&key, &policy).await?.remaining, 0);
+
+    let limited = instances[0].take(&key, &policy).await?;
+    assert!(!limited.allowed);
+    assert!((98..=100).contains(&limited.retry_after.as_secs()));
+
+    Ok(())
+}

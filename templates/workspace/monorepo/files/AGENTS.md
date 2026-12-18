@@ -32,6 +32,21 @@ Use `.claude/skills/` for the same workspace-level skills when using Claude.
   otherwise.
 - Do not add a client target outside the generated `apps/` layout.
 
+## Changelog and features
+
+Two files record what is being built. Update both in the same change as the
+code, before reporting completion:
+
+- [FEATURES.md](FEATURES.md): the list of features, with status and where each
+  one lives. Read it first to learn what already exists.
+- [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+
+These root files cover the product as a whole. Each app under `apps/` keeps its
+own pair; record app-level detail there.
+
+Skip them only when nothing a user or operator would notice has changed, such
+as a refactor or a formatting fix.
+
 ## Planning and engineering workflow
 
 Matt Pocock's skills, pinned in `skills-lock.json`, cover how work is planned,
