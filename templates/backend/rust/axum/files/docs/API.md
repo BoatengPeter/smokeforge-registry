@@ -65,5 +65,6 @@ Routes are named by pattern, for example `/api/v1/reports/{id}/export`.
   account. Health checks and `RATE_LIMIT_EXEMPT_ROUTES` are never limited.
   Limits are per process unless the Redis cache is selected, which shares them.
   If Redis fails, requests are allowed and a warning is logged.
-- **Proxies.** Set `TRUSTED_PROXIES` behind a load balancer. Until then every
-  client shares the proxy's address and therefore one anonymous limit.
+- **Proxies.** Behind a load balancer you **must** set `TRUSTED_PROXIES`
+  ([DEPLOYMENT.md](DEPLOYMENT.md)). Until then every signed-out client shares the
+  proxy's address and one limit.

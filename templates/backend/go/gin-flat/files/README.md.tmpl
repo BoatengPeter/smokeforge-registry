@@ -102,8 +102,17 @@ Configuration is validated at startup and fails fast on invalid values.
 | `LOG_LEVEL` | `info` | Zap level |
 | `APP_GIN_MODE` | `auto` | `auto`, `debug`, `release`, or `test`; `GIN_MODE` is owned by Gin |
 | `API_DOCS_ENABLED` | `auto` | Docs on in development, off in production |
-| `RATE_LIMIT_RPS` | `20` | Per-IP requests per second; `0` disables |
-| `RATE_LIMIT_BURST` | `40` | Token-bucket burst |
+| `REQUEST_TIMEOUT` | `15s` | Time budget of an ordinary request |
+| `LONG_REQUEST_TIMEOUT` | `25s` | Budget of the routes in `LONG_REQUEST_ROUTES` |
+| `STREAMING_ROUTES` | empty | Route patterns with no deadline |
+| `MAX_BODY_BYTES` | `1048576` | Largest request body |
+| `MAX_UPLOAD_BYTES` | `10485760` | Largest body for the routes in `UPLOAD_ROUTES` |
+| `JSON_UNKNOWN_FIELDS` | `log` | `log` or `reject` undeclared JSON fields |
+| `RATE_LIMIT_RPS`, `RATE_LIMIT_BURST` | `20`, `40` | Limit per address for signed-out callers; `0` disables |
+| `RATE_LIMIT_USER_RPS`, `RATE_LIMIT_USER_BURST` | `40`, `80` | Limit per signed-in user |
+| `RATE_LIMIT_WRITE_RPS`, `RATE_LIMIT_WRITE_BURST` | `10`, `20` | Extra limit on writes |
+| `RATE_LIMIT_LOGIN_RPS`, `RATE_LIMIT_LOGIN_BURST` | `0.1`, `10` | Extra limit on sign-in, per address and account |
+| `RATE_LIMIT_EXEMPT_ROUTES` | empty | Route patterns that are never limited |
 | `CORS_ALLOWED_ORIGINS` | empty | Comma-separated browser origins |
 | `CORS_ALLOWED_METHODS` | standard methods | Allowed preflight methods |
 | `CORS_ALLOWED_HEADERS` | auth/content headers | Allowed preflight headers |
@@ -114,11 +123,16 @@ Configuration is validated at startup and fails fast on invalid values.
 | `GOOGLE_CLIENT_SECRET` | empty | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URL` | derived | Google OAuth callback URL |
 | `OAUTH_SUCCESS_REDIRECT` | `PUBLIC_BASE_URL` | Post-login redirect |
-| `TRUSTED_PROXIES` | empty | Proxy IPs or CIDRs trusted for client IPs |
+| `TRUSTED_PROXIES` | empty | **Required behind a load balancer or proxy**: the IPs or CIDRs it connects from |
 | `PPROF_ADDR` | empty | Optional separate pprof listener |
 
 Never commit `.env`. Generated projects receive a local `.env`; production
 values must come from the deployment platform.
+
+## Before you go live
+
+Read [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). **Behind a load balancer or proxy
+you must set `TRUSTED_PROXIES`**, or all signed-out visitors share one rate limit.
 
 ## Errors and validation
 

@@ -6,6 +6,7 @@ Start here:
   dependency injection, and middleware order.
 - [API contract and versioning](API.md) — OpenAPI, Swagger, and breaking-change
   rules.
+- [Before you go live](DEPLOYMENT.md) — load balancers, timeouts, and backups.
 
 Feature overlays add their own documents when selected:
 

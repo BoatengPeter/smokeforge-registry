@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     body::{Body, to_bytes},
@@ -33,6 +39,7 @@ pub struct Limiter {
     login_routes: Vec<String>,
     exempt: Vec<String>,
     body_timeout: Duration,
+    proxy_warned: AtomicBool,
 }
 
 impl Limiter {
@@ -78,7 +85,22 @@ impl Limiter {
             login_routes,
             exempt,
             body_timeout: Duration::from_secs(config.request_timeout_seconds),
+            proxy_warned: AtomicBool::new(false),
         })
+    }
+
+    /// Reports, once, that requests come through a proxy the API does not trust:
+    /// every anonymous client then shares the proxy's limit.
+    fn warn_unconfigured_proxy(&self, headers: &HeaderMap) {
+        if self.trusted_proxies.is_empty()
+            && headers.contains_key("x-forwarded-for")
+            && !self.proxy_warned.swap(true, Ordering::Relaxed)
+        {
+            tracing::warn!(
+                "requests arrive through a proxy but TRUSTED_PROXIES is not set; \
+                 anonymous clients share one rate limit (see docs/DEPLOYMENT.md)"
+            );
+        }
     }
 
     fn caller(&self, request: &Request, address: &str) -> (&Policy, String) {
@@ -100,6 +122,8 @@ pub async fn limit(
     mut request: Request,
     next: Next,
 ) -> Response {
+    limiter.warn_unconfigured_proxy(request.headers());
+
     let route = budget::route(&request);
     if limiter.exempt.contains(&route) {
         return next.run(request).await;

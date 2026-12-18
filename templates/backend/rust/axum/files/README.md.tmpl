@@ -16,6 +16,11 @@ make build
 The API serves `/healthz`, `/readyz`, `/api/v1/ping`, `/openapi.json`, and
 `/docs`.
 
+## Before you go live
+
+Read [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). **Behind a load balancer or proxy
+you must set `TRUSTED_PROXIES`**, or all signed-out visitors share one rate limit.
+
 ## Code layout
 
 ```text
@@ -38,6 +43,7 @@ src/
 docs/
   API.md           endpoint and error contract
   ARCHITECTURE.md  request flow, module boundaries, extension points
+  DEPLOYMENT.md    what to set before going live
 tests/
   api_test.rs      base HTTP integration tests
   response_test.rs response/error integration tests

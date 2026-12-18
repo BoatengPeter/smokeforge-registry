@@ -4,6 +4,8 @@ files: files
 ops:
   - addFiles:
       - {path: src/lib/auth/bff.ts, dest: src/lib/auth/bff.ts}
+      - {path: src/lib/auth/forwarded.ts, dest: src/lib/auth/forwarded.ts}
+      - {path: src/lib/auth/forwarded.test.ts, dest: src/lib/auth/forwarded.test.ts}
       - {path: src/lib/auth/tokens.ts, dest: src/lib/auth/tokens.ts}
       - {path: src/lib/auth/tokens.test.ts, dest: src/lib/auth/tokens.test.ts}
       - {path: src/app/api/auth/login/route.ts, dest: src/app/api/auth/login/route.ts}

@@ -28,3 +28,14 @@ Cookies are `HttpOnly`, `SameSite=Lax`, `Secure` in production, and have no
 JavaScript access. POST routes reject cross-origin browser requests when an
 `Origin` header is present. `API_URL` is server-only and must point to the API;
 never prefix it with `NEXT_PUBLIC_`.
+
+## Visitor addresses and rate limits
+
+The API sees every request coming from this web server. The BFF passes the
+visitor's address on in `X-Forwarded-For`, and the API uses it only when its
+`TRUSTED_PROXIES` includes the web server's address.
+
+**Set it in production.** Otherwise all signed-out visitors share one rate limit,
+and two-factor sign-in is limited to a few attempts a minute for the whole site.
+The API's `docs/DEPLOYMENT.md` explains how. Put a proxy or load balancer in
+front of the web server too, so visitors cannot invent their own address.

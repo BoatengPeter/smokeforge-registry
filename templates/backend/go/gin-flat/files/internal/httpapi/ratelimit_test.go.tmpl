@@ -11,6 +11,8 @@ import (
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/ratelimit"
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type brokenStore struct{}
@@ -123,6 +125,43 @@ func TestRateLimitPolicies(t *testing.T) {
 				if problemCode(t, recorder) != "rate_limited" || recorder.Header().Get("RateLimit-Remaining") != "0" || recorder.Header().Get("Retry-After") != "1000" {
 					t.Fatalf("headers = %v, body = %s", recorder.Header(), recorder.Body)
 				}
+			}
+		})
+	}
+}
+
+func TestUnconfiguredProxyWarnsOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		proxies []string
+		want    int
+	}{
+		{name: "not configured", want: 1},
+		{name: "configured", proxies: []string{"203.0.113.1"}, want: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zap.WarnLevel)
+			cfg := testConfig()
+			cfg.TrustedProxies = test.proxies
+
+			router, err := New(cfg, zap.New(core), WithPinger(stubPinger{message: "pong"}))
+			if err != nil {
+				t.Fatalf("build router: %v", err)
+			}
+
+			for range 3 {
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ping", nil)
+				request.RemoteAddr = "203.0.113.1:1"
+				request.Header.Set("X-Forwarded-For", "198.51.100.7")
+				router.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			if got := logs.FilterMessageSnippet("TRUSTED_PROXIES").Len(); got != test.want {
+				t.Fatalf("logged %d warnings, want %d", got, test.want)
 			}
 		})
 	}

@@ -1,7 +1,8 @@
 import "server-only";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
+import { forwardedHeaders } from "@/lib/auth/forwarded";
 import { isSameOrigin, parseTokens, type TokenResponse } from "@/lib/auth/tokens";
 
 export { parseTokens };
@@ -123,6 +124,7 @@ export async function apiPost(
       "Content-Type": "application/json",
       "X-Refresh-Token-Transport": "body",
       "X-Requested-With": "XMLHttpRequest",
+      ...forwardedHeaders(await headers()),
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -135,6 +137,7 @@ export async function apiGet(path: string, accessToken: string): Promise<Respons
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${accessToken}`,
+      ...forwardedHeaders(await headers()),
     },
   });
 }

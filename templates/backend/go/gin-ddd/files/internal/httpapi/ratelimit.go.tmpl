@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"{{.module_path}}/internal/config"
@@ -35,6 +36,9 @@ type rateLimiter struct {
 	login       ratelimit.Policy
 	loginRoutes []string
 	exempt      []string
+
+	warnsProxy bool
+	proxyOnce  sync.Once
 }
 
 type rateCheck struct {
@@ -58,10 +62,29 @@ func newRateLimiter(cfg config.Config, options options, logger *zap.Logger) *rat
 		login:       ratelimit.Policy{Name: "login", Rate: cfg.RateLimitLoginRPS, Burst: cfg.RateLimitLoginBurst},
 		loginRoutes: options.loginRoutes,
 		exempt:      append([]string{"/healthz", "/readyz"}, cfg.RateLimitExemptRoutes...),
+		warnsProxy:  len(cfg.TrustedProxies) == 0,
 	}
 }
 
+// warnUnconfiguredProxy reports, once, that requests come through a proxy the
+// API does not trust: every anonymous client then shares the proxy's limit.
+func (l *rateLimiter) warnUnconfiguredProxy(c *gin.Context) {
+	if !l.warnsProxy || c.GetHeader("X-Forwarded-For") == "" {
+		return
+	}
+
+	l.proxyOnce.Do(func() {
+		l.logger.Warn(
+			"requests arrive through a proxy but TRUSTED_PROXIES is not set; "+
+				"anonymous clients share one rate limit (see docs/DEPLOYMENT.md)",
+			zap.String("proxy", c.RemoteIP()),
+		)
+	})
+}
+
 func (l *rateLimiter) handle(c *gin.Context) {
+	l.warnUnconfiguredProxy(c)
+
 	if slices.Contains(l.exempt, c.FullPath()) {
 		c.Next()
 
