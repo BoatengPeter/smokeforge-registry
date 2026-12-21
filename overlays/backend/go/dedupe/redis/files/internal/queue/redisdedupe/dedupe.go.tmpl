@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	rediscache "{{.module_path}}/internal/cache/redis"
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/queue"
 	goredis "github.com/redis/go-redis/v9"
@@ -43,8 +44,11 @@ func New(cfg config.Config) (*Store, error) {
 		prefix = cfg.ServiceName
 	}
 
+	client := goredis.NewClient(options)
+	rediscache.Instrument(client)
+
 	return &Store{
-		client: goredis.NewClient(options),
+		client: client,
 		prefix: strings.TrimRight(prefix, ":"),
 		ttl:    cfg.DedupeTTL,
 	}, nil

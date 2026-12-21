@@ -1,0 +1,110 @@
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+)
+
+func TestStartWithoutExportReturnsAUsableStop(t *testing.T) {
+	t.Parallel()
+
+	stop, err := Start(t.Context(), config.Config{}, zap.NewNop())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	stop()
+}
+
+func TestStartClient(t *testing.T) {
+	t.Parallel()
+
+	recorder := tracetest.NewSpanRecorder()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+	_, orphan := StartClient(t.Context(), tracer, "orphan")
+	orphan.End()
+
+	ctx, parent := tracer.Start(t.Context(), "request")
+	_, span := StartClient(ctx, tracer, "GET", attribute.String("server.address", "example.com"))
+
+	Fail(span, "timeout")
+	span.End()
+
+	ended := recorder.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("recorded %d spans, want only the one inside a trace", len(ended))
+	}
+
+	got := ended[0]
+	if got.Parent().SpanID() != parent.SpanContext().SpanID() || got.SpanKind() != trace.SpanKindClient {
+		t.Fatalf("parent = %s, kind = %s", got.Parent().SpanID(), got.SpanKind())
+	}
+
+	want := attribute.NewSet(attribute.String("server.address", "example.com"), attribute.String("error.type", "timeout"))
+	if attributes := attribute.NewSet(got.Attributes()...); !attributes.Equals(&want) {
+		t.Fatalf("attributes = %v", got.Attributes())
+	}
+
+	if status := got.Status(); status.Code != codes.Error || status.Description != "" {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestErrorType(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		err  error
+		want string
+	}{
+		"canceled":         {fmt.Errorf("query: %w", context.Canceled), "canceled"},
+		"deadline":         {fmt.Errorf("query: %w", context.DeadlineExceeded), "timeout"},
+		"network deadline": {fmt.Errorf("read: %w", os.ErrDeadlineExceeded), "timeout"},
+		"anything else":    {errors.New("duplicate key a@example.com"), "_OTHER"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := ErrorType(test.err); got != test.want {
+				t.Fatalf("error type = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestServerPort(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]int{
+		"http://example.com:8080/path": 8080,
+		"http://example.com":           80,
+		"https://example.com":          443,
+		"ftp://example.com":            0,
+	}
+
+	for raw, want := range tests {
+		target, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+
+		if got := ServerPort(target); got != want {
+			t.Errorf("port of %q = %d, want %d", raw, got, want)
+		}
+	}
+}

@@ -98,3 +98,8 @@ empty; production validation requires them.
 
 The Google account ID is stored in `oauth_accounts`, linked to the user by
 verified email on first sign-in.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Google sign-in".

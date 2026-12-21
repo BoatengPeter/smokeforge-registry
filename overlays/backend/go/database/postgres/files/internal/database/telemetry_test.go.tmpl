@@ -1,0 +1,319 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const insertUser = "-- name: CreateUser :one\nINSERT INTO users (email) VALUES ($1)"
+
+type recorded struct {
+	tracer *tracer
+	spans  *tracetest.SpanRecorder
+	reader *sdkmetric.ManualReader
+}
+
+func newRecorded(t *testing.T) recorded {
+	t.Helper()
+
+	config, err := pgx.ParseConfig("postgres://app:secret@db.internal:6543/shop")
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+
+	spans := tracetest.NewSpanRecorder()
+	reader := sdkmetric.NewManualReader()
+
+	return recorded{
+		tracer: newTracer(
+			sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
+			sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
+			config,
+		),
+		spans:  spans,
+		reader: reader,
+	}
+}
+
+// inRequest returns a context that holds a span, as every request's does.
+func (r recorded) inRequest(ctx context.Context) context.Context {
+	return trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled,
+	}))
+}
+
+func (r recorded) only(t *testing.T) sdktrace.ReadOnlySpan {
+	t.Helper()
+
+	ended := r.spans.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("recorded %d spans, want 1", len(ended))
+	}
+
+	return ended[0]
+}
+
+func assertAttributes(t *testing.T, got []attribute.KeyValue, want ...attribute.KeyValue) {
+	t.Helper()
+
+	gotSet, wantSet := attribute.NewSet(got...), attribute.NewSet(want...)
+	if !gotSet.Equals(&wantSet) {
+		t.Errorf("attributes = %v, want %v", gotSet.ToSlice(), wantSet.ToSlice())
+	}
+}
+
+func common(more ...attribute.KeyValue) []attribute.KeyValue {
+	return append([]attribute.KeyValue{
+		attribute.String("db.system.name", "postgresql"),
+		attribute.String("db.namespace", "shop"),
+		attribute.String("server.address", "db.internal"),
+		attribute.Int("server.port", 6543),
+	}, more...)
+}
+
+func TestTracerRecordsAStatementWithoutItsValues(t *testing.T) {
+	t.Parallel()
+
+	r := newRecorded(t)
+	ctx := r.tracer.TraceQueryStart(r.inRequest(t.Context()), nil, pgx.TraceQueryStartData{
+		SQL: insertUser, Args: []any{"private@example.com"},
+	})
+	r.tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
+
+	span := r.only(t)
+	if span.Name() != "INSERT" || span.SpanKind() != trace.SpanKindClient || span.Parent().SpanID() != (trace.SpanID{2}) {
+		t.Fatalf("name = %q, kind = %s, parent = %s", span.Name(), span.SpanKind(), span.Parent().SpanID())
+	}
+
+	assertAttributes(t, span.Attributes(), common(
+		attribute.String("db.operation.name", "INSERT"),
+		attribute.String("db.query.text", insertUser),
+	)...)
+}
+
+func TestTracerRecordsAFailureByItsCode(t *testing.T) {
+	t.Parallel()
+
+	r := newRecorded(t)
+	ctx := r.tracer.TraceQueryStart(r.inRequest(t.Context()), nil, pgx.TraceQueryStartData{SQL: "select 1"})
+	failure := &pgconn.PgError{Code: "23505", Message: "private@example.com exists"}
+	r.tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: fmt.Errorf("query: %w", failure)})
+
+	span := r.only(t)
+	if status := span.Status(); status.Code != codes.Error || status.Description != "" {
+		t.Fatalf("status = %+v", status)
+	}
+
+	want := common(
+		attribute.String("db.operation.name", "SELECT"),
+		attribute.String("db.response.status_code", "23505"),
+		attribute.String("error.type", "23505"),
+	)
+	assertAttributes(t, span.Attributes(), want...)
+
+	histogram := collect[metricdata.Histogram[float64]](t, r.reader, "db.client.operation.duration")
+	if len(histogram.DataPoints) != 1 || len(histogram.DataPoints[0].Bounds) != len(durationBuckets) {
+		t.Fatalf("duration = %+v", histogram.DataPoints)
+	}
+
+	assertAttributes(t, histogram.DataPoints[0].Attributes.ToSlice(), want...)
+}
+
+func TestTracerMeasuresWorkOutsideARequestWithoutASpan(t *testing.T) {
+	t.Parallel()
+
+	r := newRecorded(t)
+	r.tracer.TraceQueryEnd(
+		r.tracer.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: "DELETE FROM tokens"}),
+		nil,
+		pgx.TraceQueryEndData{Err: context.DeadlineExceeded},
+	)
+
+	if spans := r.spans.Ended(); len(spans) != 0 {
+		t.Fatalf("recorded %d spans, want none", len(spans))
+	}
+
+	histogram := collect[metricdata.Histogram[float64]](t, r.reader, "db.client.operation.duration")
+	assertAttributes(t, histogram.DataPoints[0].Attributes.ToSlice(), common(
+		attribute.String("db.operation.name", "DELETE"),
+		attribute.String("error.type", "timeout"),
+	)...)
+}
+
+func TestTracerRecordsBatchesAndCopies(t *testing.T) {
+	t.Parallel()
+
+	const update = "UPDATE users SET seen = $1"
+
+	batch := func(statements ...string) func(*tracer, context.Context) context.Context {
+		return func(tr *tracer, ctx context.Context) context.Context {
+			queued := &pgx.Batch{}
+			for _, statement := range statements {
+				queued.Queue(statement, "private")
+			}
+
+			return tr.TraceBatchStart(ctx, nil, pgx.TraceBatchStartData{Batch: queued})
+		}
+	}
+
+	tests := map[string]struct {
+		start      func(*tracer, context.Context) context.Context
+		name       string
+		attributes []attribute.KeyValue
+	}{
+		"same statements": {batch(update, update), "BATCH UPDATE", []attribute.KeyValue{attribute.Int("db.operation.batch.size", 2)}},
+		"mixed":           {batch(update, insertUser), "BATCH", []attribute.KeyValue{attribute.Int("db.operation.batch.size", 2)}},
+		"empty":           {batch(), "BATCH", []attribute.KeyValue{attribute.Int("db.operation.batch.size", 0)}},
+		"one statement":   {batch(update), "UPDATE", []attribute.KeyValue{attribute.String("db.query.text", update)}},
+		"copy": {
+			func(tr *tracer, ctx context.Context) context.Context {
+				return tr.TraceCopyFromStart(ctx, nil, pgx.TraceCopyFromStartData{TableName: pgx.Identifier{"public", "users"}})
+			},
+			"COPY",
+			[]attribute.KeyValue{attribute.String("db.collection.name", "public.users")},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r := newRecorded(t)
+			r.tracer.TraceBatchEnd(test.start(r.tracer, r.inRequest(t.Context())), nil, pgx.TraceBatchEndData{})
+
+			span := r.only(t)
+			if span.Name() != test.name {
+				t.Errorf("name = %q, want %q", span.Name(), test.name)
+			}
+
+			assertAttributes(t, span.Attributes(), common(
+				append(test.attributes, attribute.String("db.operation.name", test.name))...,
+			)...)
+		})
+	}
+}
+
+func TestStatementKeyword(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		insertUser:                 "INSERT",
+		"/* a */ -- b\n select 1":  "SELECT",
+		"begin":                    "BEGIN",
+		"commit;":                  "COMMIT",
+		"private@example.com":      "",
+		"stmtcache_0123456789":     "",
+		"-- only a comment":        "",
+		"/* an unfinished comment": "",
+		"":                         "",
+	}
+
+	for sql, want := range tests {
+		if got := statementKeyword(sql); got != want {
+			t.Errorf("statementKeyword(%q) = %q, want %q", sql, got, want)
+		}
+	}
+}
+
+func TestQueryTextNeedsParameters(t *testing.T) {
+	t.Parallel()
+
+	const literal = "SELECT id FROM users WHERE email = 'private@example.com'"
+
+	if got := queryText(literal, []any{pgx.QueryExecModeExec}); got != nil {
+		t.Errorf("text without parameters = %v, want none", got)
+	}
+
+	if got := queryText(insertUser, []any{"private@example.com"}); len(got) != 1 || strings.Contains(got[0].Value.AsString(), "private") {
+		t.Errorf("text with parameters = %v", got)
+	}
+}
+
+func TestObservePoolReportsItsConnections(t *testing.T) {
+	t.Parallel()
+
+	// The pool connects lazily, so nothing has to listen here.
+	config, err := pgxpool.ParseConfig("postgres://app@127.0.0.1:1/shop?pool_max_conns=7")
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatalf("create pool: %v", err)
+	}
+
+	defer pool.Close()
+
+	reader := sdkmetric.NewManualReader()
+	stop := observePool(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)), "shop", pool.Stat)
+
+	name := attribute.String("db.client.connection.pool.name", "shop")
+	limit := collect[metricdata.Sum[int64]](t, reader, "db.client.connection.limit")
+
+	if len(limit.DataPoints) != 1 || limit.DataPoints[0].Value != 7 {
+		t.Fatalf("limit = %+v", limit.DataPoints)
+	}
+
+	assertAttributes(t, limit.DataPoints[0].Attributes.ToSlice(), name)
+
+	states := map[string]bool{}
+
+	for _, point := range collect[metricdata.Sum[int64]](t, reader, "db.client.connection.count").DataPoints {
+		state, _ := point.Attributes.Value("db.client.connection.state")
+		states[state.AsString()] = true
+	}
+
+	if len(states) != 2 || !states["idle"] || !states["used"] {
+		t.Fatalf("states = %v", states)
+	}
+
+	stop()
+
+	var after metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &after); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	if len(after.ScopeMetrics) != 0 {
+		t.Fatalf("metrics after stop = %+v", after.ScopeMetrics)
+	}
+}
+
+func collect[T metricdata.Aggregation](t *testing.T, reader *sdkmetric.ManualReader, name string) T {
+	t.Helper()
+
+	var found T
+
+	var collected metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &collected); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	for _, scope := range collected.ScopeMetrics {
+		for _, entry := range scope.Metrics {
+			if data, ok := entry.Data.(T); ok && entry.Name == name {
+				found = data
+
+				return found
+			}
+		}
+	}
+
+	t.Errorf("metric %s was not collected", name)
+
+	return found
+}

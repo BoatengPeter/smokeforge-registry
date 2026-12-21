@@ -41,8 +41,11 @@ func New(cfg config.Config) (*Store, error) {
 		prefix = cfg.ServiceName
 	}
 
+	client := goredis.NewClient(options)
+	Instrument(client)
+
 	return &Store{
-		client: goredis.NewClient(options),
+		client: client,
 		prefix: strings.TrimRight(prefix, ":"),
 	}, nil
 }

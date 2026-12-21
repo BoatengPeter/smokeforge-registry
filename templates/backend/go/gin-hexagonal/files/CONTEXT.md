@@ -178,8 +178,13 @@ Rules:
 - Logs leave only through stdout. Traces and metrics are pushed over OTLP only;
   there is no `/metrics` endpoint.
 - The ping handler is the worked example of a custom span and a business
-  metric (`app.ping.calls`). With the feature, `docs/OBSERVABILITY.md` covers
-  settings and naming.
+  metric (`app.ping.calls`). `docs/OBSERVABILITY.md` covers settings, naming,
+  and the spans of each dependency.
+- Trace every call to a new dependency: start the span with
+  `telemetry.StartClient` and the request's context, and mark a failure with
+  `telemetry.Fail`. Record names and outcomes, never values, keys, or messages.
+- Every command calls `telemetry.Start` before it connects to anything; it does
+  nothing without the feature.
 - `internal/telemetry/deps.go` (build tag `tools`) pins the SDK and exporter
   versions, so adding or removing the feature never edits `go.mod`. Keep it.
 

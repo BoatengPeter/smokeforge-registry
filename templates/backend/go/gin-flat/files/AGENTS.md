@@ -51,7 +51,7 @@ internal/response/    Success responses and RFC 9457 error responses
 internal/app/         flat application behavior
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
-internal/telemetry/   OpenTelemetry SDK setup (observability feature)
+internal/telemetry/   OpenTelemetry helpers; SDK setup (observability feature)
 internal/server/      HTTP and pprof lifecycle, graceful shutdown
 internal/version/     build metadata
 ```

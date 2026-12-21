@@ -10,6 +10,8 @@ ops:
       - {path: internal/media/service_test.go.tmpl, dest: internal/media/service_test.go}
       - {path: internal/media/postgres/repository.go.tmpl, dest: internal/media/postgres/repository.go}
       - {path: internal/media/s3/store.go.tmpl, dest: internal/media/s3/store.go}
+      - {path: internal/media/s3/telemetry.go.tmpl, dest: internal/media/s3/telemetry.go}
+      - {path: internal/media/s3/telemetry_test.go.tmpl, dest: internal/media/s3/telemetry_test.go}
       - {path: internal/media/http/api_types.go.tmpl, dest: internal/media/http/api_types.go}
       - {path: internal/media/http/handler.go.tmpl, dest: internal/media/http/handler.go}
       - {path: internal/media/http/spec.go, dest: internal/media/http/spec.go}
@@ -112,3 +114,25 @@ ops:
       anchor: config-features
       marker: media-feature
       content: '"media",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: media-observability
+      content: |-
+        ### Object storage
+
+        Checking and deleting an object are client spans, `S3.HeadObject` and
+        `S3.DeleteObject`, for S3, MinIO, and R2 alike.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `rpc.system.name` | `aws-api` |
+        | `rpc.method` | `HeadObject` or `DeleteObject` |
+        | `aws.s3.bucket` | The bucket. |
+        | `cloud.region` | `MEDIA_S3_REGION` |
+        | `error.type` | On failure: the S3 error code, such as `NotFound`, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `MEDIA_S3_ENDPOINT`. |
+
+        The object key is never recorded, because it holds the owner's ID. Signing an
+        upload or download URL makes no request, so it has no span, and the browser's
+        own transfer is not traced.

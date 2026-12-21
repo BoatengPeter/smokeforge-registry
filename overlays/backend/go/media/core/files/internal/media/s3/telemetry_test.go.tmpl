@@ -1,0 +1,111 @@
+package s3
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const privateKey = "users/private/media/1.png"
+
+func TestCallsAreClientSpansWithoutTheKey(t *testing.T) {
+	t.Parallel()
+
+	head := func(ctx context.Context, store *Store) { _, _ = store.Head(ctx, privateKey) }
+
+	tests := map[string]struct {
+		call      func(context.Context, *Store)
+		status    int
+		operation string
+		errorType string
+	}{
+		"head":           {call: head, status: http.StatusOK, operation: "HeadObject"},
+		"missing object": {call: head, status: http.StatusNotFound, operation: "HeadObject", errorType: "NotFound"},
+		"delete": {
+			call:      func(ctx context.Context, store *Store) { _ = store.Delete(ctx, privateKey) },
+			status:    http.StatusNoContent,
+			operation: "DeleteObject",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(test.status)
+			}))
+			defer server.Close()
+
+			store, recorder := recordedStore(t, server.URL)
+			ctx, parent := store.tracer.Start(t.Context(), "request")
+			test.call(ctx, store)
+
+			span := recorder.Ended()[0]
+			if span.Name() != "S3."+test.operation || span.SpanKind() != trace.SpanKindClient ||
+				span.Parent().SpanID() != parent.SpanContext().SpanID() {
+				t.Errorf("name = %q, kind = %s, parent = %v", span.Name(), span.SpanKind(), span.Parent())
+			}
+
+			attributes := attribute.NewSet(span.Attributes()...)
+			for key, want := range map[attribute.Key]string{
+				"rpc.system.name": "aws-api", "rpc.method": test.operation, "aws.s3.bucket": "media",
+				"cloud.region": "us-east-1", "server.address": "127.0.0.1", "error.type": test.errorType,
+			} {
+				if value, found := attributes.Value(key); value.AsString() != want || found != (want != "") {
+					t.Errorf("%s = %q, want %q", key, value.AsString(), want)
+				}
+			}
+
+			if strings.Contains(attributes.Encoded(attribute.DefaultEncoder()), "private") {
+				t.Errorf("attributes hold the object key: %v", attributes.ToSlice())
+			}
+
+			if (span.Status().Code == codes.Error) != (test.errorType != "") || span.Status().Description != "" {
+				t.Errorf("status = %+v", span.Status())
+			}
+		})
+	}
+}
+
+func TestPresigningHasNoSpan(t *testing.T) {
+	t.Parallel()
+
+	store, recorder := recordedStore(t, "http://127.0.0.1:1")
+	ctx, _ := store.tracer.Start(t.Context(), "request")
+
+	if _, err := store.PresignPut(ctx, privateKey, "image/png", time.Minute); err != nil {
+		t.Fatalf("presign: %v", err)
+	}
+
+	if spans := recorder.Ended(); len(spans) != 0 {
+		t.Fatalf("recorded %d spans, want none", len(spans))
+	}
+}
+
+func recordedStore(t *testing.T, endpoint string) (*Store, *tracetest.SpanRecorder) {
+	t.Helper()
+
+	store, err := New(config.Config{
+		MediaS3Endpoint: endpoint, MediaS3Region: "us-east-1", MediaS3Bucket: "media",
+		MediaS3AccessKey: "access", MediaS3SecretKey: "secret", MediaS3ForcePathStyle: true,
+	})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+
+	recorder := tracetest.NewSpanRecorder()
+	store.tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+	return store, recorder
+}

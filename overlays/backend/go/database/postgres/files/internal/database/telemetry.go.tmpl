@@ -1,0 +1,285 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"{{.module_path}}/internal/telemetry"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/semconv/v1.45.0/dbconv"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// instrumentationScope names the tracer and meter of this package in exported
+// telemetry.
+const instrumentationScope = "{{.module_path}}/internal/database"
+
+// durationBuckets are the semantic-convention buckets of
+// db.client.operation.duration, in seconds.
+var durationBuckets = []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+
+// statementKeywords are the operation names that are recorded. Anything else
+// has no db.operation.name, so odd SQL cannot grow the number of metric series.
+var statementKeywords = []string{
+	"SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "WITH", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT",
+	"RELEASE", "SET", "SHOW", "CALL", "COPY", "LOCK", "LISTEN", "NOTIFY", "UNLISTEN", "TRUNCATE", "REFRESH",
+	"EXPLAIN", "CREATE", "ALTER", "DROP",
+}
+
+// tracer turns pgx statements, batches, and copies into client spans and
+// db.client.operation.duration measurements. Query text is recorded with its
+// placeholders; argument values never are.
+type tracer struct {
+	tracer     trace.Tracer
+	duration   dbconv.ClientOperationDuration
+	attributes []attribute.KeyValue
+	fallback   string
+}
+
+var (
+	_ pgx.QueryTracer    = (*tracer)(nil)
+	_ pgx.BatchTracer    = (*tracer)(nil)
+	_ pgx.CopyFromTracer = (*tracer)(nil)
+)
+
+func newTracer(tracerProvider trace.TracerProvider, meterProvider metric.MeterProvider, config *pgx.ConnConfig) *tracer {
+	duration, err := dbconv.NewClientOperationDuration(
+		meterProvider.Meter(instrumentationScope),
+		metric.WithExplicitBucketBoundaries(durationBuckets...),
+	)
+	if err != nil {
+		otel.Handle(err)
+	}
+
+	return &tracer{
+		tracer:   tracerProvider.Tracer(instrumentationScope),
+		duration: duration,
+		attributes: []attribute.KeyValue{
+			attribute.String("db.namespace", config.Database),
+			attribute.String("server.address", config.Host),
+			attribute.Int("server.port", int(config.Port)),
+		},
+		fallback: config.Database,
+	}
+}
+
+type operationKey struct{}
+
+// operation is a call in flight, carried by the context between the start and
+// end hooks.
+type operation struct {
+	span       trace.Span
+	started    time.Time
+	attributes []attribute.KeyValue
+}
+
+// start begins an operation. The span also gets details, which are too varied
+// for the metric.
+func (t *tracer) start(ctx context.Context, name string, details ...attribute.KeyValue) context.Context {
+	attributes := slices.Clone(t.attributes)
+	spanName := t.fallback
+
+	if name != "" {
+		attributes = append(attributes, attribute.String("db.operation.name", name))
+		spanName = name
+	}
+
+	spanAttributes := slices.Concat(
+		attributes,
+		[]attribute.KeyValue{attribute.String("db.system.name", string(dbconv.SystemNamePostgreSQL))},
+		details,
+	)
+	ctx, span := telemetry.StartClient(ctx, t.tracer, spanName, spanAttributes...)
+
+	return context.WithValue(ctx, operationKey{}, operation{span: span, started: time.Now(), attributes: attributes})
+}
+
+func (t *tracer) end(ctx context.Context, err error) {
+	current, ok := ctx.Value(operationKey{}).(operation)
+	if !ok {
+		return
+	}
+
+	defer current.span.End()
+
+	attributes := current.attributes
+
+	if err != nil {
+		errorType := telemetry.ErrorType(err)
+
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			errorType = pgErr.Code
+			status := attribute.String("db.response.status_code", pgErr.Code)
+			attributes = append(attributes, status)
+
+			current.span.SetAttributes(status)
+		}
+
+		attributes = append(attributes, attribute.String("error.type", errorType))
+
+		telemetry.Fail(current.span, errorType)
+	}
+
+	// A canceled request still counts.
+	t.duration.Record(
+		context.WithoutCancel(ctx),
+		time.Since(current.started).Seconds(),
+		dbconv.SystemNamePostgreSQL,
+		attributes...,
+	)
+}
+
+// TraceQueryStart implements pgx.QueryTracer for Query, QueryRow, and Exec,
+// which includes BEGIN, COMMIT, and ROLLBACK.
+func (t *tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return t.start(ctx, statementKeyword(data.SQL), queryText(data.SQL, data.Args)...)
+}
+
+// TraceQueryEnd implements pgx.QueryTracer.
+func (t *tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	t.end(ctx, data.Err)
+}
+
+// TraceBatchStart implements pgx.BatchTracer: a batch is one span, named after
+// its statements when they are all the same kind.
+func (t *tracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	queries := data.Batch.QueuedQueries
+	if len(queries) == 1 {
+		return t.start(ctx, statementKeyword(queries[0].SQL), queryText(queries[0].SQL, queries[0].Arguments)...)
+	}
+
+	name := "BATCH"
+
+	if len(queries) > 0 {
+		keyword := statementKeyword(queries[0].SQL)
+		different := func(query *pgx.QueuedQuery) bool { return statementKeyword(query.SQL) != keyword }
+
+		if keyword != "" && !slices.ContainsFunc(queries, different) {
+			name += " " + keyword
+		}
+	}
+
+	return t.start(ctx, name, attribute.Int("db.operation.batch.size", len(queries)))
+}
+
+// TraceBatchQuery implements pgx.BatchTracer. A failed statement also fails the
+// batch, which TraceBatchEnd records.
+func (t *tracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+// TraceBatchEnd implements pgx.BatchTracer.
+func (t *tracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
+	t.end(ctx, data.Err)
+}
+
+// TraceCopyFromStart implements pgx.CopyFromTracer.
+func (t *tracer) TraceCopyFromStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromStartData) context.Context {
+	return t.start(ctx, "COPY", attribute.String("db.collection.name", strings.Join(data.TableName, ".")))
+}
+
+// TraceCopyFromEnd implements pgx.CopyFromTracer.
+func (t *tracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromEndData) {
+	t.end(ctx, data.Err)
+}
+
+// statementKeyword returns the leading SQL keyword in upper case, or "" when it
+// is not a known one. It skips comments, such as sqlc's query names.
+func statementKeyword(sql string) string {
+	for {
+		sql = strings.TrimSpace(sql)
+
+		var found bool
+
+		switch {
+		case strings.HasPrefix(sql, "--"):
+			_, sql, found = strings.Cut(sql, "\n")
+		case strings.HasPrefix(sql, "/*"):
+			_, sql, found = strings.Cut(sql, "*/")
+		default:
+			end := strings.IndexFunc(sql, func(char rune) bool {
+				return (char < 'a' || char > 'z') && (char < 'A' || char > 'Z')
+			})
+			if end >= 0 {
+				sql = sql[:end]
+			}
+
+			if keyword := strings.ToUpper(sql); slices.Contains(statementKeywords, keyword) {
+				return keyword
+			}
+
+			return ""
+		}
+
+		if !found {
+			return ""
+		}
+	}
+}
+
+// queryText returns db.query.text for a statement that has parameters. A
+// statement without them may hold literal values, so its text is left out.
+func queryText(sql string, args []any) []attribute.KeyValue {
+	isValue := func(arg any) bool {
+		switch arg.(type) {
+		case pgx.QueryExecMode, pgx.QueryResultFormats, pgx.QueryResultFormatsByOID:
+			return false
+		default:
+			return true
+		}
+	}
+
+	if !slices.ContainsFunc(args, isValue) {
+		return nil
+	}
+
+	return []attribute.KeyValue{attribute.String("db.query.text", sql)}
+}
+
+// observePool reports the pool's size as db.client.connection.count and
+// db.client.connection.limit until the returned stop is called.
+func observePool(meterProvider metric.MeterProvider, name string, stat func() *pgxpool.Stat) (stop func()) {
+	meter := meterProvider.Meter(instrumentationScope)
+
+	count, err := dbconv.NewClientConnectionCountObservable(meter)
+	if err != nil {
+		otel.Handle(err)
+	}
+
+	limit, err := dbconv.NewClientConnectionLimitObservable(meter)
+	if err != nil {
+		otel.Handle(err)
+	}
+
+	pool := count.AttrClientConnectionPoolName(name)
+	idle := metric.WithAttributes(pool, count.AttrClientConnectionState(dbconv.ClientConnectionStateIdle))
+	used := metric.WithAttributes(pool, count.AttrClientConnectionState(dbconv.ClientConnectionStateUsed))
+
+	registration, err := meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+		current := stat()
+
+		observer.ObserveInt64(count.Inst(), int64(current.IdleConns()), idle)
+		observer.ObserveInt64(count.Inst(), int64(current.AcquiredConns()), used)
+		observer.ObserveInt64(limit.Inst(), int64(current.MaxConns()), metric.WithAttributes(pool))
+
+		return nil
+	}, count.Inst(), limit.Inst())
+	if err != nil {
+		otel.Handle(err)
+
+		return func() {}
+	}
+
+	return func() {
+		if err := registration.Unregister(); err != nil {
+			otel.Handle(err)
+		}
+	}
+}

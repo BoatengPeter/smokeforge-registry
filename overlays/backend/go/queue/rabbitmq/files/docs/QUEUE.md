@@ -127,3 +127,12 @@ docker compose -f compose.yaml -f compose.override.yaml -f compose.override.queu
 - `scheduler:leader` — Redis lease and leader election.
 - `queue:dedupe` — explicit idempotency/deduplication policy.
 - `queue:compression` — opt-in compression with strict size limits.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "RabbitMQ jobs and the scheduler".
+
+The API, the worker, and the scheduler share one `service.name` by default. Set
+`OTEL_SERVICE_NAME` per process (for example `myapp-worker`) to tell them apart
+in traces and metrics.

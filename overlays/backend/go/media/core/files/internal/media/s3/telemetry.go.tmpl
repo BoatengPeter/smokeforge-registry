@@ -1,0 +1,60 @@
+package s3
+
+import (
+	"context"
+	"errors"
+	"net/url"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/telemetry"
+	"github.com/aws/smithy-go"
+	"go.opentelemetry.io/otel/attribute"
+)
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/media/s3"
+
+// spanAttributes describes the bucket, for every span of this package.
+func spanAttributes(cfg config.Config) []attribute.KeyValue {
+	attributes := []attribute.KeyValue{
+		attribute.String("rpc.system.name", "aws-api"),
+		attribute.String("aws.s3.bucket", cfg.MediaS3Bucket),
+		attribute.String("cloud.region", cfg.MediaS3Region),
+	}
+
+	// Without an endpoint the SDK derives the address from the region.
+	if endpoint, err := url.Parse(cfg.MediaS3Endpoint); err == nil && endpoint.Host != "" {
+		attributes = append(attributes, attribute.String("server.address", endpoint.Hostname()))
+
+		if port := telemetry.ServerPort(endpoint); port != 0 {
+			attributes = append(attributes, attribute.Int("server.port", port))
+		}
+	}
+
+	return attributes
+}
+
+// traced runs one S3 API call in a client span. Object keys hold the owner's
+// ID, so they are never recorded. Presigning makes no request and has no span.
+func (s *Store) traced(ctx context.Context, operation string, call func(context.Context) error) error {
+	ctx, span := telemetry.StartClient(ctx, s.tracer, "S3."+operation, s.attributes...)
+	defer span.End()
+
+	span.SetAttributes(attribute.String("rpc.method", operation))
+
+	err := call(ctx)
+	if err != nil {
+		telemetry.Fail(span, errorType(err))
+	}
+
+	return err
+}
+
+func errorType(err error) string {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && apiErr.ErrorCode() != "" {
+		return apiErr.ErrorCode()
+	}
+
+	return telemetry.ErrorType(err)
+}

@@ -1,0 +1,173 @@
+package rabbitmq
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
+	"{{.module_path}}/internal/queue"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+)
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/queue/rabbitmq"
+
+// messaging starts the spans of published and processed jobs. Message bodies
+// are never recorded.
+type messaging struct {
+	tracer     trace.Tracer
+	propagator propagation.TextMapPropagator
+	server     []attribute.KeyValue
+}
+
+func newMessaging(cfg config.Config) messaging {
+	return newMessagingWith(cfg, otel.GetTracerProvider(), otel.GetTextMapPropagator())
+}
+
+func newMessagingWith(
+	cfg config.Config,
+	provider trace.TracerProvider,
+	propagator propagation.TextMapPropagator,
+) messaging {
+	m := messaging{tracer: provider.Tracer(instrumentationScope), propagator: propagator}
+
+	// Dialing reports an invalid URL; spans only lose the address.
+	if uri, err := amqp.ParseURI(cfg.RabbitMQURL); err == nil {
+		m.server = []attribute.KeyValue{
+			attribute.String("server.address", uri.Host),
+			attribute.Int("server.port", uri.Port),
+		}
+	}
+
+	return m
+}
+
+// startPublish starts the producer span of one job and writes its W3C trace
+// context into headers. Outside a request or job the span starts a new trace,
+// so the consumer always has something to link to.
+func (m messaging) startPublish(
+	ctx context.Context,
+	exchange, routingKey string,
+	job queue.Job,
+	headers amqp.Table,
+) (context.Context, trace.Span) {
+	destination := destinationName(exchange, routingKey, "")
+	ctx, span := m.tracer.Start(
+		ctx,
+		"publish "+destination,
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(m.attributes("publish", "send", destination, routingKey, job.ID.String())...),
+		trace.WithAttributes(attribute.String("app.job.type", job.Type)),
+	)
+
+	m.propagator.Inject(ctx, headerCarrier(headers))
+
+	return ctx, span
+}
+
+// startProcess starts the consumer span of one delivery. It is the root of its
+// own trace, linked to the publishing span: a job can run long after the
+// request that queued it, and more than once.
+func (m messaging) startProcess(
+	ctx context.Context,
+	queueName string,
+	delivery amqp.Delivery,
+) (context.Context, trace.Span) {
+	destination := destinationName(delivery.Exchange, delivery.RoutingKey, queueName)
+	options := []trace.SpanStartOption{
+		trace.WithNewRoot(),
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(m.attributes("process", "process", destination, delivery.RoutingKey, delivery.MessageId)...),
+		//nolint:gosec // RabbitMQ counts delivery tags up from 1 on each channel.
+		trace.WithAttributes(attribute.Int64("rabbitmq.message.delivery_tag", int64(delivery.DeliveryTag))),
+	}
+
+	publisher := trace.SpanContextFromContext(m.propagator.Extract(context.Background(), headerCarrier(delivery.Headers)))
+	if publisher.IsValid() {
+		options = append(options, trace.WithLinks(trace.Link{SpanContext: publisher}))
+	}
+
+	return m.tracer.Start(ctx, "process "+destination, options...)
+}
+
+func (m messaging) attributes(operation, operationType, destination, routingKey, messageID string) []attribute.KeyValue {
+	attributes := append(
+		slices.Clone(m.server),
+		attribute.String("messaging.system.name", "rabbitmq"),
+		attribute.String("messaging.operation.name", operation),
+		attribute.String("messaging.operation.type", operationType),
+		attribute.String("messaging.destination.name", destination),
+	)
+
+	if routingKey != "" {
+		attributes = append(attributes, attribute.String("rabbitmq.destination.routing_key", routingKey))
+	}
+
+	if messageID != "" {
+		attributes = append(attributes, attribute.String("messaging.message.id", messageID))
+	}
+
+	return attributes
+}
+
+// destinationName joins the exchange, routing key, and queue with colons. It
+// leaves out empty parts (the default exchange) and a queue that is named like
+// the routing key.
+func destinationName(exchange, routingKey, queueName string) string {
+	if queueName == routingKey {
+		queueName = ""
+	}
+
+	parts := slices.DeleteFunc([]string{exchange, routingKey, queueName}, func(part string) bool { return part == "" })
+
+	return strings.Join(parts, ":")
+}
+
+// withTraceLogger returns a context whose logger carries the span's trace_id
+// and span_id, as request log lines do.
+func withTraceLogger(ctx context.Context, fallback *zap.Logger) (context.Context, *zap.Logger) {
+	logger := logging.FromContext(ctx, fallback)
+
+	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
+		logger = logger.With(
+			zap.String("trace_id", span.TraceID().String()),
+			zap.String("span_id", span.SpanID().String()),
+		)
+	}
+
+	return logging.NewContext(ctx, logger), logger
+}
+
+// headerCarrier carries W3C trace context in AMQP message headers.
+type headerCarrier amqp.Table
+
+var _ propagation.TextMapCarrier = headerCarrier(nil)
+
+// Get returns a header, or "" when it is missing or not text.
+func (c headerCarrier) Get(key string) string {
+	value, _ := c[key].(string)
+
+	return value
+}
+
+// Set writes a header.
+func (c headerCarrier) Set(key, value string) {
+	c[key] = value
+}
+
+// Keys lists the header names.
+func (c headerCarrier) Keys() []string {
+	keys := make([]string, 0, len(c))
+	for key := range c {
+		keys = append(keys, key)
+	}
+
+	return keys
+}

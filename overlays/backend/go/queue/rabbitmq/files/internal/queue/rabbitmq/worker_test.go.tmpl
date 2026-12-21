@@ -81,6 +81,7 @@ func testWorker(publisher RetryPublisher, handler queue.Handler) *WorkerPool {
 		codec:       queue.JSONCodec{},
 		logger:      zap.NewNop(),
 		retryPolicy: queue.DefaultRetryPolicy,
+		telemetry:   newMessaging(config.Config{}),
 	}
 }
 

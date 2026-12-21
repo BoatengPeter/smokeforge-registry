@@ -2,9 +2,11 @@
 package googleauth
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,13 +16,21 @@ import (
 	"github.com/markbates/goth"
 	"github.com/markbates/goth/gothic"
 	"github.com/markbates/goth/providers/google"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const providerName = "google"
 
+// errStateMismatch means the callback does not belong to this browser's sign-in.
+var errStateMismatch = errors.New("oauth state does not match")
+
 // Provider wraps Gothic's Google provider and its cookie session store.
 type Provider struct {
 	successRedirect string
+	google          *google.Provider
+	tracer          trace.Tracer
+	next            http.RoundTripper
 }
 
 // New constructs the Google provider or returns nil when it is disabled.
@@ -49,20 +59,26 @@ func New(cfg config.Config) (*Provider, error) {
 
 	gothic.Store = store
 
-	goth.UseProviders(google.New(
+	provider := google.New(
 		cfg.GoogleClientID,
 		cfg.GoogleClientSecret,
 		redirectURL,
 		"email",
 		"profile",
-	))
+	)
+	goth.UseProviders(provider)
 
 	successRedirect := cfg.OAuthSuccessRedirect
 	if successRedirect == "" {
 		successRedirect = cfg.PublicBaseURL
 	}
 
-	return &Provider{successRedirect: successRedirect}, nil
+	return &Provider{
+		successRedirect: successRedirect,
+		google:          provider,
+		tracer:          otel.GetTracerProvider().Tracer(instrumentationScope),
+		next:            http.DefaultTransport,
+	}, nil
 }
 
 // SuccessRedirect returns the URL to use after a successful callback.
@@ -89,12 +105,64 @@ func (p *Provider) Complete(
 	w http.ResponseWriter,
 	r *http.Request,
 ) (auth.ExternalIdentity, error) {
-	profile, err := gothic.CompleteUserAuth(w, gothic.GetContextWithProvider(r, providerName))
+	profile, err := p.completeUserAuth(w, r)
 	if err != nil {
 		return auth.ExternalIdentity{}, fmt.Errorf("complete google oauth: %w", err)
 	}
 
 	return externalIdentity(profile)
+}
+
+// completeUserAuth does the work of gothic.CompleteUserAuth, which cannot pass
+// the request's context to Google. The session cookie is cleared whatever the
+// outcome, so a state is good for one callback.
+func (p *Provider) completeUserAuth(w http.ResponseWriter, r *http.Request) (goth.User, error) {
+	stored, err := gothic.GetFromSession(providerName, r)
+	if err != nil {
+		return goth.User{}, err
+	}
+
+	defer func() {
+		_ = gothic.Logout(w, r)
+	}()
+
+	session, err := p.google.UnmarshalSession(stored)
+	if err != nil {
+		return goth.User{}, fmt.Errorf("read oauth session: %w", err)
+	}
+
+	if err := validateState(session, r.URL.Query().Get("state")); err != nil {
+		return goth.User{}, err
+	}
+
+	provider := *p.google
+	provider.HTTPClient = &http.Client{Transport: transport{ctx: r.Context(), tracer: p.tracer, next: p.next}}
+
+	if _, err := session.Authorize(&provider, r.URL.Query()); err != nil {
+		return goth.User{}, fmt.Errorf("exchange oauth code: %w", err)
+	}
+
+	return provider.FetchUser(session)
+}
+
+// validateState checks the callback's state against the one Begin stored.
+func validateState(session goth.Session, state string) error {
+	rawURL, err := session.GetAuthURL()
+	if err != nil {
+		return err
+	}
+
+	authURL, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("read oauth session: %w", err)
+	}
+
+	expected := authURL.Query().Get("state")
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(state)) != 1 {
+		return errStateMismatch
+	}
+
+	return nil
 }
 
 func externalIdentity(profile goth.User) (auth.ExternalIdentity, error) {

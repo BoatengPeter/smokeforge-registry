@@ -53,7 +53,7 @@ internal/service/     application use cases
 internal/server/      HTTP and pprof lifecycle, graceful shutdown
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
-internal/telemetry/   OpenTelemetry SDK setup (observability feature)
+internal/telemetry/   OpenTelemetry helpers; SDK setup (observability feature)
 internal/version/     build metadata
 ```
 

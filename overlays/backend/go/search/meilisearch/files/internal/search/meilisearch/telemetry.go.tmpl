@@ -1,0 +1,53 @@
+package meilisearch
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"{{.module_path}}/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/search/meilisearch"
+
+// Operation names, recorded as db.operation.name.
+const (
+	operationSearch          = "search"
+	operationAddDocuments    = "add_documents"
+	operationDeleteDocuments = "delete_documents"
+)
+
+// startSpan starts the client span of one request. The search term and the
+// documents are never recorded.
+func (c *Client) startSpan(ctx context.Context, operation string, request *http.Request) (context.Context, trace.Span) {
+	target := url.URL{Scheme: request.URL.Scheme, Host: request.URL.Host, Path: request.URL.Path}
+	attributes := []attribute.KeyValue{
+		attribute.String("db.system.name", "meilisearch"),
+		attribute.String("db.operation.name", operation),
+		attribute.String("db.collection.name", c.index),
+		attribute.String("http.request.method", request.Method),
+		attribute.String("server.address", request.URL.Hostname()),
+		attribute.String("url.full", target.String()),
+	}
+
+	if port := telemetry.ServerPort(request.URL); port != 0 {
+		attributes = append(attributes, attribute.Int("server.port", port))
+	}
+
+	return telemetry.StartClient(ctx, c.tracer, operation+" "+c.index, attributes...)
+}
+
+// recordResponse records the HTTP status. An index that does not exist yet is
+// an empty one here, not a failure.
+func recordResponse(span trace.Span, status int, body []byte) {
+	code := strconv.Itoa(status)
+	span.SetAttributes(attribute.String("db.response.status_code", code))
+
+	if status >= http.StatusBadRequest && (status != http.StatusNotFound || !isIndexNotFound(body)) {
+		telemetry.Fail(span, code)
+	}
+}

@@ -1,0 +1,145 @@
+package rediscache
+
+import (
+	"context"
+	"testing"
+
+	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func TestHookRecordsCommandsWithoutKeysOrValues(t *testing.T) {
+	t.Parallel()
+
+	failure := []attribute.KeyValue{
+		attribute.String("db.response.status_code", "WRONGTYPE"), attribute.String("error.type", "WRONGTYPE"),
+	}
+	set := func(pipe goredis.Pipeliner) error {
+		pipe.Set(t.Context(), "private-a", "private", 0)
+		pipe.Set(t.Context(), "private-b", "private", 0)
+
+		return nil
+	}
+
+	tests := map[string]struct {
+		run     func(context.Context, *goredis.Client)
+		name    string
+		details []attribute.KeyValue
+	}{
+		"command": {
+			run:  func(ctx context.Context, client *goredis.Client) { client.Set(ctx, "private", "private", 0) },
+			name: "SET",
+		},
+		"missing key": {
+			run:  func(ctx context.Context, client *goredis.Client) { client.Get(ctx, "private-missing") },
+			name: "GET",
+		},
+		"error reply": {
+			run:     func(ctx context.Context, client *goredis.Client) { client.LPush(ctx, "private-text", "private") },
+			name:    "LPUSH",
+			details: failure,
+		},
+		"pipeline of one command": {
+			run:     func(ctx context.Context, client *goredis.Client) { _, _ = client.Pipelined(ctx, set) },
+			name:    "PIPELINE SET",
+			details: []attribute.KeyValue{attribute.Int("db.operation.batch.size", 2)},
+		},
+		"mixed transaction": {
+			run: func(ctx context.Context, client *goredis.Client) {
+				_, _ = client.TxPipelined(ctx, func(pipe goredis.Pipeliner) error {
+					pipe.Del(ctx, "private")
+
+					return set(pipe)
+				})
+			},
+			name:    "MULTI",
+			details: []attribute.KeyValue{attribute.Int("db.operation.batch.size", 3)},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := miniredis.RunT(t)
+			if err := server.Set("private-text", "private"); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+
+			recorder := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+
+			client := goredis.NewClient(&goredis.Options{Addr: server.Addr(), DB: 0})
+			client.AddHook(newHook(provider, client.Options()))
+
+			t.Cleanup(func() { _ = client.Close() })
+
+			// Outside a request: no span.
+			client.Ping(t.Context())
+
+			ctx, parent := provider.Tracer("test").Start(t.Context(), "request")
+			test.run(ctx, client)
+
+			ended := recorder.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("recorded %d spans, want 1", len(ended))
+			}
+
+			assertSpan(t, ended[0], parent, test.name, test.details, server)
+		})
+	}
+}
+
+func assertSpan(
+	t *testing.T,
+	span sdktrace.ReadOnlySpan,
+	parent trace.Span,
+	name string,
+	details []attribute.KeyValue,
+	server *miniredis.Miniredis,
+) {
+	t.Helper()
+
+	if span.Name() != name || span.SpanKind() != trace.SpanKindClient {
+		t.Errorf("name = %q, kind = %s", span.Name(), span.SpanKind())
+	}
+
+	if span.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Error("span is not a child of the request's span")
+	}
+
+	got := attribute.NewSet(span.Attributes()...)
+	want := attribute.NewSet(append([]attribute.KeyValue{
+		attribute.String("db.system.name", "redis"),
+		attribute.String("db.namespace", "0"),
+		attribute.String("db.operation.name", name),
+		attribute.String("server.address", server.Host()),
+		attribute.Int("server.port", server.Server().Addr().Port),
+	}, details...)...)
+
+	if !got.Equals(&want) {
+		t.Errorf("attributes = %v, want %v", got.ToSlice(), want.ToSlice())
+	}
+
+	failed := got.HasValue("error.type")
+	if (span.Status().Code == codes.Error) != failed || span.Status().Description != "" {
+		t.Errorf("status = %+v", span.Status())
+	}
+}
+
+func TestErrorCode(t *testing.T) {
+	t.Parallel()
+
+	if code := errorCode(goredis.TxFailedErr); code != "" {
+		t.Errorf("client-side error code = %q, want none", code)
+	}
+
+	if code := errorCode(context.DeadlineExceeded); code != "" {
+		t.Errorf("timeout code = %q, want none", code)
+	}
+}

@@ -7,6 +7,13 @@
 # Next.js exceptions listed in comparable below. Hermetic at run time: no
 # database, no Redis, no collector, no network beyond 127.0.0.1. Needs python3,
 # SMOKEFORGE_BIN, and go, cargo, or node with pnpm for the stacks that run.
+#
+# The dependency scenarios (Go only until Rust gains the spans) also need
+# docker and curl. Each one starts only the throwaway containers it uses, on
+# random ports of 127.0.0.1, and removes them when it ends:
+#   data    PostgreSQL and MinIO: SQL, outgoing HTTP, and object storage spans
+#   jobs    RabbitMQ and Redis: Redis, publish, worker, and scheduler spans
+#   search  Meilisearch: search spans
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,10 +21,18 @@ CLI_BIN="${SMOKEFORGE_BIN:?SMOKEFORGE_BIN must point to an executable smokeforge
 # TELEMETRY_STACK picks the stacks, separated by spaces.
 read -ra STACKS <<<"${TELEMETRY_STACK:-go/gin-flat rust/axum next}"
 PORT="${TELEMETRY_PORT:-18091}"
+# TELEMETRY_SCENARIOS picks the scenarios; "contract" is everything that needs
+# no container, so TELEMETRY_SCENARIOS=contract runs without docker.
+read -ra SCENARIOS <<<"${TELEMETRY_SCENARIOS:-contract data jobs search}"
 # TELEMETRY_WORKDIR keeps the generated projects and summaries for a rerun.
 TMP="${TELEMETRY_WORKDIR:-$(mktemp -d)}"
 mkdir -p "$TMP"
-trap 'status=$?; if [[ $status -ne 0 ]]; then tail -n 20 "$TMP"/*.log >&2 || true; fi; [[ -n "${TELEMETRY_WORKDIR:-}" ]] || rm -rf "$TMP"' EXIT
+containers=()
+remove_containers() {
+  if [[ ${#containers[@]} -gt 0 ]]; then docker rm -fv "${containers[@]}" >/dev/null 2>&1 || true; fi
+  containers=()
+}
+trap 'status=$?; remove_containers; if [[ $status -ne 0 ]]; then tail -n 20 "$TMP"/*.log >&2 || true; fi; [[ -n "${TELEMETRY_WORKDIR:-}" ]] || rm -rf "$TMP"' EXIT
 export SERVICE_NAME=telemetry-contract
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMP/target}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
@@ -160,6 +175,92 @@ telemetry() {
   cat "$TMP/$name.json"
 }
 
+selected() { [[ " ${SCENARIOS[*]} " == *" $1 "* ]]; }
+
+# container NAME PORT IMAGE [DOCKER OPTION...] [-- COMMAND...] starts a
+# throwaway container and sets ADDRESS to where PORT is published.
+container() {
+  local name="telemetry-$1-$$" port="$2" image="$3"
+  local -a run=()
+  shift 3
+  while [[ $# -gt 0 && "$1" != -- ]]; do run+=("$1"); shift; done
+  if [[ $# -gt 0 ]]; then shift; fi
+  containers+=("$name")
+  docker run -d --name "$name" -p "127.0.0.1::$port" "${run[@]}" "$image" "$@" >/dev/null
+  ADDRESS="$(docker port "$name" "$port/tcp" | head -n 1)"
+}
+
+# eventually COMMAND... retries until the command succeeds, for up to a minute.
+eventually() {
+  local deadline=$((SECONDS + 60))
+  until "$@" >/dev/null 2>&1; do
+    if ((SECONDS > deadline)); then
+      echo "gave up waiting for: $*" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+}
+
+# build_command NAME COMMAND... builds further commands of a generated project.
+build_command() {
+  local name="$1" command
+  shift
+  for command in "$@"; do
+    (cd "$TMP/$name" && GOWORK=off go build -o "$command" "./cmd/$command") >>"$TMP/$name.log" 2>&1
+  done
+}
+
+data_scenario() (
+  trap remove_containers EXIT
+  local postgres
+  # Set here because the generated .env holds a random secret.
+  export MEDIA_S3_ACCESS_KEY=telemetry MEDIA_S3_SECRET_KEY=telemetry-storage-key
+  container postgres 5432 postgres:17-alpine --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app
+  postgres="$ADDRESS"
+  # The image compose.media.yaml pins.
+  container minio 9000 "$(sed -n 's/^ *image: \(.*\/minio:.*\)$/\1/p' "$ROOT/overlays/backend/go/media/minio/files/compose.media.yaml")" \
+    --tmpfs /data -u 0:0 -e MINIO_ROOT_USER="$MEDIA_S3_ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$MEDIA_S3_SECRET_KEY" -- server /data
+  export MEDIA_S3_ENDPOINT="http://$ADDRESS" MEDIA_S3_PUBLIC_ENDPOINT="http://$ADDRESS"
+  export DATABASE_URL="postgres://app:app@$postgres/app?sslmode=disable"
+  export JWT_SECRET=telemetry-telemetry-telemetry-telemetry
+  build "$LANGUAGE-data" --feature database:postgres --feature auth:jwt --feature media \
+    --feature media-provider:minio --feature observability
+  build_command "$LANGUAGE-data" migrate
+  eventually docker exec "${containers[0]}" pg_isready -h 127.0.0.1 -U app
+  eventually curl -fsS --aws-sigv4 aws:amz:us-east-1:s3 --user "$MEDIA_S3_ACCESS_KEY:$MEDIA_S3_SECRET_KEY" \
+    -X PUT "$MEDIA_S3_ENDPOINT/media"
+  (cd "$TMP/$LANGUAGE-data" && ./migrate up) >>"$TMP/$LANGUAGE-data.log" 2>&1
+  telemetry "$LANGUAGE-data" dependencies --dependency postgres --dependency http --dependency storage
+)
+
+jobs_scenario() (
+  trap remove_containers EXIT
+  container redis 6379 redis:7-alpine
+  export REDIS_URL="redis://$ADDRESS/0" REDIS_DIAL_TIMEOUT=5s
+  container rabbitmq 5672 rabbitmq:4-alpine -e RABBITMQ_DEFAULT_USER=app -e RABBITMQ_DEFAULT_PASS=app
+  export RABBITMQ_URL="amqp://app:app@$ADDRESS/"
+  build "$LANGUAGE-jobs" --feature queue:rabbitmq --feature cache:redis --feature scheduler:leader \
+    --feature observability
+  build_command "$LANGUAGE-jobs" worker scheduler
+  eventually docker exec "${containers[1]}" rabbitmq-diagnostics -q check_port_connectivity
+  telemetry "$LANGUAGE-jobs" dependencies --dependency redis --dependency jobs \
+    --worker ./worker --scheduler ./scheduler
+)
+
+search_scenario() (
+  trap remove_containers EXIT
+  container meilisearch 7700 getmeili/meilisearch:v1.6 -e MEILI_NO_ANALYTICS=true \
+    -e MEILI_MASTER_KEY=telemetry-search-key
+  export SEARCH_URL="http://$ADDRESS" SEARCH_API_KEY=telemetry-search-key
+  local -a authorized=(curl -fsS -H "Authorization: Bearer $SEARCH_API_KEY")
+  build "$LANGUAGE-search" --feature search:meilisearch --feature observability
+  eventually "${authorized[@]}" -H 'Content-Type: application/json' -d '{"uid":"documents"}' "$SEARCH_URL/indexes"
+  eventually "${authorized[@]}" "$SEARCH_URL/indexes/documents"
+  telemetry "$LANGUAGE-search" dependencies --dependency search
+)
+
 for STACK in "${STACKS[@]}"; do
   LANGUAGE="${STACK%%/*}"
   prefix=""
@@ -191,16 +292,29 @@ for STACK in "${STACKS[@]}"; do
       ;;
   esac
 
-  build "$LANGUAGE-exporting" --feature observability
-  build "$LANGUAGE-absent"
-  telemetry "$LANGUAGE-exporting" exporting "${options[@]}" "${runtime[@]}"
-  telemetry "$LANGUAGE-absent" absent "${options[@]}"
-  # Next.js has no rate limiter, so no store to fail open from.
-  if [[ "$LANGUAGE" != next ]]; then
-    build "$LANGUAGE-store" --feature observability --feature cache:redis
-    telemetry "$LANGUAGE-store" store-errors "${outage[@]}"
+  if selected contract; then
+    build "$LANGUAGE-exporting" --feature observability
+    build "$LANGUAGE-absent"
+    telemetry "$LANGUAGE-exporting" exporting "${options[@]}" "${runtime[@]}"
+    telemetry "$LANGUAGE-absent" absent "${options[@]}"
+    # Next.js has no rate limiter, so no store to fail open from.
+    if [[ "$LANGUAGE" != next ]]; then
+      build "$LANGUAGE-store" --feature observability --feature cache:redis
+      telemetry "$LANGUAGE-store" store-errors "${outage[@]}"
+    fi
+    echo "$STACK meets the observability contract."
   fi
-  echo "$STACK meets the observability contract."
+
+  if [[ "$LANGUAGE" != go ]]; then continue; fi
+  for scenario in data jobs search; do
+    if ! selected "$scenario"; then continue; fi
+    if ! docker info >/dev/null 2>&1; then
+      echo "The $scenario scenario needs docker; TELEMETRY_SCENARIOS=contract runs without it." >&2
+      exit 1
+    fi
+    "${scenario}_scenario"
+    echo "$STACK traces its $scenario dependencies."
+  done
 done
 
 # Only the runtime metrics may differ between stacks. Next.js has no rate
@@ -221,6 +335,7 @@ print(json.dumps(summary, indent=2, sort_keys=True))' "$1" "$2"
 # Every stack is compared with the first one.
 first="${STACKS[0]%%/*}"
 for STACK in "${STACKS[@]:1}"; do
+  if ! selected contract; then break; fi
   other="${STACK%%/*}"
   exceptions=none
   modes=(exporting absent store)

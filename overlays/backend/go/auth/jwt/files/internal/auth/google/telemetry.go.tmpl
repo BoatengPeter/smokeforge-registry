@@ -1,0 +1,59 @@
+package googleauth
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"{{.module_path}}/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/auth/google"
+
+// transport sends the requests goth makes for one sign-in. goth has no context
+// parameter, so the transport supplies the browser request's: a canceled
+// request stops the calls, and their client spans join its trace.
+//
+// The query is never recorded, because goth puts the access token there, and
+// Google is not sent a traceparent.
+type transport struct {
+	ctx    context.Context //nolint:containedctx // goth offers no other way to pass it; one transport serves one request.
+	tracer trace.Tracer
+	next   http.RoundTripper
+}
+
+// RoundTrip implements http.RoundTripper. The span ends with the response
+// headers.
+func (t transport) RoundTrip(request *http.Request) (*http.Response, error) {
+	target := url.URL{Scheme: request.URL.Scheme, Host: request.URL.Host, Path: request.URL.Path}
+
+	ctx, span := telemetry.StartClient(
+		t.ctx,
+		t.tracer,
+		request.Method,
+		attribute.String("http.request.method", request.Method),
+		attribute.String("server.address", request.URL.Hostname()),
+		attribute.Int("server.port", telemetry.ServerPort(request.URL)),
+		attribute.String("url.full", target.String()),
+	)
+	defer span.End()
+
+	response, err := t.next.RoundTrip(request.WithContext(ctx))
+	if err != nil {
+		telemetry.Fail(span, telemetry.ErrorType(err))
+
+		return nil, err
+	}
+
+	span.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
+
+	if response.StatusCode >= http.StatusBadRequest {
+		telemetry.Fail(span, strconv.Itoa(response.StatusCode))
+	}
+
+	return response, nil
+}

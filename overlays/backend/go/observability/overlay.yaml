@@ -10,7 +10,6 @@ ops:
       - {path: internal/telemetry/telemetry_test.go.tmpl, dest: internal/telemetry/telemetry_test.go}
       - {path: internal/config/config_telemetry.go, dest: internal/config/config_telemetry.go}
       - {path: internal/config/config_telemetry_test.go, dest: internal/config/config_telemetry_test.go}
-      - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
   - insertAfter:
       file: internal/config/config.go
       anchor: config-fields

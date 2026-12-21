@@ -1,0 +1,158 @@
+package rediscache
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+
+	"{{.module_path}}/internal/telemetry"
+	goredis "github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/cache/redis"
+
+// handshakeCommands set up a connection. go-redis sends them on whichever call
+// needs a new one; they are not that call's work, so they get no span.
+var handshakeCommands = []string{"HELLO", "AUTH", "CLIENT", "SELECT"}
+
+// Instrument gives client a span for every command and pipeline that runs
+// inside a request or job. Commands are recorded by name only, never with
+// their keys or values. Call it on each Redis client the application creates.
+func Instrument(client *goredis.Client) {
+	client.AddHook(newHook(otel.GetTracerProvider(), client.Options()))
+}
+
+type hook struct {
+	tracer     trace.Tracer
+	attributes []attribute.KeyValue
+}
+
+var _ goredis.Hook = hook{}
+
+func newHook(provider trace.TracerProvider, options *goredis.Options) hook {
+	attributes := []attribute.KeyValue{
+		attribute.String("db.system.name", "redis"),
+		attribute.String("db.namespace", strconv.Itoa(options.DB)),
+	}
+
+	host, rawPort, err := net.SplitHostPort(options.Addr)
+	if err != nil {
+		host = options.Addr
+	}
+
+	attributes = append(attributes, attribute.String("server.address", host))
+
+	if port, err := strconv.Atoi(rawPort); err == nil {
+		attributes = append(attributes, attribute.Int("server.port", port))
+	}
+
+	return hook{tracer: provider.Tracer(instrumentationScope), attributes: attributes}
+}
+
+// DialHook implements goredis.Hook. Dialing is part of the command's span.
+func (h hook) DialHook(next goredis.DialHook) goredis.DialHook {
+	return next
+}
+
+// ProcessHook implements goredis.Hook for single commands.
+func (h hook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		name := commandName(cmd)
+		if slices.Contains(handshakeCommands, name) {
+			return next(ctx, cmd)
+		}
+
+		ctx, span := h.start(ctx, name)
+		defer span.End()
+
+		err := next(ctx, cmd)
+		record(span, err)
+
+		return err
+	}
+}
+
+// ProcessPipelineHook implements goredis.Hook: a pipeline or transaction is one
+// span, named after its commands when they are all the same.
+func (h hook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []goredis.Cmder) error {
+		names := make([]string, 0, len(cmds))
+		kind := "PIPELINE"
+
+		for _, cmd := range cmds {
+			switch name := commandName(cmd); name {
+			case "MULTI", "EXEC":
+				kind = "MULTI"
+			default:
+				names = append(names, name)
+			}
+		}
+
+		if !slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(handshakeCommands, name) }) {
+			return next(ctx, cmds)
+		}
+
+		name := kind
+		if len(slices.Compact(slices.Clone(names))) == 1 {
+			name += " " + names[0]
+		}
+
+		ctx, span := h.start(ctx, name, attribute.Int("db.operation.batch.size", len(names)))
+		defer span.End()
+
+		err := next(ctx, cmds)
+		record(span, err)
+
+		return err
+	}
+}
+
+func (h hook) start(ctx context.Context, name string, details ...attribute.KeyValue) (context.Context, trace.Span) {
+	attributes := slices.Concat(h.attributes, []attribute.KeyValue{attribute.String("db.operation.name", name)}, details)
+
+	return telemetry.StartClient(ctx, h.tracer, name, attributes...)
+}
+
+func commandName(cmd goredis.Cmder) string {
+	return strings.ToUpper(cmd.Name())
+}
+
+// record marks a failed command. A missing key is an answer, not a failure.
+func record(span trace.Span, err error) {
+	if err == nil || errors.Is(err, goredis.Nil) {
+		return
+	}
+
+	errorType := telemetry.ErrorType(err)
+
+	if code := errorCode(err); code != "" {
+		errorType = code
+
+		span.SetAttributes(attribute.String("db.response.status_code", code))
+	}
+
+	telemetry.Fail(span, errorType)
+}
+
+// errorCode returns the prefix of a Redis error reply, such as WRONGTYPE. The
+// rest of the reply can repeat keys and values.
+func errorCode(err error) string {
+	var reply goredis.Error
+	if !errors.As(err, &reply) {
+		return ""
+	}
+
+	code, _, _ := strings.Cut(reply.Error(), " ")
+	if code == "" || strings.Trim(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+		return ""
+	}
+
+	return code
+}
