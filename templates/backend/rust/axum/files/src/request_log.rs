@@ -11,7 +11,7 @@
 use std::{sync::Arc, time::Instant};
 
 use axum::{
-    extract::{MatchedPath, Request, State},
+    extract::{Request, State},
     middleware::Next,
     response::Response,
 };
@@ -19,10 +19,8 @@ use axum::{
 use crate::{
     config::Config,
     ratelimit::{Network, client_ip},
+    request_telemetry::{is_probe, matched_route},
 };
-
-/// Probe routes whose successful requests are not logged.
-const PROBES: [&str; 2] = ["/healthz", "/readyz"];
 
 /// Settings for [`log`]; cheap to clone.
 #[derive(Clone, Debug)]
@@ -47,19 +45,13 @@ impl RequestLog {
 pub async fn log(State(settings): State<RequestLog>, request: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = request.method().clone();
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned());
+    let route = matched_route(request.extensions()).map(ToOwned::to_owned);
     let client = client_ip(&request, &settings.trusted_proxies).map(|address| address.to_string());
 
     let response = next.run(request).await;
 
     let status = response.status().as_u16();
-    let is_probe = route
-        .as_deref()
-        .is_some_and(|route| PROBES.contains(&route));
-    if is_probe && status < 400 {
+    if is_probe(route.as_deref()) && status < 400 {
         return response;
     }
 

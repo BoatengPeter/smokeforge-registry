@@ -16,13 +16,17 @@ modules instead of a shared technical-layer directory.
 | `src/response.rs` | Success helpers, RFC 9457 `ProblemDetails`, field errors, and response finalization. |
 | `src/state.rs` | Cheaply cloneable `AppState` and the readiness trait. |
 | `src/telemetry.rs` | Log baseline: JSON lines on stdout with shared field names; console format in development. |
-| `src/request_id.rs` | Keeps a valid incoming `X-Request-ID` or creates a UUIDv7, and opens the request span that carries `request_id`. |
+| `src/request_id.rs` | Keeps a valid incoming `X-Request-ID` or creates a UUIDv7. |
+| `src/request_telemetry.rs` | Opens the request span (continuing an incoming `traceparent`), which carries `request_id`, `trace_id`, and `span_id` onto every log line, and records `http.server.request.duration` and `http.server.active_requests`. |
+| `src/metrics.rs` | Creates every metric instrument once, through the OpenTelemetry API. |
+| `src/observability/` | OpenTelemetry SDK, OTLP export, and process metrics, added by the `observability` feature; `Cargo.toml` always pins their crates. |
 | `src/request_log.rs` | Writes one `http request` line per request with the route pattern, status, duration, and client address; level follows the status, successful probes are skipped, and `LOG_REQUESTS=false` removes it. |
 | `src/health/` | Liveness and readiness routes. |
 | `tests/` | HTTP integration tests and shared test helpers. |
 
 Feature overlays add a self-contained module under the relevant domain:
-`db/`, `auth/`, `cache/`, `queue/`, `media/`, `search/`, or `scheduler/`. Do not add generic
+`db/`, `auth/`, `cache/`, `queue/`, `media/`, `search/`, `scheduler/`, or
+`observability/`. Do not add generic
 `handlers/`, `services/`, or `models/` directories.
 
 ## Request flow
@@ -39,6 +43,14 @@ flowchart LR
     Services --> Meili[(Meilisearch)]
     Services --> Response[crate::response]
 ```
+
+The request ID is assigned first, then `TraceLayer` opens the request span, so
+the span covers every other layer. Inside it, `request_telemetry::measure`
+records the request metrics and `request_log::log` writes the request line. The
+span and the metrics go through the OpenTelemetry API, which is a no-op without
+the `observability` feature; probes are neither traced nor measured. With the
+feature, `main` installs the SDK before `telemetry::init` and before the router,
+because both read the global providers once, and flushes it last.
 
 ## Error response flow
 
@@ -66,6 +78,7 @@ parsing; malformed or oversized problem bodies are returned unchanged.
 | New response extension | Add it to `ProblemDetails` and cover it in `src/response.rs` tests. |
 | Middleware | Add it in `lib.rs` `app()` and preserve request-ID/finalizer ordering. |
 | OpenAPI | Add a `#[utoipa::path]` schema and include it in the domain `document()` or base `ApiDoc`. |
+| Metric | Add the instrument to `src/metrics.rs`; take it in a handler with `Extension<Metrics>`. |
 | Environment setting | Add it to `src/config.rs`, `.env.example`, and the validation tests. |
 
 ## Boundaries

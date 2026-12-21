@@ -1,7 +1,8 @@
 //! The log baseline: one JSON object per line on stdout with `time` (RFC 3339,
 //! UTC), `level`, `msg`, `service`, `env`, and `version`, plus the fields of
 //! the event and of every span it happens in. The request span carries
-//! `request_id`, so every line written during a request carries it too.
+//! `request_id` and, while a trace is active, `trace_id` and `span_id`, so every
+//! line written during a request carries them too.
 //! `APP_ENV=development` uses a readable console format instead.
 //!
 //! Both formats are redacted: fields named after credential headers
@@ -11,17 +12,22 @@
 //! censored, in any case and at any depth. A dotted key such as
 //! `user.password` matches on its last segment, and `-` matches `_`. Never log query strings or
 //! request and response bodies.
+//!
+//! [`spans`] is the other half of the subscriber: it hands `tracing` spans to
+//! OpenTelemetry. Log events never leave through it.
 
 use std::{backtrace::Backtrace, fmt, io::Write};
 
+use opentelemetry::{global, trace::Tracer};
 use serde_json::{Map, Value};
 use tracing::{
-    Event, Subscriber,
+    Event, Level, Span, Subscriber,
     field::{Field, Visit},
     span::{Attributes, Id, Record},
 };
 use tracing_subscriber::{
-    EnvFilter, Layer,
+    EnvFilter, Layer, Registry,
+    filter::filter_fn,
     fmt::{
         MakeWriter,
         format::Writer,
@@ -32,7 +38,7 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
-use crate::config::Config;
+use crate::{config::Config, metrics::INSTRUMENTATION_SCOPE};
 
 /// Release version reported on every line.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -60,17 +66,61 @@ const SECRETS: [&str; 7] = [
     "api_key",
 ];
 
+/// Target of spans that stay out of traces, such as probe requests.
+pub const UNTRACED: &str = "untraced";
+
 /// Installs the process-wide subscriber for `config` and logs panics.
+///
+/// Install an OpenTelemetry SDK before this call: spans go to the tracer
+/// provider that is global now, a no-op by default.
 pub fn init(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
     let filter = EnvFilter::try_new(config.log_level.to_ascii_lowercase())?;
 
     tracing_subscriber::registry()
-        .with(filter)
-        .with(JsonLines::new(config, std::io::stdout))
+        // LOG_LEVEL filters log lines only, never traces.
+        .with(JsonLines::new(config, std::io::stdout).with_filter(filter))
+        .with(spans(global::tracer(INSTRUMENTATION_SCOPE)))
         .try_init()?;
     log_panics();
 
     Ok(())
+}
+
+/// The layer that exports `tracing` spans at INFO and above through `tracer`.
+///
+/// It ignores events: log lines go to stdout only, and their redaction does
+/// not apply to spans. It also adds no attributes of its own, so a span holds
+/// exactly the fields and attributes the code gives it.
+pub fn spans<S, T>(tracer: T) -> impl Layer<S>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    T: Tracer + Send + Sync + 'static,
+    T::Span: Send + Sync,
+{
+    tracing_opentelemetry::layer()
+        .with_tracer(tracer)
+        .with_location(false)
+        .with_threads(false)
+        .with_target(false)
+        .with_level(false)
+        .with_tracked_inactivity(false)
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_span() && *metadata.level() <= Level::INFO && metadata.target() != UNTRACED
+        }))
+}
+
+/// Adds a field to every log line written inside `span`. Unlike a `tracing`
+/// field it stays out of the exported span.
+pub(crate) fn set_log_field(span: &Span, key: &str, value: impl Into<Value>) {
+    span.with_subscriber(|(id, subscriber)| {
+        if let Some(span) = subscriber
+            .downcast_ref::<Registry>()
+            .and_then(|registry| registry.span(id))
+            && let Some(fields) = span.extensions_mut().get_mut::<Fields>()
+        {
+            fields.0.insert(key.to_owned(), value.into());
+        }
+    });
 }
 
 /// Replaces the panic hook so every panic is logged at error level with its
@@ -239,6 +289,9 @@ where
                 }
             }
         }
+
+        // These configure the exported span; they are not log fields.
+        line.retain(|key, _| !key.starts_with("otel."));
 
         let mut fields = Fields::default();
         event.record(&mut fields);

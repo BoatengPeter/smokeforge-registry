@@ -32,12 +32,14 @@ before changing code.
 - `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
   stops startup with a config error.
 - `main.rs` writes one `server started` line (`address`, `features`, never
-  setting values) and one `server stopped` line.
+  setting values) and one `server stopped` line. `features` lists the settings
+  that are on, then the smokeforge features the project was generated with.
 - `src/request_id.rs` keeps a valid incoming `X-Request-ID` (at most 128
   characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`) and replaces anything else
-  with a UUIDv7. It is echoed in the response and recorded on the request span,
-  so every `tracing` event of the request carries `request_id`. Do not add
-  `request_id` fields by hand; log inside the request's future.
+  with a UUIDv7. It is echoed in the response, and the request span
+  (`src/request_telemetry.rs`) puts it on every `tracing` event of the request
+  as `request_id`. Do not add `request_id` fields by hand; log inside the
+  request's future.
 - `src/request_log.rs` writes one `http request` event per request, inside the
   request span, with `http.request.method`, `http.route` (the Axum pattern,
   such as `/api/v1/items/{id}`, never the raw path),
@@ -50,6 +52,40 @@ before changing code.
   error level with `panic`, `location`, and `stack`. Inside a request it is
   `panic recovered` and carries `request_id`, and `CatchPanicLayer` answers
   with the RFC 9457 500; anywhere else it is `panic`.
+
+## Telemetry (OpenTelemetry)
+
+- Instrument with `tracing` spans, `tracing-opentelemetry`, and the
+  `opentelemetry` API only. Only `src/observability/`, added by the
+  `observability` feature, uses the SDK. Without that feature the API records
+  nothing and exports nothing.
+- `src/request_telemetry.rs` opens one span per request, continuing an incoming
+  W3C `traceparent`, and records `http.server.request.duration` (seconds) and
+  `http.server.active_requests` with semantic-convention attributes. Probes are
+  not traced. The same span carries the request log: while a trace is active,
+  every line of the request carries `trace_id` and `span_id`.
+- `src/metrics.rs` creates every instrument once. The rate limiter counts
+  `http.server.rate_limit.decisions` (`policy`, `outcome`) and
+  `http.server.rate_limit.store_errors` (`policy`); the JSON extractors count
+  `http.server.unknown_json_fields` (`outcome`).
+- Metric attributes stay low-cardinality: route patterns and fixed outcomes,
+  never raw paths, IDs, or user input. Never record secrets in span fields or
+  attributes: log redaction does not apply to exported spans.
+- Spans at INFO and above are exported whatever `LOG_LEVEL` is; log events never
+  are. A span's fields also appear on the log lines written inside it, except
+  `otel.*` fields, which only configure the exported span.
+- Logs leave only through stdout. Traces and metrics are pushed over OTLP only;
+  there is no `/metrics` endpoint.
+- The ping handler is the worked example of a custom span and a business
+  metric (`app.ping.calls`). With the feature, `docs/OBSERVABILITY.md` covers
+  settings and naming.
+- `Cargo.toml` pins `opentelemetry_sdk` and `opentelemetry-otlp` even though the
+  base never uses them, so adding or removing the feature never edits it. Keep
+  them, whatever an unused-dependency check says; the linker leaves them out of
+  the binary.
+
+## Code and data rules
+
 - Use parameterized SQL only; never concatenate user input into queries.
 - Return RFC 9457 `application/problem+json` errors through `AppError` and
   `src/response.rs`. Never hand-build an error JSON body.

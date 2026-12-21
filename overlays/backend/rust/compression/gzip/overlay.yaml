@@ -49,3 +49,8 @@ ops:
             config.queue_compression_min_bytes,
         )));
   - env: {key: QUEUE_COMPRESSION_MIN_BYTES, example: "1024"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: compression:gzip-feature
+      content: '"compression:gzip",'

@@ -97,3 +97,8 @@ ops:
   - env: {key: SEARCH_API_KEY, example: smokeforge-dev-search-key, secret: true}
   - env: {key: SEARCH_TIMEOUT_SECONDS, example: "5"}
   - env: {key: SEARCH_MAX_LIMIT, example: "50"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: search:meilisearch-feature
+      content: '"search:meilisearch",'

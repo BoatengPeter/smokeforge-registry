@@ -35,3 +35,8 @@ ops:
   - env: {key: MEDIA_NGINX_PORT, example: "8081"}
   - env: {key: MEDIA_IMGPROXY_KEY, example: "0123456789abcdef0123456789abcdef", secret: true}
   - env: {key: MEDIA_IMGPROXY_SALT, example: "fedcba9876543210fedcba9876543210", secret: true}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: media-provider:minio-feature
+      content: '"media-provider:minio",'

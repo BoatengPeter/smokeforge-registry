@@ -93,10 +93,11 @@ lines that are not JSON objects. It needs `node` and `pnpm` too.
 OTLP/HTTP receiver inside `contract/telemetry.py`. The receiver listens on
 127.0.0.1 and decodes OTLP protobuf itself, so the run is hermetic and needs no
 protobuf package, database, or collector. `verify-contract.sh` runs it at the
-end; run it alone with `SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the Go
-architecture, default `go/gin-flat`; `TELEMETRY_WORKDIR` keeps the generated
-projects for a rerun). It generates three Go APIs, adds test-only routes (a
-parameterised route and a JSON-binding route) to the copies, and checks:
+end; run it alone with `SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the stacks,
+default `"go/gin-flat rust/axum"`; `TELEMETRY_WORKDIR` keeps the generated
+projects and summaries for a rerun; `CARGO_TARGET_DIR` reuses a Rust build). It
+generates three APIs per stack, adds test-only routes (a parameterised route, a
+JSON-binding route, and a route that answers 500) to the copies, and checks:
 
 - **with `observability`:**
   - with `OTEL_EXPORTER_OTLP_ENDPOINT` empty, and again with
@@ -104,21 +105,32 @@ parameterised route and a JSON-binding route) to the copies, and checks:
     `telemetry export disabled` info line names the setting;
   - with the endpoint set, one `telemetry export enabled` line, `observability`
     in the startup `features`, and a server span parented from the incoming
-    `traceparent` with `http.route` (the pattern, never the raw path) and the
-    configured `service.name`;
+    `traceparent`, named `{method} {route}`, with exactly the
+    semantic-convention attributes, `http.route` as the pattern (never the raw
+    path), and the configured `service.name`;
+  - a 5xx sets `error.type` and span status Error, an unknown method becomes
+    `_OTHER`, and probes are neither traced nor measured;
   - the request's log lines carry the span's `trace_id` and `span_id`;
   - `http.server.request.duration` arrives as a histogram in seconds with the
     advisory buckets and exactly the semantic-convention attributes, with
-    `http.server.active_requests`, Go runtime metrics, and the `app.ping.calls`
-    example;
+    `http.server.active_requests`, the stack's runtime metrics (Go runtime;
+    Rust process CPU, memory, and open file descriptors), and the
+    `app.ping.calls` example;
   - `http.server.unknown_json_fields{outcome="logged"}` and
     `http.server.rate_limit.decisions` (allowed and limited, by `policy`);
   - only `/v1/traces` and `/v1/metrics` are used (no OTLP logs), as protobuf;
 - **without the feature:** an endpoint and a `traceparent` change nothing: no
   export, no `trace_id` on log lines, no telemetry lines;
-- **with `observability` and `cache:redis` pointed at a closed port:** requests
+- **with `observability` and `cache:redis`, and Redis unreachable:** requests
   still succeed and `http.server.rate_limit.store_errors` counts them by
-  `policy`.
+  `policy`. Go is pointed at a closed port. The Rust API picks its store at
+  startup and falls back to in-process limits when Redis is down then, so
+  `telemetry.py` serves a Redis stand-in until the API is ready and then takes
+  it down.
+
+Each mode prints a summary with the name, type, unit, and attribute keys of
+every metric the app defines. When Go and Rust both run, the script diffs their
+summaries; only the runtime-metric list may differ.
 
 `verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
 just before the drop by executing the `drill` blocks of the generated runbook.

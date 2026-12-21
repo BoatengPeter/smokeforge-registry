@@ -1,0 +1,526 @@
+//! The telemetry of each request, read back from an in-memory SDK. The app
+//! itself only uses the OpenTelemetry API.
+
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use axum::{
+    Extension, Json, Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+    routing::{get, post},
+};
+use opentelemetry::{
+    KeyValue,
+    metrics::MeterProvider,
+    trace::{SpanKind, Status, TracerProvider},
+};
+use opentelemetry_sdk::{
+    metrics::{
+        InMemoryMetricExporter, SdkMeterProvider,
+        data::{AggregatedMetrics, MetricData},
+    },
+    propagation::TraceContextPropagator,
+    trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tower::ServiceExt;
+use tracing::Instrument;
+use tracing_subscriber::{fmt::MakeWriter, layer::SubscriberExt};
+#[rustfmt::skip]
+use {{.crate_name}}::{
+    Features, app_with_features,
+    config::Config,
+    json::ValidJson,
+    ratelimit::{Decision, Policy, Store, StoreError},
+    state::AppState,
+    telemetry::{self, JsonLines},
+};
+
+const TRACE_ID: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+const PARENT_ID: &str = "00f067aa0ba902b7";
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("buffer lock").write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Buffer {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+struct Broken;
+
+#[async_trait]
+impl Store for Broken {
+    async fn take(&self, _: &str, _: &Policy) -> Result<Decision, StoreError> {
+        Err(StoreError::Failed("down".to_owned()))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Item {
+    name: String,
+}
+
+/// An app whose spans, metrics, and log lines are kept in memory.
+struct Recorded {
+    config: Config,
+    store: Option<Arc<dyn Store>>,
+    spans: InMemorySpanExporter,
+    tracer_provider: SdkTracerProvider,
+    metrics: InMemoryMetricExporter,
+    meter_provider: SdkMeterProvider,
+}
+
+/// Attributes as sorted `key=value` pairs, so points compare by content.
+type Attributes = BTreeMap<String, String>;
+
+impl Recorded {
+    fn new() -> Self {
+        opentelemetry::global::set_text_map_propagator(TraceContextPropagator::new());
+        let spans = InMemorySpanExporter::default();
+        let metrics = InMemoryMetricExporter::default();
+
+        Self {
+            config: Config {
+                app_env: "staging".to_owned(),
+                rate_limit_per_second: 0.0,
+                rate_limit_write_per_second: 0.0,
+                ..Config::default()
+            },
+            store: None,
+            tracer_provider: SdkTracerProvider::builder()
+                .with_simple_exporter(spans.clone())
+                .build(),
+            spans,
+            meter_provider: SdkMeterProvider::builder()
+                .with_periodic_exporter(metrics.clone())
+                .build(),
+            metrics,
+        }
+    }
+
+    fn router(&self) -> Router {
+        let mut features = Features {
+            rate_limit_store: self.store.clone(),
+            meter: Some(self.meter_provider.meter("test")),
+            ..Features::default()
+        };
+        features.add_routes(
+            Router::new()
+                .route("/items/{id}", get(|| async { StatusCode::NO_CONTENT }))
+                .route("/panic", get(|| async { panic!("boom") as &str }))
+                .route(
+                    "/echo",
+                    post(|ValidJson(item): ValidJson<Item>| async { Json(item) }),
+                )
+                .route(
+                    "/logged",
+                    get(|| async {
+                        async { tracing::warn!(password = "hunter2", "inside") }
+                            .instrument(tracing::info_span!("child", item.kind = "book"))
+                            .await;
+                    }),
+                ),
+        );
+
+        app_with_features(&self.config, AppState::new("test"), features)
+            .expect("build test router")
+            .layer(Extension(ConnectInfo(SocketAddr::from((
+                [203, 0, 113, 1],
+                1,
+            )))))
+    }
+
+    /// Sends the requests in order; returns the last status and every line.
+    async fn send(
+        &self,
+        requests: impl IntoIterator<Item = Request<Body>>,
+    ) -> (StatusCode, Vec<Value>) {
+        let buffer = Buffer::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(JsonLines::new(&self.config, buffer.clone()))
+            .with(telemetry::spans(self.tracer_provider.tracer("test")));
+        let _default = tracing::subscriber::set_default(subscriber);
+        let router = self.router();
+        let mut status = StatusCode::OK;
+
+        for request in requests {
+            let response = router.clone().oneshot(request).await.expect("response");
+            status = response.status();
+        }
+
+        let output = buffer.0.lock().expect("buffer lock").clone();
+        let lines = String::from_utf8(output)
+            .expect("utf-8 output")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+            .collect();
+
+        (status, lines)
+    }
+
+    fn finished_spans(&self) -> Vec<SpanData> {
+        self.spans.get_finished_spans().expect("finished spans")
+    }
+
+    /// The value of every series of an integer counter, or the count of every
+    /// series of a histogram, by attributes.
+    fn series(&self, name: &str) -> BTreeMap<Attributes, i64> {
+        self.metrics.reset();
+        self.meter_provider.force_flush().expect("flush metrics");
+        let exported = self.metrics.get_finished_metrics().expect("metrics");
+        let mut found = BTreeMap::new();
+
+        for metric in exported
+            .iter()
+            .flat_map(|resource| resource.scope_metrics())
+            .flat_map(|scope| scope.metrics())
+            .filter(|metric| metric.name() == name)
+        {
+            match metric.data() {
+                AggregatedMetrics::U64(MetricData::Sum(sum)) => {
+                    assert!(sum.is_monotonic(), "{name} must be a counter");
+                    found.extend(sum.data_points().map(|point| {
+                        let value = i64::try_from(point.value()).expect("small count");
+                        (attributes(point.attributes()), value)
+                    }));
+                }
+                AggregatedMetrics::I64(MetricData::Sum(sum)) => {
+                    assert!(!sum.is_monotonic(), "{name} must be an up-down counter");
+                    found.extend(
+                        sum.data_points()
+                            .map(|point| (attributes(point.attributes()), point.value())),
+                    );
+                }
+                AggregatedMetrics::F64(MetricData::Histogram(histogram)) => {
+                    assert_eq!(metric.unit(), "s");
+                    found.extend(histogram.data_points().map(|point| {
+                        let bounds: Vec<f64> = point.bounds().collect();
+                        assert_eq!(
+                            bounds,
+                            [
+                                0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5,
+                                5.0, 7.5, 10.0
+                            ]
+                        );
+                        let count = i64::try_from(point.count()).expect("small count");
+                        (attributes(point.attributes()), count)
+                    }));
+                }
+                other => panic!("{name} has unexpected data {other:?}"),
+            }
+        }
+
+        found
+    }
+}
+
+fn attributes<'a>(attributes: impl IntoIterator<Item = &'a KeyValue>) -> Attributes {
+    attributes
+        .into_iter()
+        .map(|attribute| (attribute.key.to_string(), attribute.value.to_string()))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Attributes {
+    expected
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+fn request(method: &str, path: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .expect("request")
+}
+
+fn traced(method: &str, path: &str, flags: &str) -> Request<Body> {
+    let mut request = request(method, path);
+    let traceparent = format!("00-{TRACE_ID}-{PARENT_ID}-{flags}");
+    request.headers_mut().insert(
+        "traceparent",
+        traceparent.parse().expect("traceparent header"),
+    );
+    request
+}
+
+#[tokio::test]
+async fn server_span_continues_the_incoming_trace() {
+    let app = Recorded::new();
+    app.send([traced("GET", "/items/4f1c9a?token=secret", "01")])
+        .await;
+
+    let spans = app.finished_spans();
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    let span = &spans[0];
+    assert_eq!(span.name, "GET /items/{id}");
+    assert_eq!(span.span_kind, SpanKind::Server);
+    assert_eq!(span.span_context.trace_id().to_string(), TRACE_ID);
+    assert_eq!(span.parent_span_id.to_string(), PARENT_ID);
+    assert!(span.parent_span_is_remote);
+    assert_eq!(span.status, Status::Unset);
+    assert_eq!(
+        attributes(&span.attributes),
+        pairs(&[
+            ("client.address", "203.0.113.1"),
+            ("http.request.method", "GET"),
+            ("http.response.status_code", "204"),
+            ("http.route", "/items/{id}"),
+            ("network.protocol.version", "1.1"),
+            ("url.path", "/items/4f1c9a"),
+            ("url.scheme", "http"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn server_errors_mark_the_span() {
+    let app = Recorded::new();
+    app.send([request("GET", "/panic")]).await;
+
+    let span = &app.finished_spans()[0];
+    assert!(matches!(span.status, Status::Error { .. }), "{span:?}");
+    assert_eq!(attributes(&span.attributes)["error.type"], "500");
+    assert!(
+        span.events.is_empty(),
+        "log events stay on stdout: {span:?}"
+    );
+}
+
+#[tokio::test]
+async fn unmatched_requests_have_no_route() {
+    let app = Recorded::new();
+    app.send([request("GET", "/missing/42")]).await;
+
+    let span = &app.finished_spans()[0];
+    assert_eq!(span.name, "GET");
+    assert!(!attributes(&span.attributes).contains_key("http.route"));
+    assert_eq!(span.status, Status::Unset);
+}
+
+#[tokio::test]
+async fn unknown_methods_are_recorded_as_other() {
+    let app = Recorded::new();
+    app.send([request("PURGE", "/missing")]).await;
+
+    let span = &app.finished_spans()[0];
+    let recorded = attributes(&span.attributes);
+    assert_eq!(span.name, "HTTP");
+    assert_eq!(recorded["http.request.method"], "_OTHER");
+    assert_eq!(recorded["http.request.method_original"], "PURGE");
+    assert_eq!(
+        app.series("http.server.request.duration"),
+        BTreeMap::from([(
+            pairs(&[
+                ("http.request.method", "_OTHER"),
+                ("http.response.status_code", "404"),
+                ("network.protocol.version", "1.1"),
+                ("url.scheme", "http"),
+            ]),
+            1
+        )])
+    );
+}
+
+#[tokio::test]
+async fn log_lines_carry_the_server_span_and_child_spans_follow_it() {
+    let app = Recorded::new();
+    let (_, lines) = app.send([traced("GET", "/logged", "01")]).await;
+
+    let spans = app.finished_spans();
+    let find = |name: &str| spans.iter().find(|span| span.name == name).expect("a span");
+    let (server, child) = (find("GET /logged"), find("child"));
+    assert_eq!(child.parent_span_id, server.span_context.span_id());
+    assert_eq!(
+        attributes(&child.attributes),
+        pairs(&[("item.kind", "book")])
+    );
+
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for line in &lines {
+        assert_eq!(line["trace_id"], TRACE_ID);
+        assert_eq!(line["span_id"], server.span_context.span_id().to_string());
+        assert!(line["request_id"].is_string(), "{line}");
+        assert!(line.get("otel.name").is_none(), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn unsampled_traces_still_reach_the_log_lines() {
+    let mut app = Recorded::new();
+    app.tracer_provider = SdkTracerProvider::builder()
+        .with_simple_exporter(app.spans.clone())
+        .with_sampler(opentelemetry_sdk::trace::Sampler::ParentBased(Box::new(
+            opentelemetry_sdk::trace::Sampler::AlwaysOn,
+        )))
+        .build();
+    let (_, lines) = app.send([traced("GET", "/items/1", "00")]).await;
+
+    assert!(app.finished_spans().is_empty());
+    assert_eq!(lines[0]["trace_id"], TRACE_ID);
+}
+
+#[tokio::test]
+async fn nothing_is_traced_without_an_sdk() {
+    let mut app = Recorded::new();
+    // A provider without a processor stands in for the no-op global one.
+    app.tracer_provider = SdkTracerProvider::builder()
+        .with_sampler(opentelemetry_sdk::trace::Sampler::AlwaysOff)
+        .build();
+    let buffer = Buffer::default();
+    let subscriber = tracing_subscriber::registry()
+        .with(JsonLines::new(&app.config, buffer.clone()))
+        .with(telemetry::spans(
+            opentelemetry::trace::noop::NoopTracer::new(),
+        ));
+    let _default = tracing::subscriber::set_default(subscriber);
+    let response = app
+        .router()
+        .oneshot(request("GET", "/items/1"))
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let output = String::from_utf8(buffer.0.lock().expect("buffer lock").clone()).expect("utf-8");
+    assert!(output.contains("http request"), "{output}");
+    assert!(!output.contains("trace_id"), "{output}");
+}
+
+#[tokio::test]
+async fn probes_are_neither_traced_nor_measured() {
+    let app = Recorded::new();
+    app.send([request("GET", "/healthz"), request("GET", "/readyz")])
+        .await;
+
+    assert!(app.finished_spans().is_empty());
+    assert!(app.series("http.server.request.duration").is_empty());
+    assert!(app.series("http.server.active_requests").is_empty());
+}
+
+#[tokio::test]
+async fn request_metrics_use_the_route_pattern() {
+    let app = Recorded::new();
+    app.send([
+        request("GET", "/items/1"),
+        request("GET", "/items/2"),
+        request("GET", "/panic"),
+    ])
+    .await;
+
+    let point = |route, status, error: Option<&str>| {
+        let mut point = pairs(&[
+            ("http.request.method", "GET"),
+            ("http.response.status_code", status),
+            ("http.route", route),
+            ("network.protocol.version", "1.1"),
+            ("url.scheme", "http"),
+        ]);
+        point.extend(error.map(|error| ("error.type".to_owned(), error.to_owned())));
+        point
+    };
+    assert_eq!(
+        app.series("http.server.request.duration"),
+        BTreeMap::from([
+            (point("/items/{id}", "204", None), 2),
+            (point("/panic", "500", Some("500")), 1),
+        ])
+    );
+    assert_eq!(
+        app.series("http.server.active_requests"),
+        BTreeMap::from([(
+            pairs(&[("http.request.method", "GET"), ("url.scheme", "http")]),
+            0
+        )])
+    );
+}
+
+#[tokio::test]
+async fn rate_limit_decisions_are_counted_by_policy() {
+    let mut app = Recorded::new();
+    app.config.rate_limit_per_second = 0.001;
+    app.config.rate_limit_burst = 2;
+    let (status, _) = app.send((0..3).map(|_| request("GET", "/items/1"))).await;
+
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let decision = |outcome| pairs(&[("outcome", outcome), ("policy", "anonymous")]);
+    assert_eq!(
+        app.series("http.server.rate_limit.decisions"),
+        BTreeMap::from([(decision("allowed"), 2), (decision("limited"), 1)])
+    );
+}
+
+#[tokio::test]
+async fn store_errors_are_counted_even_while_the_breaker_is_open() {
+    let mut app = Recorded::new();
+    app.config.rate_limit_per_second = 1.0;
+    app.store = Some(Arc::new(Broken));
+    let (status, _) = app.send((0..8).map(|_| request("GET", "/items/1"))).await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.series("http.server.rate_limit.store_errors"),
+        BTreeMap::from([(pairs(&[("policy", "anonymous")]), 8)])
+    );
+}
+
+#[tokio::test]
+async fn unknown_json_fields_are_counted_by_outcome() {
+    for (mode, outcome, status) in [
+        ("log", "logged", StatusCode::OK),
+        ("reject", "rejected", StatusCode::BAD_REQUEST),
+    ] {
+        let mut app = Recorded::new();
+        app.config.json_unknown_fields = mode.to_owned();
+        let mut request = request("POST", "/echo");
+        *request.body_mut() = Body::from(r#"{"name":"a","undeclared":1}"#);
+        let (answered, _) = app.send([request]).await;
+
+        assert_eq!(answered, status);
+        assert_eq!(
+            app.series("http.server.unknown_json_fields"),
+            BTreeMap::from([(pairs(&[("outcome", outcome)]), 1)])
+        );
+    }
+}
+
+/// The ping route is the worked example in docs/OBSERVABILITY.md: one custom
+/// span and one business metric.
+#[tokio::test]
+async fn ping_records_a_span_and_a_business_metric() {
+    let app = Recorded::new();
+    app.send([request("GET", "/api/v1/ping")]).await;
+
+    let spans = app.finished_spans();
+    let find = |name: &str| spans.iter().find(|span| span.name == name).expect("a span");
+    let (server, ping) = (find("GET /api/v1/ping"), find("ping"));
+    assert_eq!(ping.parent_span_id, server.span_context.span_id());
+    assert_eq!(ping.span_kind, SpanKind::Internal);
+    assert_eq!(
+        app.series("app.ping.calls"),
+        BTreeMap::from([(pairs(&[("outcome", "success")]), 1)])
+    );
+}

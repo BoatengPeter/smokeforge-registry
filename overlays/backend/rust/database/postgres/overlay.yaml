@@ -116,3 +116,8 @@ ops:
   - env: {key: DATABASE_CONNECT_TIMEOUT_SECONDS, example: "5"}
   - env: {key: DATABASE_STATEMENT_TIMEOUT_SECONDS, example: "25"}
   - env: {key: DATABASE_LOCK_TIMEOUT_SECONDS, example: "10"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: database:postgres-feature
+      content: '"database:postgres",'

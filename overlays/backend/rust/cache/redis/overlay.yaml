@@ -101,3 +101,8 @@ ops:
   - env: {key: REDIS_URL, example: "redis://localhost:6379/0"}
   - env: {key: REDIS_KEY_PREFIX, example: ""}
   - env: {key: REDIS_TIMEOUT_SECONDS, example: "5"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: cache:redis-feature
+      content: '"cache:redis",'

@@ -21,6 +21,7 @@ use crate::{
     budget::{self, BodyCap},
     config::{Config, list},
     error::AppError,
+    metrics::Metrics,
 };
 
 /// Returns the authenticated caller of a request. The limiter calls it itself
@@ -40,6 +41,7 @@ pub struct Limiter {
     exempt: Vec<String>,
     body_timeout: Duration,
     proxy_warned: AtomicBool,
+    metrics: Metrics,
 }
 
 impl Limiter {
@@ -49,6 +51,7 @@ impl Limiter {
         store: Option<Arc<dyn Store>>,
         identity: Option<IdentityResolver>,
         login_routes: Vec<String>,
+        metrics: Metrics,
     ) -> Result<Self, String> {
         let policy = |name, per_second, burst| Policy {
             name,
@@ -86,6 +89,7 @@ impl Limiter {
             exempt,
             body_timeout: Duration::from_secs(config.request_timeout_seconds),
             proxy_warned: AtomicBool::new(false),
+            metrics,
         })
     }
 
@@ -161,13 +165,24 @@ pub async fn limit(
             .await
         {
             Ok(decision) => decision,
-            // The failures that opened the breaker are already logged.
-            Err(StoreError::Unavailable) => continue,
             Err(error) => {
-                tracing::warn!(%error, policy = policy.name, "rate limit store failed; request allowed");
+                limiter.metrics.count_rate_limit_store_error(policy.name);
+                // The failures that opened the breaker are already logged.
+                if !matches!(error, StoreError::Unavailable) {
+                    tracing::warn!(%error, policy = policy.name, "rate limit store failed; request allowed");
+                }
                 continue;
             }
         };
+
+        limiter.metrics.count_rate_limit(
+            policy.name,
+            if decision.allowed {
+                "allowed"
+            } else {
+                "limited"
+            },
+        );
 
         if !decision.allowed {
             let retry_after = seconds(decision.retry_after.max(Duration::from_secs(1)));

@@ -47,3 +47,8 @@ ops:
   - env: {key: PAGINATION_DEFAULT_LIMIT, example: "20"}
   - env: {key: PAGINATION_MAX_LIMIT, example: "100"}
   - env: {key: PAGINATION_MAX_OFFSET, example: "10000"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: pagination-feature
+      content: '"pagination",'

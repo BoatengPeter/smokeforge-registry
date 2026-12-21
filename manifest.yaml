@@ -171,11 +171,13 @@ features:
       - go/gin-layered
       - go/gin-hexagonal
       - go/gin-ddd
+      - rust/axum
     overlays:
       go/gin-flat: overlays/backend/go/observability
       go/gin-layered: overlays/backend/go/observability
       go/gin-hexagonal: overlays/backend/go/observability
       go/gin-ddd: overlays/backend/go/observability
+      rust/axum: overlays/backend/rust/observability
   - id: ci
     name: CI
     kinds: [backend, frontend, fullstack, workspace, desktop]

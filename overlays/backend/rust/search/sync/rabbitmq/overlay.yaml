@@ -34,3 +34,8 @@ ops:
       content: |-
         let search_indexer = Meilisearch::new(&config)?;
         sync::register(&mut registry, Arc::new(search_indexer));
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: search-sync:rabbitmq-feature
+      content: '"search-sync:rabbitmq",'

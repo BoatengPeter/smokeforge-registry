@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::{error::AppError, response::FieldError};
+use crate::{error::AppError, metrics::Metrics, response::FieldError};
 
 /// What happens to a JSON field the request type does not declare. Run in
 /// `Log` until no warnings appear, then switch to `Reject`.
@@ -72,6 +72,7 @@ where
             .get::<UnknownFields>()
             .copied()
             .unwrap_or_default();
+        let metrics = request.extensions().get::<Metrics>().cloned();
         let route = request
             .extensions()
             .get::<MatchedPath>()
@@ -87,7 +88,7 @@ where
                     AppError::invalid_request("The request body could not be read.")
                 }
             })?;
-        let value = decode(&bytes, mode, &route)?;
+        let value = decode(&bytes, mode, &route, metrics.as_ref())?;
 
         Ok(Self { value, bytes })
     }
@@ -97,6 +98,7 @@ fn decode<T: DeserializeOwned>(
     bytes: &[u8],
     mode: UnknownFields,
     route: &str,
+    metrics: Option<&Metrics>,
 ) -> Result<T, AppError> {
     let mut unknown = None;
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
@@ -108,6 +110,13 @@ fn decode<T: DeserializeOwned>(
     });
 
     if let Some(field) = unknown {
+        if let Some(metrics) = metrics {
+            metrics.count_unknown_json_field(match mode {
+                UnknownFields::Log => "logged",
+                UnknownFields::Reject => "rejected",
+            });
+        }
+
         tracing::warn!(field = %field, route, mode = ?mode, "unknown json field");
 
         if mode == UnknownFields::Reject {

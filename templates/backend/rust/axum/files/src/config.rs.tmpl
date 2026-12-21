@@ -122,8 +122,9 @@ impl Config {
             .collect()
     }
 
-    /// Lists the optional behaviours this configuration turns on. The startup
-    /// log line reports them; the list never holds setting values.
+    /// Lists the optional behaviours this configuration turns on, then the
+    /// smokeforge features the project was generated with. The startup log line
+    /// reports them; the list never holds setting values.
     pub fn enabled_features(&self) -> Vec<&'static str> {
         let mut features = vec!["api_docs"];
 
@@ -135,6 +136,7 @@ impl Config {
             features.push("rate_limit");
         }
 
+        features.extend(GENERATED_FEATURES);
         features
     }
 
@@ -244,6 +246,12 @@ impl Config {
     }
 }
 
+/// The smokeforge features this project was generated with; each feature's
+/// overlay adds its own entry.
+const GENERATED_FEATURES: &[&str] = &[
+    // smokeforge:anchor config-features
+];
+
 /// Levels `LOG_LEVEL` accepts, in any case; the same set in every stack.
 const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
@@ -285,12 +293,17 @@ mod tests {
 
     #[test]
     fn enabled_features_follow_the_settings() {
+        // Generated features follow the settings that are on.
+        let expected = |settings: &[&'static str]| [settings, GENERATED_FEATURES].concat();
         let mut config = Config::default();
-        assert_eq!(config.enabled_features(), ["api_docs", "rate_limit"]);
+        assert_eq!(
+            config.enabled_features(),
+            expected(&["api_docs", "rate_limit"])
+        );
 
         config.cors_allowed_origins = "https://app.example.com".to_owned();
         config.rate_limit_per_second = 0.0;
-        assert_eq!(config.enabled_features(), ["api_docs", "cors"]);
+        assert_eq!(config.enabled_features(), expected(&["api_docs", "cors"]));
     }
 
     #[test]
