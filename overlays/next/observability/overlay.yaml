@@ -1,0 +1,56 @@
+id: observability
+name: Observability (OpenTelemetry)
+files: files
+# The base already instruments against the OpenTelemetry API and pins the SDK
+# and exporter packages in package.json, unused, so this overlay never edits
+# package.json and stays removable.
+ops:
+  - addFiles:
+      - {path: src/server/observability/start.ts, dest: src/server/observability/start.ts}
+      - {path: src/server/observability/start.test.ts, dest: src/server/observability/start.test.ts}
+      - {path: src/server/observability/settings.ts, dest: src/server/observability/settings.ts}
+      - {path: src/server/observability/settings.test.ts, dest: src/server/observability/settings.test.ts}
+      - {path: src/server/observability/next-spans.ts, dest: src/server/observability/next-spans.ts}
+      - {path: src/server/observability/next-spans.test.ts, dest: src/server/observability/next-spans.test.ts}
+      - {path: src/server/observability/propagation.ts, dest: src/server/observability/propagation.ts}
+      - {path: src/server/observability/propagation.test.ts, dest: src/server/observability/propagation.test.ts}
+      - {path: src/server/observability/event-loop.ts, dest: src/server/observability/event-loop.ts}
+      - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: observability-feature
+      content: '"observability",'
+  - insertAfter:
+      file: src/server/lifecycle.ts
+      anchor: startup-checks
+      marker: observability-settings
+      content: |-
+        const { loadTelemetrySettings } = await import("@/server/observability/settings");
+        loadTelemetrySettings(source);
+  - insertAfter:
+      file: src/server/lifecycle.ts
+      anchor: startup-telemetry
+      marker: observability-start
+      content: |-
+        const { loadTelemetrySettings } = await import("@/server/observability/settings");
+        const { startTelemetry } = await import("@/server/observability/start");
+        startTelemetry(loadTelemetrySettings(source), logger);
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: observability-env
+      content: |-
+        # --- Observability (OpenTelemetry) -----------------------------------------
+        # Traces and metrics are pushed over OTLP/HTTP; logs stay on stdout.
+        # Export is off until OTEL_EXPORTER_OTLP_ENDPOINT is set, for example
+        # http://localhost:4318. OTEL_SDK_DISABLED=true turns telemetry off
+        # completely. OTEL_SERVICE_NAME defaults to SERVICE_NAME. Keep
+        # OTEL_TRACES_SAMPLER_ARG at 1.0 locally; about 0.1 suits busy production.
+        # OTEL_METRIC_EXPORT_INTERVAL is in milliseconds. See docs/OBSERVABILITY.md.
+  - env: {key: OTEL_EXPORTER_OTLP_ENDPOINT, example: ""}
+  - env: {key: OTEL_SERVICE_NAME, example: ""}
+  - env: {key: OTEL_TRACES_SAMPLER, example: parentbased_traceidratio}
+  - env: {key: OTEL_TRACES_SAMPLER_ARG, example: "1.0"}
+  - env: {key: OTEL_METRIC_EXPORT_INTERVAL, example: "60000"}
+  - env: {key: OTEL_SDK_DISABLED, example: "false"}

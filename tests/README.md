@@ -90,13 +90,13 @@ diffs them. Next.js prints its own startup banner, so only its target allows
 lines that are not JSON objects. It needs `node` and `pnpm` too.
 
 `verify-telemetry.sh` checks the **observability** contract with a fake
-OTLP/HTTP receiver inside `contract/telemetry.py`. The receiver listens on
+OTLP/HTTP receiver (`contract/otlp.py`), driven by `contract/telemetry.py`. The receiver listens on
 127.0.0.1 and decodes OTLP protobuf itself, so the run is hermetic and needs no
 protobuf package, database, or collector. `verify-contract.sh` runs it at the
 end; run it alone with `SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the stacks,
-default `"go/gin-flat rust/axum"`; `TELEMETRY_WORKDIR` keeps the generated
+default `"go/gin-flat rust/axum next"`; `TELEMETRY_WORKDIR` keeps the generated
 projects and summaries for a rerun; `CARGO_TARGET_DIR` reuses a Rust build). It
-generates three APIs per stack, adds test-only routes (a parameterised route, a
+generates three APIs per stack (two for Next.js), adds test-only routes (a parameterised route, a
 JSON-binding route, and a route that answers 500) to the copies, and checks:
 
 - **with `observability`:**
@@ -114,7 +114,8 @@ JSON-binding route, and a route that answers 500) to the copies, and checks:
   - `http.server.request.duration` arrives as a histogram in seconds with the
     advisory buckets and exactly the semantic-convention attributes, with
     `http.server.active_requests`, the stack's runtime metrics (Go runtime;
-    Rust process CPU, memory, and open file descriptors), and the
+    Rust process CPU, memory, and open file descriptors; Node.js event-loop
+    delay and utilization), and the
     `app.ping.calls` example;
   - `http.server.unknown_json_fields{outcome="logged"}` and
     `http.server.rate_limit.decisions` (allowed and limited, by `policy`);
@@ -129,8 +130,27 @@ JSON-binding route, and a route that answers 500) to the copies, and checks:
   it down.
 
 Each mode prints a summary with the name, type, unit, and attribute keys of
-every metric the app defines. When Go and Rust both run, the script diffs their
-summaries; only the runtime-metric list may differ.
+every metric the app defines. The script diffs each stack's summaries with those
+of the first one; between Go and Rust only the runtime-metric list may differ.
+
+Next.js has these further exceptions, which `comparable` in the script leaves out:
+
+- it has no rate limiter and no `JSON_UNKNOWN_FIELDS`, so those counters and the
+  store-errors mode are skipped;
+- it answers unknown methods itself, before a Route Handler runs, so `_OTHER` is
+  covered by the template's unit tests;
+- it wraps each request in spans of its own, so the parent of the contract's
+  server span is found by walking up to the incoming `traceparent`, and the
+  spans it emits are also checked for query strings.
+
+`verify-propagation.sh` checks **trace propagation in a workspace**. It generates
+a web app and a Go API with `observability`, adds two test-only web routes (with
+and without `withApi`) that fetch the API and then a third party, and checks with
+the same receiver that one request is one trace spanning both services, with and
+without an incoming `traceparent`, and that the third party receives no
+`traceparent`, `tracestate`, or `baggage`. It also checks that SIGTERM flushes
+pending spans and metrics. `verify-contract.sh` runs it last;
+`PROPAGATION_WORKDIR` keeps the workspace for a rerun.
 
 `verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
 just before the drop by executing the `drill` blocks of the generated runbook.

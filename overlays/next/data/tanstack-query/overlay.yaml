@@ -24,3 +24,8 @@ ops:
       anchor: state-end
       marker: data:tanstack-query-close
       content: '</QueryProvider>'
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: data:tanstack-query-feature
+      content: '"data:tanstack-query",'

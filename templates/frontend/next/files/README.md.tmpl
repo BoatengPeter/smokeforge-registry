@@ -16,7 +16,7 @@ Generated with [smokeforge](https://github.com/BoatengPeter/smokeforge).
 - Jest + Testing Library
 - Route Handler API under `src/app/api`
 - Feature overlays: Postgres/Drizzle, Better Auth + React Hook Form, Zustand,
-  Playwright E2E, PostHog, Docker, CI
+  Playwright E2E, PostHog, observability, Docker, CI
 
 Package manager: `{{.package_manager}}` (also supported: pnpm, npm, bun).
 
@@ -46,6 +46,8 @@ src/
     env.ts              public environment validation
     site.ts             product/site metadata
   server/              server-only code: logger, auth, database, email
+    telemetry.ts        the request span and HTTP metrics (OpenTelemetry API)
+    observability/      OpenTelemetry SDK and OTLP export (observability feature)
   types/               shared TypeScript types
   validations/         Zod schemas for forms and API boundaries
 public/                static assets and generated images
@@ -113,6 +115,10 @@ The smokeforge generator writes `.env` from `.env.example`. Never commit
 | `SERVICE_NAME` | no | Logs | `service` field on every log line; defaults to the `package.json` name. |
 | `LOG_REQUESTS` | no | Logs | `true` (default) writes one `http request` line per `withApi` request; `false` relies on a proxy's access log. |
 | `TRUSTED_PROXIES` | no | Logs | Comma-separated IPs or CIDRs of proxies whose `X-Forwarded-For` sets `client.address`. Never `0.0.0.0/0`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Observability overlay | Collector base URL, such as `http://localhost:4318`. Nothing is exported while it is empty. |
+| `OTEL_SERVICE_NAME` | no | Observability overlay | `service.name` of spans and metrics; defaults to `SERVICE_NAME`. |
+| `OTEL_TRACES_SAMPLER_ARG` | no | Observability overlay | Share of new traces to record, 0 to 1. About `0.1` suits busy production. |
+| `OTEL_SDK_DISABLED` | no | Observability overlay | `true` turns telemetry off completely. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | analytics overlay | PostHog | Public project key. Analytics remains disabled when unset. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | no | PostHog | Defaults to US cloud; set an EU or self-hosted host if needed. |
 | `PORT` | no | Node/Docker runtime | Docker sets `3000`; override only when required. |
@@ -188,6 +194,13 @@ baseline shared with the Go and Rust backends:
 
 Do not log secrets, production OTPs, query strings, or request bodies.
 
+## Telemetry
+
+The server is instrumented with OpenTelemetry: a server span and HTTP metrics per
+`withApi` request, and `trace_id` on log lines. It records nothing until the
+`observability` feature adds the SDK and exports over OTLP; that feature's guide
+is `docs/OBSERVABILITY.md`. The browser is not traced.
+
 ## Deployment
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the environment matrix, migrations,
@@ -231,6 +244,13 @@ app does not migrate on boot.
 The `analytics:posthog` overlay adds privacy-first PostHog bootstrap:
 autocapture and session recording off, memory persistence, and no capture until
 `optInAnalytics()` from `@/lib/analytics/consent` is called.
+
+### Observability
+
+The `observability` overlay adds the OpenTelemetry SDK, OTLP/HTTP export of
+traces and metrics, and event-loop metrics. Server-side fetches to the
+configured API carry `traceparent`, so one trace spans web and API. Export is off
+until `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 ### CI
 

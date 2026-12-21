@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Checks the observability contract of generated Go and Rust APIs with a fake
-# OTLP/HTTP receiver inside contract/telemetry.py. Each stack gets one API with
-# the observability feature, one without it, and one with the feature whose
-# rate-limit store (Redis) is unreachable. When both stacks run, their
-# summaries must be identical except for the runtime-metric list. Hermetic: no
+# Checks the observability contract of generated Go, Rust, and Next.js apps with
+# a fake OTLP/HTTP receiver (contract/otlp.py). Each stack gets one app with the
+# observability feature and one without it; Go and Rust get a third, with the
+# feature, whose rate-limit store (Redis) is unreachable. The summaries of the
+# stacks that run must be identical except for the runtime-metric list and the
+# Next.js exceptions listed in comparable below. Hermetic at run time: no
 # database, no Redis, no collector, no network beyond 127.0.0.1. Needs python3,
-# SMOKEFORGE_BIN, and go or cargo for the stacks that run.
+# SMOKEFORGE_BIN, and go, cargo, or node with pnpm for the stacks that run.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_BIN="${SMOKEFORGE_BIN:?SMOKEFORGE_BIN must point to an executable smokeforge binary}"
 # TELEMETRY_STACK picks the stacks, separated by spaces.
-read -ra STACKS <<<"${TELEMETRY_STACK:-go/gin-flat rust/axum}"
+read -ra STACKS <<<"${TELEMETRY_STACK:-go/gin-flat rust/axum next}"
 PORT="${TELEMETRY_PORT:-18091}"
 # TELEMETRY_WORKDIR keeps the generated projects and summaries for a rerun.
 TMP="${TELEMETRY_WORKDIR:-$(mktemp -d)}"
@@ -98,6 +99,50 @@ RUST
     >>"$TMP/$name.log" 2>&1
 }
 
+# Next.js has no ping route, so its copy also gets one, written as
+# docs/OBSERVABILITY.md describes a custom span and a business metric.
+build_next() {
+  local name="$1"
+  shift
+  "$CLI_BIN" new "$TMP/$name" --registry "$ROOT" --kind frontend --stack next --name Telemetry \
+    --preset frontend "$@" --var package_manager=pnpm --no-input --no-git >"$TMP/$name.log" 2>&1
+  local api="$TMP/$name/src/app/api"
+  mkdir -p "$api/v1/ping" "$api/contract/items/[id]" "$api/contract/failing"
+  cat >"$api/v1/ping/route.ts" <<'TS'
+import { metrics, trace } from "@opentelemetry/api";
+import { withApi } from "@/lib/api/handler";
+import { jsonOk } from "@/lib/api/response";
+
+const tracer = trace.getTracer("contract");
+const calls = metrics.getMeter("contract").createCounter("app.ping.calls", { unit: "{call}" });
+
+export const GET = withApi("/api/v1/ping", () =>
+  tracer.startActiveSpan("ping", (span) => {
+    calls.add(1, { outcome: "success" });
+    span.end();
+
+    return jsonOk({ message: "pong" });
+  }),
+);
+TS
+  cat >"$api/contract/items/[id]/route.ts" <<'TS'
+import { withApi } from "@/lib/api/handler";
+
+export const GET = withApi("/api/contract/items/[id]", () => new Response(null, { status: 204 }));
+TS
+  cat >"$api/contract/failing/route.ts" <<'TS'
+import { withApi } from "@/lib/api/handler";
+
+export const GET = withApi("/api/contract/failing", () => new Response(null, { status: 500 }));
+TS
+  # Same start command as the other stacks: ./api in the project directory.
+  printf '#!/bin/sh\nexec node .next/standalone/server.js\n' >"$TMP/$name/api"
+  # Both copies declare the same packages, so the second reuses the first's lockfile.
+  cp "$TMP/next-exporting/pnpm-lock.yaml" "$TMP/$name/" 2>/dev/null || true
+  (cd "$TMP/$name" && pnpm install --prefer-offline --no-frozen-lockfile && pnpm build) >>"$TMP/$name.log" 2>&1
+  chmod +x "$TMP/$name/api"
+}
+
 build() {
   if [[ -x "$TMP/$1/api" && -n "${TELEMETRY_WORKDIR:-}" ]]; then return; fi
   rm -rf "${TMP:?}/$1"
@@ -108,7 +153,8 @@ telemetry() {
   local name="$1" mode="$2"
   shift 2
   (cd "$TMP/$name" && python3 "$ROOT/tests/contract/telemetry.py" --service "$SERVICE_NAME" \
-    --route '/contract/items/{id}' '/contract/items/{id}' --echo /contract/echo --failing /contract/failing \
+    --route "$prefix/contract/items/{id}" "$prefix/contract/items/{id}" --echo "$prefix/contract/echo" \
+    --failing "$prefix/contract/failing" \
     "$@" "$mode" "$PORT" -- ./api) \
     >"$TMP/$name.json" 2>>"$TMP/$name.log" || { cat "$TMP/$name.json" >&2; return 1; }
   cat "$TMP/$name.json"
@@ -116,6 +162,8 @@ telemetry() {
 
 for STACK in "${STACKS[@]}"; do
   LANGUAGE="${STACK%%/*}"
+  prefix=""
+  options=()
   case "$LANGUAGE" in
     go)
       runtime=(--runtime-metric go.goroutine.count --runtime-metric go.memory.used)
@@ -130,6 +178,13 @@ for STACK in "${STACKS[@]}"; do
       # startup, so its store goes away once the API is ready.
       outage=(--redis-outage)
       ;;
+    next)
+      prefix=/api
+      runtime=(--runtime-metric nodejs.eventloop.delay.p50 --runtime-metric nodejs.eventloop.delay.p99
+        --runtime-metric nodejs.eventloop.delay.max --runtime-metric nodejs.eventloop.utilization)
+      options=(--probe /api/health --framework --no-hardening)
+      export HOSTNAME=127.0.0.1
+      ;;
     *)
       echo "TELEMETRY_STACK: unsupported stack $STACK" >&2
       exit 1
@@ -138,24 +193,44 @@ for STACK in "${STACKS[@]}"; do
 
   build "$LANGUAGE-exporting" --feature observability
   build "$LANGUAGE-absent"
-  build "$LANGUAGE-store" --feature observability --feature cache:redis
-  telemetry "$LANGUAGE-exporting" exporting "${runtime[@]}"
-  telemetry "$LANGUAGE-absent" absent
-  telemetry "$LANGUAGE-store" store-errors "${outage[@]}"
+  telemetry "$LANGUAGE-exporting" exporting "${options[@]}" "${runtime[@]}"
+  telemetry "$LANGUAGE-absent" absent "${options[@]}"
+  # Next.js has no rate limiter, so no store to fail open from.
+  if [[ "$LANGUAGE" != next ]]; then
+    build "$LANGUAGE-store" --feature observability --feature cache:redis
+    telemetry "$LANGUAGE-store" store-errors "${outage[@]}"
+  fi
   echo "$STACK meets the observability contract."
 done
 
-# Only the runtime metrics may differ between stacks.
+# Only the runtime metrics may differ between stacks. Next.js has no rate
+# limiter and no JSON_UNKNOWN_FIELDS, answers unknown methods itself, and is
+# also checked for query strings on the spans Next.js emits, so comparisons
+# with it leave those entries out on both sides.
 comparable() {
   python3 -c 'import json, sys
 summary = json.load(open(sys.argv[1]))
 summary.get("request metrics", {}).pop("runtime metrics", None)
-print(json.dumps(summary, indent=2, sort_keys=True))' "$1"
+if sys.argv[2] == "next":
+    for entry in ("rate limits", "unknown JSON fields", "unknown method", "query strings"):
+        summary.pop(entry, None)
+    for metric in ("http.server.rate_limit.decisions", "http.server.unknown_json_fields"):
+        summary.get("app metrics", {}).pop(metric, None)
+print(json.dumps(summary, indent=2, sort_keys=True))' "$1" "$2"
 }
-if [[ " ${STACKS[*]} " == *" go/"* && " ${STACKS[*]} " == *" rust/"* ]]; then
-  for mode in exporting absent store; do
-    diff -u --label "go $mode" --label "rust $mode" \
-      <(comparable "$TMP/go-$mode.json") <(comparable "$TMP/rust-$mode.json")
+# Every stack is compared with the first one.
+first="${STACKS[0]%%/*}"
+for STACK in "${STACKS[@]:1}"; do
+  other="${STACK%%/*}"
+  exceptions=none
+  modes=(exporting absent store)
+  if [[ "$first" == next || "$other" == next ]]; then
+    exceptions=next
+    modes=(exporting absent)
+  fi
+  for mode in "${modes[@]}"; do
+    diff -u --label "$first $mode" --label "$other $mode" \
+      <(comparable "$TMP/$first-$mode.json" "$exceptions") <(comparable "$TMP/$other-$mode.json" "$exceptions")
   done
-  echo "Go and Rust emit identical telemetry."
-fi
+  echo "$first and $other emit identical telemetry."
+done

@@ -1,4 +1,5 @@
 import "server-only";
+import { isSpanContextValid, trace } from "@opentelemetry/api";
 import pino, { type DestinationStream, type Logger } from "pino";
 import { type LogSettings, loadLogSettings } from "@/server/log-settings";
 import { redact } from "@/server/redact";
@@ -6,8 +7,9 @@ import { currentRequestId } from "@/server/request-context";
 
 // The log baseline: one JSON object per line on stdout with time (RFC 3339,
 // UTC), level, msg, service, env, and version, plus request_id inside a
-// request. APP_ENV=development prints readable lines instead. Both formats
-// are redacted at any depth (see src/server/redact.ts).
+// request and trace_id and span_id while a span is active.
+// APP_ENV=development prints readable lines instead. Both formats are redacted
+// at any depth (see src/server/redact.ts).
 export function createLogger(
   settings: Pick<LogSettings, "env" | "level" | "service" | "version">,
   destination: DestinationStream = defaultDestination(settings),
@@ -29,8 +31,12 @@ export function createLogger(
       },
       mixin: () => {
         const requestId = currentRequestId();
+        const span = trace.getActiveSpan()?.spanContext();
 
-        return requestId ? { request_id: requestId } : {};
+        return {
+          ...(requestId ? { request_id: requestId } : {}),
+          ...(span && isSpanContextValid(span) ? { trace_id: span.traceId, span_id: span.spanId } : {}),
+        };
       },
     },
     destination,

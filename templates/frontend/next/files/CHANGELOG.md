@@ -23,6 +23,13 @@ to the version and date, and start a new one.
   `client.address`; info below 400, warn for 4xx, error for 5xx. Successful
   probes are not logged. `LOG_REQUESTS=false` turns it off, and
   `TRUSTED_PROXIES` decides when `X-Forwarded-For` sets `client.address`.
+- OpenTelemetry instrumentation through the API only: a server span per
+  `withApi` request that continues an incoming `traceparent`, `trace_id` and
+  `span_id` on log lines, `http.server.request.duration`, and
+  `http.server.active_requests`. Nothing is recorded or exported without the
+  `observability` feature.
+- The `server started` line's `features` also lists the smokeforge features the
+  project was generated with.
 - Unexpected Route Handler errors are logged as `panic recovered` with their
   stack and `request_id`.
 

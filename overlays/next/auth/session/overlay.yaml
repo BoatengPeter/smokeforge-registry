@@ -172,6 +172,11 @@ ops:
       content: |
         <Link className="hover:text-cream" href="/login">Sign in</Link>
         <Link className="hover:text-cream" href="/signup">Create account</Link>
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: auth:session-feature
+      content: '"auth:session",'
   - env:
       key: BETTER_AUTH_SECRET
       example: replace-with-a-generated-secret

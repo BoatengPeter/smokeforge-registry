@@ -19,6 +19,15 @@ behavior belongs in `docs/` or the API contract, not in copied root code.
 - Android and iOS keep tokens in platform secure storage.
 - API-less workspaces are standalone clients and do not claim a server contract.
 
+## One trace across web and API
+
+With the `observability` feature, the web server and the API export OpenTelemetry
+traces, and server-side fetches from the web app to its configured API carry
+`traceparent`, so one request through the web app is one trace. No other origin
+receives it, and clients are not traced. Give both apps the same
+`OTEL_EXPORTER_OTLP_ENDPOINT` and different `OTEL_SERVICE_NAME` values; each
+app's `docs/OBSERVABILITY.md` lists its settings.
+
 ## Cross-client changes
 
 Update every affected app guide and the root `CONTEXT-MAP.md` when a change

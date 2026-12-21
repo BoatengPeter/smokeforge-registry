@@ -17,8 +17,10 @@ product truth.
 - Zod; React Hook Form with auth; Zustand with the state overlay
 - Pino server logging (the log baseline: JSON lines, request IDs, one request
   line per `withApi` request, redaction; see CONTEXT.md)
+- OpenTelemetry API: a server span and HTTP metrics per `withApi` request; the
+  `observability` feature adds the SDK and OTLP export
 - Optional overlays: Postgres + Drizzle, Better Auth, Zustand, Playwright E2E,
-  PostHog, Docker, CI
+  PostHog, observability, Docker, CI
 
 ## Commands
 
@@ -73,7 +75,8 @@ afterward.
   only when appropriate. Pages that need noindex must remain crawlable.
 - PostHog is opt-in; do not capture analytics before consent.
 - Wrap every Route Handler as `withApi("/api/v1/route/[id]", handler)`: the
-  first argument is its route pattern and is logged as `http.route`.
+  first argument is its route pattern and is recorded as `http.route`. Add a
+  probe's route to `src/lib/api/probes.ts`.
 - Server errors use `AppError` + `withApi` and Pino; never return ad-hoc error
   shapes or log secrets.
 - Docker runs as a non-root user.

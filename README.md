@@ -39,7 +39,7 @@ templates/
 overlays/
   backend/go/                          # database, auth, cache, queue, media, search, pagination
   backend/rust/                        # database, auth, cache, queue, scheduler, dedupe, media, search, sync, pagination
-  next/                                # database, auth, bff, state, data, testing, posthog, docker, ci
+  next/                                # database, auth, bff, state, data, testing, posthog, observability, docker, ci
   workspace/fullstack/mobile/           # web + mobile workspace wiring
   workspace/mobile/                    # API + mobile workspace wiring and root CI
   desktop/electron/                    # data, state, storage:sqlite, testing, CI
@@ -66,14 +66,18 @@ tests/                                 # contract/build matrix
   `http request` line per request with the route pattern (`LOG_REQUESTS`),
   deep redaction, panics logged with their stack, and startup and shutdown
   lines. `tests/verify-contract.sh` checks it from stdout.
-- Every Go base and the Rust base instrument against the OpenTelemetry API (a server span per
+- Every Go base, the Rust base, and Next.js instrument against the OpenTelemetry API (a server span per
   request, `http.server.request.duration`, in-flight requests, rate-limit and
   unknown-field counters, `trace_id` on log lines), which records nothing until
   the variant-less `observability` feature installs the SDK and OTLP/HTTP
-  export. Each Go and Rust code overlay appends its feature name to the startup
-  line's `features`. `tests/verify-telemetry.sh` checks both stacks with a fake
-  OTLP receiver and diffs what they emit. Next.js follows.
-- SDK crates and modules are pinned in the Go and Rust bases, unused until the
+  export. Each code overlay appends its feature name to the startup line's
+  `features`. `tests/verify-telemetry.sh` checks the stacks with a fake OTLP
+  receiver and diffs what they emit. Next.js has no rate-limit or unknown-field
+  counters.
+- In a workspace, server-side fetches from the web app send `traceparent` to the
+  configured API and to no other origin, so one trace spans web and API.
+  `tests/verify-propagation.sh` checks it. The browser is not traced.
+- SDK crates, modules, and packages are pinned in the Go, Rust, and Next.js bases, unused until the
   `observability` overlay's code needs them, so the overlay never edits a
   dependency manifest and `smokeforge remove observability` works.
 - Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
