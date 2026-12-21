@@ -1,0 +1,450 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+const (
+	incomingTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	incomingTraceID     = "4bf92f3577b34da6a3ce929d0e0e4736"
+	incomingSpanID      = "00f067aa0ba902b7"
+)
+
+// recordedTelemetry holds an SDK that keeps spans and metrics in memory, so a
+// test reads what an exporter would have sent.
+type recordedTelemetry struct {
+	spans  *tracetest.SpanRecorder
+	reader *sdkmetric.ManualReader
+	option Option
+}
+
+func newRecordedTelemetry() recordedTelemetry {
+	spans := tracetest.NewSpanRecorder()
+	reader := sdkmetric.NewManualReader()
+
+	return recordedTelemetry{
+		spans:  spans,
+		reader: reader,
+		option: WithTelemetry(
+			sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
+			sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
+			propagation.TraceContext{},
+		),
+	}
+}
+
+// metrics collects every metric recorded so far, by name.
+func (r recordedTelemetry) metrics(t *testing.T) map[string]metricdata.Metrics {
+	t.Helper()
+
+	var collected metricdata.ResourceMetrics
+	if err := r.reader.Collect(t.Context(), &collected); err != nil {
+		t.Fatalf("collect metrics: %v", err)
+	}
+
+	byName := map[string]metricdata.Metrics{}
+
+	for _, scope := range collected.ScopeMetrics {
+		for _, recorded := range scope.Metrics {
+			byName[recorded.Name] = recorded
+		}
+	}
+
+	return byName
+}
+
+// counterValue returns the sum recorded for an Int64 counter with exactly the
+// given attributes.
+func (r recordedTelemetry) counterValue(t *testing.T, name string, attributes ...attribute.KeyValue) int64 {
+	t.Helper()
+
+	recorded, ok := r.metrics(t)[name]
+	if !ok {
+		return 0
+	}
+
+	sum, ok := recorded.Data.(metricdata.Sum[int64])
+	if !ok {
+		t.Fatalf("%s is %T, want an int64 sum", name, recorded.Data)
+	}
+
+	want := attribute.NewSet(attributes...)
+
+	for _, point := range sum.DataPoints {
+		if point.Attributes.Equals(&want) {
+			return point.Value
+		}
+	}
+
+	return 0
+}
+
+func serveWithTelemetry(t *testing.T, recorded recordedTelemetry, request *http.Request) (*httptest.ResponseRecorder, *observer.ObservedLogs) {
+	t.Helper()
+
+	return observedRequest(
+		t,
+		testConfig(),
+		request,
+		recorded.option,
+		WithPinger(stubPinger{message: "pong"}),
+		WithRegistrar(itemRegistrar{}),
+		WithRegistrar(panicRegistrar{}),
+	)
+}
+
+func TestTelemetryServerSpan(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		spanName   string
+		route      string
+		status     int
+		spanStatus codes.Code
+		errorType  string
+	}{
+		{name: "matched route", method: http.MethodGet, path: "/items/4f1c9a?token=secret", spanName: "GET /items/{id}", route: "/items/{id}", status: http.StatusNoContent},
+		{name: "server error", method: http.MethodGet, path: "/panic", spanName: "GET /panic", route: "/panic", status: http.StatusInternalServerError, spanStatus: codes.Error, errorType: "500"},
+		{name: "unmatched route has no http.route", method: http.MethodGet, path: "/missing/42", spanName: "GET", status: http.StatusNotFound},
+		{name: "unknown method", method: "PURGE", path: "/items/1", spanName: "HTTP", status: http.StatusMethodNotAllowed},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorded := newRecordedTelemetry()
+			request := httptest.NewRequestWithContext(context.Background(), test.method, test.path, nil)
+			request.Header.Set("traceparent", incomingTraceparent)
+
+			response, _ := serveWithTelemetry(t, recorded, request)
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+
+			ended := recorded.spans.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("want one span, got %d", len(ended))
+			}
+
+			span := ended[0]
+			assertIncomingParent(t, span)
+
+			if span.Name() != test.spanName || span.SpanKind() != trace.SpanKindServer {
+				t.Errorf("span = %q (%s), want server span %q", span.Name(), span.SpanKind(), test.spanName)
+			}
+
+			if span.Status().Code != test.spanStatus {
+				t.Errorf("span status = %v, want %v", span.Status().Code, test.spanStatus)
+			}
+
+			expected := map[string]any{
+				"http.response.status_code": int64(test.status),
+				"url.scheme":                "http",
+				"url.path":                  request.URL.Path,
+			}
+
+			if test.route != "" {
+				expected["http.route"] = test.route
+			}
+
+			if test.errorType != "" {
+				expected["error.type"] = test.errorType
+			}
+
+			assertSpanAttributes(t, span, expected)
+		})
+	}
+}
+
+// assertSpanAttributes checks expected and that the span records no route
+// unless one is expected, and never the query string.
+func assertSpanAttributes(t *testing.T, span sdktrace.ReadOnlySpan, expected map[string]any) {
+	t.Helper()
+
+	attributes := attributeMap(span.Attributes())
+	for key, value := range expected {
+		if attributes[key] != value {
+			t.Errorf("%s = %#v, want %#v", key, attributes[key], value)
+		}
+	}
+
+	if _, hasRoute := attributes["http.route"]; hasRoute && expected["http.route"] == nil {
+		t.Errorf("unmatched request recorded http.route %v", attributes["http.route"])
+	}
+
+	if _, hasQuery := attributes["url.query"]; hasQuery {
+		t.Error("span records the query string")
+	}
+}
+
+func assertIncomingParent(t *testing.T, span sdktrace.ReadOnlySpan) {
+	t.Helper()
+
+	if span.SpanContext().TraceID().String() != incomingTraceID {
+		t.Errorf("trace id = %s, want the incoming %s", span.SpanContext().TraceID(), incomingTraceID)
+	}
+
+	if span.Parent().SpanID().String() != incomingSpanID || !span.Parent().IsRemote() {
+		t.Errorf("parent = %s (remote %v), want the incoming %s", span.Parent().SpanID(), span.Parent().IsRemote(), incomingSpanID)
+	}
+}
+
+func attributeMap(attributes []attribute.KeyValue) map[string]any {
+	values := make(map[string]any, len(attributes))
+	for _, attribute := range attributes {
+		values[string(attribute.Key)] = attribute.Value.AsInterface()
+	}
+
+	return values
+}
+
+func TestTelemetryLogCorrelation(t *testing.T) {
+	t.Parallel()
+
+	recorded := newRecordedTelemetry()
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/items/1", nil)
+	request.Header.Set("traceparent", incomingTraceparent)
+
+	_, logs := serveWithTelemetry(t, recorded, request)
+
+	lines := requestLines(logs)
+	if len(lines) != 1 || len(recorded.spans.Ended()) != 1 {
+		t.Fatalf("want one request line and one span, got %d and %d", len(lines), len(recorded.spans.Ended()))
+	}
+
+	span := recorded.spans.Ended()[0].SpanContext()
+	fields := lines[0].ContextMap()
+
+	if fields["trace_id"] != span.TraceID().String() || fields["span_id"] != span.SpanID().String() {
+		t.Fatalf("request line carries trace %v span %v, want %s %s", fields["trace_id"], fields["span_id"], span.TraceID(), span.SpanID())
+	}
+}
+
+func TestTelemetryOffByDefault(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil)
+	request.Header.Set("traceparent", incomingTraceparent)
+
+	_, logs := observedRequest(t, testConfig(), request, WithPinger(stubPinger{message: "pong"}))
+
+	for _, entry := range logs.All() {
+		fields := entry.ContextMap()
+		if _, ok := fields["trace_id"]; ok {
+			t.Fatalf("%q line carries trace_id without an SDK: %v", entry.Message, fields)
+		}
+	}
+}
+
+func TestTelemetryRequestMetrics(t *testing.T) {
+	t.Parallel()
+
+	recorded := newRecordedTelemetry()
+
+	for _, path := range []string{"/items/1", "/items/2", "/healthz"} {
+		request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		serveWithTelemetry(t, recorded, request)
+	}
+
+	request := httptest.NewRequestWithContext(context.Background(), "PURGE", "/items/1", nil)
+	serveWithTelemetry(t, recorded, request)
+
+	metrics := recorded.metrics(t)
+	counts := durationCounts(t, metrics)
+
+	item := attribute.NewSet(
+		attribute.String("http.request.method", "GET"),
+		attribute.String("url.scheme", "http"),
+		attribute.String("http.route", "/items/{id}"),
+		attribute.Int("http.response.status_code", http.StatusNoContent),
+		attribute.String("network.protocol.version", "1.1"),
+	)
+	other := attribute.NewSet(
+		attribute.String("http.request.method", "_OTHER"),
+		attribute.String("url.scheme", "http"),
+		attribute.Int("http.response.status_code", http.StatusMethodNotAllowed),
+		attribute.String("network.protocol.version", "1.1"),
+	)
+
+	want := map[string]uint64{
+		item.Encoded(attribute.DefaultEncoder()):  2,
+		other.Encoded(attribute.DefaultEncoder()): 1,
+	}
+	if !maps.Equal(counts, want) {
+		t.Fatalf("duration points = %v, want %v (probes are not recorded)", counts, want)
+	}
+
+	active, ok := metrics["http.server.active_requests"]
+	if !ok {
+		t.Fatal("http.server.active_requests was not recorded")
+	}
+
+	if sum, ok := active.Data.(metricdata.Sum[int64]); !ok || sum.IsMonotonic || len(sum.DataPoints) == 0 {
+		t.Fatalf("http.server.active_requests = %+v, want a non-monotonic sum", active.Data)
+	}
+
+	if value := recorded.counterValue(t, "http.server.active_requests", attribute.String("http.request.method", "GET"), attribute.String("url.scheme", "http")); value != 0 {
+		t.Fatalf("active requests after every response = %d, want 0", value)
+	}
+}
+
+// durationCounts returns the request count of each http.server.request.duration
+// series, keyed by its encoded attributes, and checks unit and buckets.
+func durationCounts(t *testing.T, metrics map[string]metricdata.Metrics) map[string]uint64 {
+	t.Helper()
+
+	duration, ok := metrics["http.server.request.duration"]
+	if !ok || duration.Unit != "s" {
+		t.Fatalf("http.server.request.duration = %+v, want a histogram in seconds", duration)
+	}
+
+	histogram, ok := duration.Data.(metricdata.Histogram[float64])
+	if !ok {
+		t.Fatalf("http.server.request.duration is %T, want a float64 histogram", duration.Data)
+	}
+
+	counts := map[string]uint64{}
+
+	for _, point := range histogram.DataPoints {
+		counts[point.Attributes.Encoded(attribute.DefaultEncoder())] += point.Count
+
+		if bounds := point.Bounds; len(bounds) != 14 || bounds[0] != 0.005 || bounds[13] != 10 {
+			t.Errorf("bounds = %v, want the semantic-convention advisory buckets", bounds)
+		}
+	}
+
+	return counts
+}
+
+func TestTelemetryRateLimitMetrics(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		store    Option
+		allowed  int64
+		limited  int64
+		failures int64
+	}{
+		{name: "decisions by policy", allowed: 2, limited: 1},
+		{name: "store failures fail open", store: WithRateLimitStore(brokenStore{}), failures: 3},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorded := newRecordedTelemetry()
+			options := []Option{recorded.option, WithPinger(stubPinger{message: "pong"})}
+
+			if test.store != nil {
+				options = append(options, test.store)
+			}
+
+			router := newTestRouterWithConfig(t, rateLimitConfig(), options...)
+
+			for range 3 {
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ping", nil)
+				request.RemoteAddr = "203.0.113.1:1"
+				router.ServeHTTP(httptest.NewRecorder(), request)
+			}
+
+			policy := attribute.String("policy", "anonymous")
+			got := map[string]int64{
+				"allowed":  recorded.counterValue(t, "http.server.rate_limit.decisions", policy, attribute.String("outcome", "allowed")),
+				"limited":  recorded.counterValue(t, "http.server.rate_limit.decisions", policy, attribute.String("outcome", "limited")),
+				"failures": recorded.counterValue(t, "http.server.rate_limit.store_errors", policy),
+			}
+
+			if got["allowed"] != test.allowed || got["limited"] != test.limited || got["failures"] != test.failures {
+				t.Fatalf("counters = %v, want allowed %d, limited %d, store errors %d", got, test.allowed, test.limited, test.failures)
+			}
+		})
+	}
+}
+
+func TestWithTelemetryNilProviders(t *testing.T) {
+	t.Parallel()
+
+	// A nil provider falls back to the global one instead of panicking.
+	router, err := New(testConfig(), zap.NewNop(), WithTelemetry(nil, nil, nil), WithPinger(stubPinger{message: "pong"}))
+	if err != nil {
+		t.Fatalf("build router: %v", err)
+	}
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil))
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+}
+
+// The ping handler is the worked example in docs/OBSERVABILITY.md: one custom
+// span and one business metric.
+func TestTelemetryPingExample(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		pinger     stubPinger
+		outcome    string
+		spanStatus codes.Code
+	}{
+		{name: "success", pinger: stubPinger{message: "pong"}, outcome: "success"},
+		{name: "failure", pinger: stubPinger{err: errors.New("ping failed")}, outcome: "failure", spanStatus: codes.Error},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorded := newRecordedTelemetry()
+			router := newTestRouterWithConfig(t, testConfig(), recorded.option, WithPinger(test.pinger))
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil))
+
+			spans := map[string]sdktrace.ReadOnlySpan{}
+			for _, span := range recorded.spans.Ended() {
+				spans[span.Name()] = span
+			}
+
+			server, child := spans["GET /api/v1/ping"], spans["ping"]
+			if server == nil || child == nil {
+				t.Fatalf("spans = %v, want the server span and its ping child", slices.Sorted(maps.Keys(spans)))
+			}
+
+			if child.Parent().SpanID() != server.SpanContext().SpanID() || child.SpanKind() != trace.SpanKindInternal {
+				t.Errorf("ping span parent %s kind %s, want internal child of %s", child.Parent().SpanID(), child.SpanKind(), server.SpanContext().SpanID())
+			}
+
+			if child.Status().Code != test.spanStatus {
+				t.Errorf("ping span status = %v, want %v", child.Status().Code, test.spanStatus)
+			}
+
+			if value := recorded.counterValue(t, "app.ping.calls", attribute.String("outcome", test.outcome)); value != 1 {
+				t.Fatalf("app.ping.calls{outcome=%q} = %d, want 1", test.outcome, value)
+			}
+		})
+	}
+}

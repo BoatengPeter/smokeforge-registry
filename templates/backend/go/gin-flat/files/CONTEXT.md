@@ -63,6 +63,7 @@ internal/response/    Success responses and RFC 9457 error responses
 internal/app/         application behavior
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
+internal/telemetry/   OpenTelemetry SDK setup (observability feature)
 internal/server/      HTTP and pprof lifecycle
 internal/version/     build metadata
 ```
@@ -129,7 +130,8 @@ Rules:
 - `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
   stops startup with a config error.
 - The server writes one `server started` line (`address`, `features`, never
-  setting values) and one `server stopped` line.
+  setting values) and one `server stopped` line. `features` lists the settings
+  that are on, then the smokeforge features the project was generated with.
 - Inside a request, log through `logging.FromContext(ctx, logger)` so the line
   carries `request_id`. Do not add `request_id` fields by hand.
 - `RequestLogger` writes one `http request` line per request with
@@ -152,6 +154,31 @@ Rules:
 - A panic is logged once as `panic recovered` at error level with `panic`,
   `stack`, `http.route`, and `request_id`; the client gets the RFC 9457 500.
 - Keep log messages stable and low-cardinality; attach IDs as fields.
+
+## Telemetry (OpenTelemetry)
+
+- Instrument against the OpenTelemetry API only (`go.opentelemetry.io/otel`,
+  `otel/trace`, `otel/metric`). Only `internal/telemetry`, added by the
+  `observability` feature, imports the SDK. Without that feature the API
+  records nothing and exports nothing.
+- `httpapi` starts a server span per request, continuing an incoming W3C
+  `traceparent`, and records `http.server.request.duration` (seconds) and
+  `http.server.active_requests` with semantic-convention attributes. Probes are
+  not traced. While a span is active, request log lines carry `trace_id` and
+  `span_id`.
+- The rate limiter counts `http.server.rate_limit.decisions` (`policy`,
+  `outcome`) and `http.server.rate_limit.store_errors` (`policy`); the JSON
+  binding counts `http.server.unknown_json_fields` (`outcome`).
+- Metric attributes stay low-cardinality: route patterns and fixed outcomes,
+  never raw paths, IDs, or user input. Never record secrets in span
+  attributes: log redaction does not apply to spans.
+- Logs leave only through stdout. Traces and metrics are pushed over OTLP only;
+  there is no `/metrics` endpoint.
+- The ping handler is the worked example of a custom span and a business
+  metric (`app.ping.calls`). With the feature, `docs/OBSERVABILITY.md` covers
+  settings and naming.
+- `internal/telemetry/deps.go` (build tag `tools`) pins the SDK and exporter
+  versions, so adding or removing the feature never edits `go.mod`. Keep it.
 
 ## Database (when the Postgres overlay is present)
 

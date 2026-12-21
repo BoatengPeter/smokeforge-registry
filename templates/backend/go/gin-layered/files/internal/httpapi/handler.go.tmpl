@@ -9,6 +9,10 @@ import (
 	"{{.module_path}}/internal/response"
 	"{{.module_path}}/internal/version"
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -27,6 +31,11 @@ type handler struct {
 	readiness   Readiness
 	logger      *zap.Logger
 	serviceName string
+
+	// tracer and pingCalls are the worked example in docs/OBSERVABILITY.md:
+	// a custom span and a business metric, created once and used per request.
+	tracer    trace.Tracer
+	pingCalls metric.Int64Counter
 }
 
 func newHandler(
@@ -34,12 +43,15 @@ func newHandler(
 	readiness Readiness,
 	logger *zap.Logger,
 	serviceName string,
+	providers telemetry,
 ) *handler {
 	return &handler{
 		pinger:      pinger,
 		readiness:   readiness,
 		logger:      logger,
 		serviceName: serviceName,
+		tracer:      providers.tracerProvider.Tracer(instrumentationScope),
+		pingCalls:   int64Counter(providers.meter(), "app.ping.calls", "{call}", "Ping calls, by outcome (success or failure)."),
 	}
 }
 
@@ -79,7 +91,7 @@ func (h *handler) GetPing(c *gin.Context) {
 		return
 	}
 
-	message, err := h.pinger.Ping(c.Request.Context())
+	message, err := h.ping(c.Request.Context())
 	if err != nil {
 		response.WriteInternalError(c, h.logger, err)
 
@@ -90,4 +102,25 @@ func (h *handler) GetPing(c *gin.Context) {
 		Message:   message,
 		RequestId: response.RequestID(c),
 	})
+}
+
+// ping wraps the application call in its own span and counts it by outcome.
+// Attributes stay low-cardinality: a fixed outcome, never the message or an ID.
+func (h *handler) ping(ctx context.Context) (string, error) {
+	ctx, span := h.tracer.Start(ctx, "ping")
+	defer span.End()
+
+	message, err := h.pinger.Ping(ctx)
+
+	outcome := "success"
+	if err != nil {
+		outcome = "failure"
+
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "ping failed")
+	}
+
+	h.pingCalls.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+
+	return message, err
 }

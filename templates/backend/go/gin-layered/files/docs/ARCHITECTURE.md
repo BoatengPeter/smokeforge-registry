@@ -28,6 +28,7 @@ flowchart LR
 | `internal/server` | HTTP and pprof listeners, graceful shutdown. |
 | `internal/config` | Typed environment configuration and validation. |
 | `internal/logging` | Zap configuration (log baseline), redaction, and the request logger in the context. |
+| `internal/telemetry` | OpenTelemetry SDK and OTLP export, added by the `observability` feature; `deps.go` pins their versions. |
 | `internal/version` | Build metadata. |
 
 Feature overlays add self-contained packages. They must not depend on
@@ -73,6 +74,7 @@ Dependencies flow one way:
 ```text
 main.go
   → config + logger
+  → telemetry.Start (observability feature only)
   → database / feature adapters
   → services and handlers
   → httpapi.New(cfg, logger, options...)
@@ -90,7 +92,8 @@ Global middleware is wired exactly once, in `internal/httpapi/router.go` inside
 `httpapi.New`. The order is:
 
 ```text
-RequestID
+Telemetry
+  → RequestID
   → RequestLogger
   → Recovery
   → SecurityHeaders
@@ -101,6 +104,11 @@ RequestID
   → generated and feature routes
 ```
 
+- `Telemetry` starts the server span (continuing an incoming `traceparent`)
+  and records `http.server.request.duration` and `http.server.active_requests`
+  through the OpenTelemetry API; it is a no-op without the `observability`
+  feature, and it skips probes. It runs first, so the span covers the whole
+  request and the request logger can carry `trace_id` and `span_id`.
 - `RequestID` keeps a valid incoming `X-Request-ID` or creates a UUIDv7, sets
   the response header, and stores a logger carrying `request_id` in the
   request context (`logging.FromContext`).

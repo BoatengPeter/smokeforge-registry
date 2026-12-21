@@ -1,0 +1,155 @@
+// Package telemetry installs the OpenTelemetry SDK for the observability
+// feature. The rest of the API instruments against the OpenTelemetry API only;
+// see docs/OBSERVABILITY.md.
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/version"
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.uber.org/zap"
+)
+
+// Start installs the OpenTelemetry SDK as the global tracer provider, meter
+// provider, and propagator, and starts the Go runtime metrics. Traces and
+// metrics are pushed over OTLP/HTTP; logs stay on stdout.
+//
+// Export stays off, and the providers stay no-ops, while
+// OTEL_EXPORTER_OTLP_ENDPOINT is empty or OTEL_SDK_DISABLED is true: one info
+// line says so, and nothing retries in the background. The exporters read the
+// other OTEL_EXPORTER_OTLP_* settings (headers, timeouts, per-signal
+// endpoints) from the environment themselves.
+//
+// The returned stop flushes and shuts the SDK down within SHUTDOWN_TIMEOUT.
+// Call it once, after the server has stopped.
+func Start(ctx context.Context, cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+	if reason := disabledReason(cfg); reason != "" {
+		logger.Info("telemetry export disabled", zap.String("reason", reason))
+
+		return func() {}, nil
+	}
+
+	res, err := resource.New(
+		ctx,
+		resource.WithFromEnv(),
+		resource.WithAttributes(
+			semconv.ServiceName(cfg.TelemetryServiceName()),
+			semconv.ServiceVersion(version.Version()),
+			semconv.DeploymentEnvironmentNameKey.String(cfg.AppEnv),
+		),
+		resource.WithSchemaURL(semconv.SchemaURL),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("build telemetry resource: %w", err)
+	}
+
+	traceExporter, err := otlptracehttp.New(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("create trace exporter: %w", err)
+	}
+
+	metricExporter, err := otlpmetrichttp.New(ctx)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("create metric exporter: %w", err), traceExporter.Shutdown(ctx))
+	}
+
+	tracerProvider := sdktrace.NewTracerProvider(
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sampler(cfg)),
+		sdktrace.WithBatcher(traceExporter),
+	)
+	meterProvider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithResource(res),
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter)),
+	)
+	stop = shutdown(ctx, cfg, logger, tracerProvider, meterProvider)
+
+	if err := runtime.Start(runtime.WithMeterProvider(meterProvider)); err != nil {
+		stop()
+
+		return nil, fmt.Errorf("start runtime metrics: %w", err)
+	}
+
+	otel.SetTracerProvider(tracerProvider)
+	otel.SetMeterProvider(meterProvider)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	// Export failures are reported once per failed batch, never with the
+	// payload.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		logger.Warn("telemetry export failed", zap.Error(err))
+	}))
+
+	logger.Info(
+		"telemetry export enabled",
+		zap.String("service.name", cfg.TelemetryServiceName()),
+		zap.String("sampler", cfg.OTelTracesSampler),
+		zap.Float64("sampler_arg", cfg.OTelTracesSamplerArg),
+	)
+
+	return stop, nil
+}
+
+func disabledReason(cfg config.Config) string {
+	switch {
+	case cfg.OTelSDKDisabled:
+		return "OTEL_SDK_DISABLED is true"
+	case cfg.OTelExporterEndpoint == "":
+		return "OTEL_EXPORTER_OTLP_ENDPOINT is not set"
+	default:
+		return ""
+	}
+}
+
+// sampler builds OTEL_TRACES_SAMPLER with OTEL_TRACES_SAMPLER_ARG as the
+// ratio. Config validation has already rejected any other name.
+func sampler(cfg config.Config) sdktrace.Sampler {
+	ratio := sdktrace.TraceIDRatioBased(cfg.OTelTracesSamplerArg)
+
+	switch cfg.OTelTracesSampler {
+	case "always_on":
+		return sdktrace.AlwaysSample()
+	case "always_off":
+		return sdktrace.NeverSample()
+	case "traceidratio":
+		return ratio
+	case "parentbased_always_on":
+		return sdktrace.ParentBased(sdktrace.AlwaysSample())
+	case "parentbased_always_off":
+		return sdktrace.ParentBased(sdktrace.NeverSample())
+	default:
+		return sdktrace.ParentBased(ratio)
+	}
+}
+
+// shutdown returns the function that flushes pending spans and metrics. It
+// runs after the request context is cancelled, so it keeps only the context's
+// values and bounds itself with SHUTDOWN_TIMEOUT.
+func shutdown(
+	ctx context.Context,
+	cfg config.Config,
+	logger *zap.Logger,
+	tracerProvider *sdktrace.TracerProvider,
+	meterProvider *sdkmetric.MeterProvider,
+) func() {
+	return func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+		defer cancel()
+
+		err := errors.Join(tracerProvider.Shutdown(shutdownCtx), meterProvider.Shutdown(shutdownCtx))
+		if err != nil {
+			logger.Warn("telemetry shutdown failed", zap.Error(err))
+		}
+	}
+}

@@ -11,6 +11,9 @@ Production-shaped Go HTTP API generated with [smokeforge](https://github.com/Boa
 - RFC 9457 error responses
 - `caarlos0/env` configuration with local `godotenv`
 - Zap structured logging
+- OpenTelemetry instrumentation: a server span per request, HTTP and
+  rate-limit metrics, and `trace_id` on log lines; the `observability` feature
+  exports them over OTLP
 - `go-playground/validator` request validation
 - Rate limiting per identity or address, with tighter login and write policies
 - UUIDv7 identifiers
@@ -58,6 +61,7 @@ internal/ping/domain/         pure ping domain value
 internal/ping/application/    ping use case handler
 internal/config/              typed environment configuration
 internal/logging/             Zap logger construction
+internal/telemetry/   OpenTelemetry SDK setup (observability feature)
 internal/server/              HTTP and pprof lifecycle, graceful shutdown
 internal/version/             build metadata
 ```

@@ -131,3 +131,8 @@ ops:
   - env: {key: REDIS_POOL_SIZE, example: "10"}
   - env: {key: REDIS_MIN_IDLE_CONNS, example: "1"}
   - env: {key: REDIS_MAX_RETRIES, example: "3"}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: cache:redis-feature
+      content: '"cache:redis",'

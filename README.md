@@ -66,6 +66,13 @@ tests/                                 # contract/build matrix
   `http request` line per request with the route pattern (`LOG_REQUESTS`),
   deep redaction, panics logged with their stack, and startup and shutdown
   lines. `tests/verify-contract.sh` checks it from stdout.
+- Every Go base instruments against the OpenTelemetry API (a server span per
+  request, `http.server.request.duration`, in-flight requests, rate-limit and
+  unknown-field counters, `trace_id` on log lines), which records nothing until
+  the variant-less `observability` feature installs the SDK and OTLP/HTTP
+  export. Each Go overlay appends its feature name to the startup line's
+  `features`. `tests/verify-telemetry.sh` checks it with a fake OTLP receiver.
+  Rust and Next.js follow.
 - Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
 - Presets: `api` (default backend: Postgres + JWT) and `api-custom` (choose features).
 - Frontend presets: `fullstack` (default) and `frontend`.

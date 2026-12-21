@@ -53,6 +53,7 @@ internal/service/     application use cases
 internal/server/      HTTP and pprof lifecycle, graceful shutdown
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
+internal/telemetry/   OpenTelemetry SDK setup (observability feature)
 internal/version/     build metadata
 ```
 
@@ -83,6 +84,8 @@ document into the Swagger UI contract.
   raw path; `LOG_REQUESTS=false` turns it off. Secret-looking keys are
   censored and credential headers dropped at any depth by the logger.
 - Never expose internal errors to clients; log them with Zap.
+- Instrument with the OpenTelemetry API only; the `observability` feature adds
+  the SDK and export. See "Telemetry" in [CONTEXT.md](CONTEXT.md).
 
 ## Security
 

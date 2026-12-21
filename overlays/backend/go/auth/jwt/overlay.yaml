@@ -173,3 +173,8 @@ ops:
   - env: {key: SMTP_USERNAME, example: ""}
   - env: {key: SMTP_PASSWORD, example: ""}
   - env: {key: EMAIL_FROM, example: no-reply@example.com}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: auth:jwt-feature
+      content: '"auth:jwt",'

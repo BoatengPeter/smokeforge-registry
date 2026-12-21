@@ -55,3 +55,8 @@ ops:
       content: 'publisher.SetCodec(gzipcodec.New(cfg))'
   - env: {key: QUEUE_COMPRESSION_MIN_BYTES, example: "1024"}
   - env: {key: QUEUE_COMPRESSION_MAX_DECOMPRESSED_BYTES, example: "1048576"}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: compression:gzip-feature
+      content: '"compression:gzip",'

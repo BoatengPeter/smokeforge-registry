@@ -9,6 +9,9 @@ import (
 
 	"{{.module_path}}/internal/response"
 	"github.com/go-playground/validator/v10"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
@@ -61,6 +64,65 @@ func TestBinding(t *testing.T) {
 
 			if logs.Len() != test.warnings {
 				t.Fatalf("logged %d warnings, want %d", logs.Len(), test.warnings)
+			}
+		})
+	}
+}
+
+func TestBindingCountsUnknownFields(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		mode    Mode
+		body    string
+		outcome string
+		count   int64
+	}{
+		{name: "known field is not counted", mode: ModeLog, body: `{"name":"a"}`},
+		{name: "log mode", mode: ModeLog, body: `{"name":"a","extra":"b"}`, outcome: "logged", count: 1},
+		{name: "reject mode", mode: ModeReject, body: `{"name":"a","extra":"b"}`, outcome: "rejected", count: 1},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			reader := sdkmetric.NewManualReader()
+			binding := New(test.mode, zap.NewNop(), WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))))
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/items", strings.NewReader(test.body))
+
+			var target input
+
+			_ = binding.Bind(request, &target)
+
+			var collected metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &collected); err != nil {
+				t.Fatalf("collect metrics: %v", err)
+			}
+
+			counts := map[string]int64{}
+
+			for _, scope := range collected.ScopeMetrics {
+				for _, recorded := range scope.Metrics {
+					sum, ok := recorded.Data.(metricdata.Sum[int64])
+					if recorded.Name != "http.server.unknown_json_fields" || !ok {
+						continue
+					}
+
+					for _, point := range sum.DataPoints {
+						outcome, _ := point.Attributes.Value(attribute.Key("outcome"))
+						counts[outcome.AsString()] += point.Value
+					}
+				}
+			}
+
+			if test.count == 0 && len(counts) != 0 {
+				t.Fatalf("counted %v, want nothing", counts)
+			}
+
+			if test.count != 0 && (len(counts) != 1 || counts[test.outcome] != test.count) {
+				t.Fatalf("counted %v, want %d with outcome %q", counts, test.count, test.outcome)
 			}
 		})
 	}

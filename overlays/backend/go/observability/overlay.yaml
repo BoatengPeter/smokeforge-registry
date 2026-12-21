@@ -1,0 +1,80 @@
+id: observability
+name: Observability (OpenTelemetry)
+files: files
+# The base already instruments against the OpenTelemetry API and pins the SDK,
+# exporter, and runtime-instrumentation versions in internal/telemetry/deps.go
+# (build tag tools), so this overlay never edits go.mod and stays removable.
+ops:
+  - addFiles:
+      - {path: internal/telemetry/telemetry.go.tmpl, dest: internal/telemetry/telemetry.go}
+      - {path: internal/telemetry/telemetry_test.go.tmpl, dest: internal/telemetry/telemetry_test.go}
+      - {path: internal/config/config_telemetry.go, dest: internal/config/config_telemetry.go}
+      - {path: internal/config/config_telemetry_test.go, dest: internal/config/config_telemetry_test.go}
+      - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
+  - insertAfter:
+      file: internal/config/config.go
+      anchor: config-fields
+      marker: observability-config
+      content: |-
+        OTelSDKDisabled      bool    `env:"OTEL_SDK_DISABLED" envDefault:"false"`
+        OTelExporterEndpoint string  `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+        OTelExporterProtocol string  `env:"OTEL_EXPORTER_OTLP_PROTOCOL" envDefault:"http/protobuf"`
+        OTelServiceName      string  `env:"OTEL_SERVICE_NAME"`
+        OTelTracesSampler    string  `env:"OTEL_TRACES_SAMPLER" envDefault:"parentbased_traceidratio"`
+        OTelTracesSamplerArg float64 `env:"OTEL_TRACES_SAMPLER_ARG" envDefault:"1.0"`
+  - insertAfter:
+      file: internal/config/config_test.go
+      anchor: config-test-fields
+      marker: observability-config-test
+      content: |-
+        OTelExporterProtocol: "http/protobuf",
+        OTelTracesSampler:    "parentbased_traceidratio",
+        OTelTracesSamplerArg: 1,
+  - insertAfter:
+      file: internal/config/config.go
+      anchor: config-validation-body
+      marker: observability-validation
+      content: |-
+        if err := c.validateTelemetry(); err != nil {
+        	return err
+        }
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: observability-feature
+      content: '"observability",'
+  - insertAfter:
+      file: cmd/api/main.go
+      anchor: import-telemetry
+      marker: observability-import
+      content: '"{{.module_path}}/internal/telemetry"'
+  - insertAfter:
+      file: cmd/api/main.go
+      anchor: main-telemetry
+      marker: observability-main
+      content: |-
+        stopTelemetry, err := telemetry.Start(ctx, cfg, logger)
+        if err != nil {
+        	return fmt.Errorf("start telemetry: %w", err)
+        }
+
+        // Deferred first, so it flushes after every other component has stopped.
+        defer stopTelemetry()
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: observability-env
+      content: |-
+        # --- Observability (OpenTelemetry) -----------------------------------------
+        # Traces and metrics are pushed over OTLP/HTTP; logs stay on stdout.
+        # Export is off until OTEL_EXPORTER_OTLP_ENDPOINT is set, for example
+        # http://localhost:4318. OTEL_SDK_DISABLED=true turns telemetry off
+        # completely. OTEL_SERVICE_NAME defaults to SERVICE_NAME. Keep
+        # OTEL_TRACES_SAMPLER_ARG at 1.0 locally; about 0.1 suits busy production.
+        # OTEL_METRIC_EXPORT_INTERVAL is in milliseconds. See docs/OBSERVABILITY.md.
+  - env: {key: OTEL_EXPORTER_OTLP_ENDPOINT, example: ""}
+  - env: {key: OTEL_SERVICE_NAME, example: ""}
+  - env: {key: OTEL_TRACES_SAMPLER, example: parentbased_traceidratio}
+  - env: {key: OTEL_TRACES_SAMPLER_ARG, example: "1.0"}
+  - env: {key: OTEL_METRIC_EXPORT_INTERVAL, example: "60000"}
+  - env: {key: OTEL_SDK_DISABLED, example: "false"}

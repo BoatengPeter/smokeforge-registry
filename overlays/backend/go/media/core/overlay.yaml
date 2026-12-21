@@ -107,3 +107,8 @@ ops:
   - env: {key: MEDIA_ALLOWED_CONTENT_TYPES, example: "image/jpeg,image/png,image/webp,image/gif"}
   - env: {key: MEDIA_UPLOAD_URL_TTL, example: 15m}
   - env: {key: MEDIA_DOWNLOAD_URL_TTL, example: 1h}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: media-feature
+      content: '"media",'

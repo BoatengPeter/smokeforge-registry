@@ -156,9 +156,11 @@ func TestConfigFeatures(t *testing.T) {
 	config.CORSAllowedOrigins = []string{"https://app.example.com"}
 	config.PprofAddr = "127.0.0.1:6060"
 
+	// Generated features follow the settings that are on, one entry per
+	// smokeforge feature the project was generated with.
 	got := strings.Join(config.Features(), ",")
-	if got != "api_docs,cors,pprof,rate_limit" {
-		t.Fatalf("features = %q", got)
+	if want := strings.Join(append([]string{"api_docs", "cors", "pprof", "rate_limit"}, generatedFeatures...), ","); got != want {
+		t.Fatalf("features = %q, want %q", got, want)
 	}
 
 	config.APIDocsEnabled = "false"
@@ -166,8 +168,14 @@ func TestConfigFeatures(t *testing.T) {
 	config.PprofAddr = ""
 	config.RateLimitRPS = 0
 
-	if features := config.Features(); len(features) != 0 {
-		t.Fatalf("features = %q, want none", features)
+	if got := strings.Join(config.Features(), ","); got != strings.Join(generatedFeatures, ",") {
+		t.Fatalf("features = %q, want only the generated features %q", got, generatedFeatures)
+	}
+
+	for _, feature := range generatedFeatures {
+		if strings.TrimSpace(feature) == "" || strings.ContainsAny(feature, ", ") {
+			t.Fatalf("generated feature %q must be one non-empty name", feature)
+		}
 	}
 }
 
