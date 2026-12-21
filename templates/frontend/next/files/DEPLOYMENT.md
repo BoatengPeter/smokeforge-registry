@@ -20,6 +20,8 @@ locally and in your platform's secret manager in production.
 | `PORT` | optional | Docker sets `3000`. |
 | `APP_ENV` | optional | `staging` or `production` (default under `next start`) print JSON log lines on stdout. |
 | `LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, or `error`; anything else stops the server. |
+| `LOG_REQUESTS` | optional | `true` (default) or `false`; one `http request` line per API request. |
+| `TRUSTED_PROXIES` | behind a proxy | IPs or CIDRs of the load balancer or proxy in front of the app, so `client.address` is the visitor. |
 
 Never commit `.env`. Confirm `.env` is gitignored.
 

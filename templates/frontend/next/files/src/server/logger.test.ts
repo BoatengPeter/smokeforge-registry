@@ -42,6 +42,41 @@ describe("logger", () => {
     expect(lines[1]).not.toHaveProperty("request_id");
   });
 
+  it("censors secrets at any depth and drops credential headers", () => {
+    const { lines, logger } = capture();
+    const planted = "planted-credential-value";
+
+    logger.child({ Refresh_Token: planted }).info(
+      {
+        PassWord: planted,
+        "user.token": planted,
+        headers: { Authorization: `Bearer ${planted}`, Cookie: planted, accept: "application/json" },
+        body: { Profile: { OTP: planted, items: [{ API_KEY: planted }], name: "kept" } },
+        "X-Api-Key": planted,
+      },
+      "login",
+    );
+
+    expect(JSON.stringify(lines)).not.toContain(planted);
+    expect(lines[0]).toMatchObject({
+      PassWord: "[REDACTED]",
+      "user.token": "[REDACTED]",
+      Refresh_Token: "[REDACTED]",
+      headers: { accept: "application/json" },
+      body: { Profile: { OTP: "[REDACTED]", items: [{ API_KEY: "[REDACTED]" }], name: "kept" } },
+    });
+    expect(lines[0]).not.toHaveProperty("X-Api-Key");
+    expect(lines[0].headers).not.toHaveProperty("Authorization");
+  });
+
+  it("keeps errors serializable after redaction", () => {
+    const { lines, logger } = capture();
+
+    logger.error({ err: new Error("boom") }, "failed");
+
+    expect(lines[0].err).toMatchObject({ message: "boom", type: "Error" });
+  });
+
   it("formats development lines for people", () => {
     const line = formatConsoleLine(
       JSON.stringify({

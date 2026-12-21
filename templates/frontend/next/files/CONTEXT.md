@@ -175,6 +175,32 @@ code beside its route or component; do not create generic `utils/` dumps.
   sets `X-Request-ID`; `withApi` runs the handler inside it, so its lines carry
   `request_id`. Never add `request_id` by hand. Invalid `LOG_LEVEL` or
   `APP_ENV` stops startup (`src/instrumentation.ts`).
+- Request line: `withApi(route, handler, options?)` takes the handler's route
+  pattern as its folder spells it (`"/api/v1/items/[id]"`) because Next.js
+  does not tell a Route Handler which pattern matched;
+  `src/app/api/routes.test.ts` fails when it drifts from the folder. It is
+  logged in the `{name}` form every stack shares (`/api/v1/items/{id}`;
+  catch-alls become `{slug}`). It writes one `http request` line per request with
+  `http.request.method`, `http.route`, `http.response.status_code`,
+  `duration_ms`, `request_id`, and `client.address`: info below 400, warn for
+  4xx, error for 5xx. Pass `{ probe: true }` for health and readiness routes
+  so their successful requests are skipped. `LOG_REQUESTS=false` turns the
+  line off. Only `withApi` Route Handlers get the line; page renders,
+  Server Actions, and static assets do not.
+- `client.address` is the connection's peer, recorded by
+  `src/server/client-address.ts` from Node's `http.server.request.start`
+  channel (Next.js does not expose it). `X-Forwarded-For` counts only when the
+  peer is listed in `TRUSTED_PROXIES`.
+- Redaction (`src/server/redact.ts`) runs on every line and child logger:
+  `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, and
+  `Proxy-Authorization` keys are dropped; `password`, `token`,
+  `access_token`, `refresh_token`, `secret`, `otp`, and `api_key` become
+  `[REDACTED]`, in any case and at any depth (`-` matches `_`). It is a
+  safety net: never log query strings, headers, or request and response
+  bodies.
+- An error `withApi` does not recognise is logged as `panic recovered` at
+  error level with `panic`, `stack`, and `request_id`; the client gets only
+  `{ "error": { "code": "internal_error" } }`.
 
 ## Security
 
@@ -220,7 +246,7 @@ Rules:
 
 ## Environment variables
 
-- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup. Log settings (`APP_ENV`, `LOG_LEVEL`, `SERVICE_NAME`) are the exception: `src/server/log-settings.ts` validates them, because the logger starts before anything else.
+- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup. Log settings (`APP_ENV`, `LOG_LEVEL`, `SERVICE_NAME`, `LOG_REQUESTS`, `TRUSTED_PROXIES`) are the exception: `src/server/log-settings.ts` validates them, because the logger starts before anything else.
 - Never read `process.env` directly in components, hooks, stores, or route handlers.
 - Only truly public values use `NEXT_PUBLIC_*`. Secrets and server credentials never use that prefix.
 - `.env` stays local; `.env.example` documents keys and safe placeholders. Do not commit `.env` or log values.

@@ -1,0 +1,256 @@
+//! The log baseline's request line, observed through the JSON lines the app
+//! writes while it answers requests.
+
+use std::{
+    io::Write,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+
+use async_trait::async_trait;
+use axum::{
+    Extension, Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+    routing::get,
+};
+use serde_json::Value;
+use tower::ServiceExt;
+use tracing_subscriber::{fmt::MakeWriter, layer::SubscriberExt};
+#[rustfmt::skip]
+use {{.crate_name}}::{
+    Features, app_with_features,
+    config::Config,
+    error::AppError,
+    state::{AppState, Readiness},
+    telemetry::{self, JsonLines},
+};
+
+#[derive(Clone, Default)]
+struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("buffer lock").write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Buffer {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+struct NotReady;
+
+#[async_trait]
+impl Readiness for NotReady {
+    async fn ready(&self) -> Result<(), AppError> {
+        Err(AppError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "Not ready",
+            "A required dependency is unavailable.",
+        ))
+    }
+}
+
+fn staging(change: impl FnOnce(&mut Config)) -> Config {
+    let mut config = Config {
+        app_env: "staging".to_owned(),
+        rate_limit_per_second: 0.0,
+        ..Config::default()
+    };
+    change(&mut config);
+    config
+}
+
+fn router(config: &Config, state: AppState) -> Router {
+    let mut features = Features::default();
+    features.add_routes(
+        Router::new()
+            .route("/items/{id}", get(|| async { StatusCode::NO_CONTENT }))
+            .route("/panic", get(|| async { panic!("boom") as &str })),
+    );
+
+    app_with_features(config, state, features)
+        .expect("build test router")
+        .layer(Extension(ConnectInfo(SocketAddr::from((
+            [203, 0, 113, 1],
+            1,
+        )))))
+}
+
+/// Sends one request and returns the status and the JSON lines written.
+async fn observe(
+    config: Config,
+    state: AppState,
+    request: Request<Body>,
+) -> (StatusCode, Vec<Value>) {
+    telemetry::log_panics();
+    let buffer = Buffer::default();
+    let subscriber = tracing_subscriber::registry().with(JsonLines::new(&config, buffer.clone()));
+    let _default = tracing::subscriber::set_default(subscriber);
+
+    let response = router(&config, state)
+        .oneshot(request)
+        .await
+        .expect("response");
+
+    let output = buffer.0.lock().expect("buffer lock").clone();
+    let lines = String::from_utf8(output)
+        .expect("utf-8 output")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect();
+
+    (response.status(), lines)
+}
+
+fn get_request(path: &str) -> Request<Body> {
+    Request::get(path).body(Body::empty()).expect("request")
+}
+
+fn request_lines(lines: &[Value]) -> Vec<&Value> {
+    lines
+        .iter()
+        .filter(|line| line["msg"] == "http request")
+        .collect()
+}
+
+#[tokio::test]
+async fn one_line_per_request_with_the_shared_fields() {
+    let (status, lines) = observe(
+        staging(|_| {}),
+        AppState::new("test"),
+        get_request("/api/v1/ping"),
+    )
+    .await;
+
+    let found = request_lines(&lines);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(found.len(), 1, "{lines:?}");
+
+    let line = found[0];
+    assert_eq!(line["level"], "info");
+    assert_eq!(line["http.request.method"], "GET");
+    assert_eq!(line["http.route"], "/api/v1/ping");
+    assert_eq!(line["http.response.status_code"], 200);
+    assert_eq!(line["client.address"], "203.0.113.1");
+    assert!(line["request_id"].is_string(), "{line}");
+    assert!(
+        line["duration_ms"].as_f64().is_some_and(|ms| ms >= 0.0),
+        "{line}"
+    );
+}
+
+#[tokio::test]
+async fn the_route_is_the_pattern_and_the_path_is_never_logged() {
+    let (_, lines) = observe(
+        staging(|_| {}),
+        AppState::new("test"),
+        get_request("/items/4f1c9a?token=secret"),
+    )
+    .await;
+
+    let found = request_lines(&lines);
+    assert_eq!(found[0]["http.route"], "/items/{id}");
+
+    let text = serde_json::to_string(&lines).expect("serialize");
+    assert!(
+        !text.contains("4f1c9a") && !text.contains("secret"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn levels_follow_the_status() {
+    let (_, missing) = observe(
+        staging(|_| {}),
+        AppState::new("test"),
+        get_request("/missing"),
+    )
+    .await;
+    let line = request_lines(&missing)[0];
+    assert_eq!(line["level"], "warn");
+    assert!(line.get("http.route").is_none(), "{line}");
+
+    let (_, panicked) = observe(
+        staging(|_| {}),
+        AppState::new("test"),
+        get_request("/panic"),
+    )
+    .await;
+    assert_eq!(request_lines(&panicked)[0]["level"], "error");
+}
+
+#[tokio::test]
+async fn panics_are_logged_with_stack_and_request_id() {
+    let request = Request::get("/panic")
+        .header("x-request-id", "panic-id")
+        .body(Body::empty())
+        .expect("request");
+    let (status, lines) = observe(staging(|_| {}), AppState::new("test"), request).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let panic = lines
+        .iter()
+        .find(|line| line["msg"] == "panic recovered")
+        .expect("a panic line");
+    assert_eq!(panic["level"], "error");
+    assert_eq!(panic["request_id"], "panic-id");
+    assert_eq!(panic["panic"], "boom");
+    assert!(
+        panic["stack"]
+            .as_str()
+            .is_some_and(|stack| !stack.is_empty()),
+        "{panic}"
+    );
+}
+
+#[tokio::test]
+async fn successful_probes_are_not_logged_and_failing_ones_are() {
+    for path in ["/healthz", "/readyz"] {
+        let (status, lines) =
+            observe(staging(|_| {}), AppState::new("test"), get_request(path)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(request_lines(&lines).is_empty(), "{path}: {lines:?}");
+    }
+
+    let state = AppState::new("test").with_readiness(Arc::new(NotReady));
+    let (status, lines) = observe(staging(|_| {}), state, get_request("/readyz")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(request_lines(&lines)[0]["level"], "error");
+}
+
+#[tokio::test]
+async fn log_requests_false_turns_the_line_off() {
+    let config = staging(|config| config.log_requests = false);
+    let (_, lines) = observe(config, AppState::new("test"), get_request("/api/v1/ping")).await;
+
+    assert!(request_lines(&lines).is_empty(), "{lines:?}");
+}
+
+#[tokio::test]
+async fn forwarded_addresses_count_only_from_trusted_proxies() {
+    let forwarded = || {
+        Request::get("/api/v1/ping")
+            .header("x-forwarded-for", "198.51.100.7")
+            .body(Body::empty())
+            .expect("request")
+    };
+
+    let (_, lines) = observe(staging(|_| {}), AppState::new("test"), forwarded()).await;
+    assert_eq!(request_lines(&lines)[0]["client.address"], "203.0.113.1");
+
+    let trusted = staging(|config| config.trusted_proxies = "203.0.113.0/24".to_owned());
+    let (_, lines) = observe(trusted, AppState::new("test"), forwarded()).await;
+    assert_eq!(request_lines(&lines)[0]["client.address"], "198.51.100.7");
+}

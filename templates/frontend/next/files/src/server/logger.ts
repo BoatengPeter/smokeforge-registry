@@ -1,16 +1,18 @@
 import "server-only";
 import pino, { type DestinationStream, type Logger } from "pino";
 import { type LogSettings, loadLogSettings } from "@/server/log-settings";
+import { redact } from "@/server/redact";
 import { currentRequestId } from "@/server/request-context";
 
 // The log baseline: one JSON object per line on stdout with time (RFC 3339,
 // UTC), level, msg, service, env, and version, plus request_id inside a
-// request. APP_ENV=development prints readable lines instead.
+// request. APP_ENV=development prints readable lines instead. Both formats
+// are redacted at any depth (see src/server/redact.ts).
 export function createLogger(
-  settings: LogSettings,
+  settings: Pick<LogSettings, "env" | "level" | "service" | "version">,
   destination: DestinationStream = defaultDestination(settings),
 ): Logger {
-  return pino(
+  const instance = pino(
     {
       level: settings.level,
       base: {
@@ -22,29 +24,28 @@ export function createLogger(
       timestamp: () => `,"time":"${new Date().toISOString()}"`,
       formatters: {
         level: (label) => ({ level: label }),
+        bindings: (bindings) => redact(bindings),
+        log: (object) => redact(object),
       },
       mixin: () => {
         const requestId = currentRequestId();
 
         return requestId ? { request_id: requestId } : {};
       },
-      redact: {
-        paths: [
-          "req.headers.authorization",
-          "req.headers.cookie",
-          "password",
-          "token",
-          "secret",
-          "otp",
-        ],
-        censor: "[redacted]",
-      },
     },
     destination,
   );
+  // pino skips the bindings formatter for child loggers, so their bindings
+  // are redacted here. Children inherit this method from the root instance.
+  const child = instance.child;
+  instance.child = function (this: Logger, bindings, options) {
+    return child.call(this, redact(bindings), options);
+  } as Logger["child"];
+
+  return instance;
 }
 
-function defaultDestination(settings: LogSettings): DestinationStream {
+function defaultDestination(settings: Pick<LogSettings, "env">): DestinationStream {
   if (settings.env === "development") {
     return { write: (line) => process.stdout.write(formatConsoleLine(line)) };
   }
@@ -70,4 +71,6 @@ export function formatConsoleLine(line: string): string {
   return `${[`${clock} ${level} ${String(record.msg ?? "")}`, ...fields].join(" ")}\n`;
 }
 
-export const logger = createLogger(loadLogSettings());
+export const logSettings = loadLogSettings();
+
+export const logger = createLogger(logSettings);

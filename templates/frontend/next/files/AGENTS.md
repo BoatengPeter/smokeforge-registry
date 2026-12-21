@@ -15,7 +15,8 @@ product truth.
 - Tailwind CSS 4 with `@tailwindcss/turbopack`, shadcn/ui, Lucide
 - Jest + Testing Library; Playwright when the E2E overlay is selected
 - Zod; React Hook Form with auth; Zustand with the state overlay
-- Pino server logging (the log baseline: JSON lines, request IDs; see CONTEXT.md)
+- Pino server logging (the log baseline: JSON lines, request IDs, one request
+  line per `withApi` request, redaction; see CONTEXT.md)
 - Optional overlays: Postgres + Drizzle, Better Auth, Zustand, Playwright E2E,
   PostHog, Docker, CI
 
@@ -71,6 +72,8 @@ afterward.
 - Keep `/_next/`, CSS, JS, and images crawlable in robots rules; block `/api/`
   only when appropriate. Pages that need noindex must remain crawlable.
 - PostHog is opt-in; do not capture analytics before consent.
+- Wrap every Route Handler as `withApi("/api/v1/route/[id]", handler)`: the
+  first argument is its route pattern and is logged as `http.route`.
 - Server errors use `AppError` + `withApi` and Pino; never return ad-hoc error
   shapes or log secrets.
 - Docker runs as a non-root user.

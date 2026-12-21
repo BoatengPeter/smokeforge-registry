@@ -1,0 +1,270 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+type stubReadiness struct {
+	err error
+}
+
+func (s stubReadiness) Ready(context.Context) error {
+	return s.err
+}
+
+type itemRegistrar struct{}
+
+func (itemRegistrar) RegisterRoutes(router gin.IRouter) {
+	router.GET("/items/:id", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	router.GET("/files/*path", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+}
+
+// observedRequest serves one request and returns the response and every line
+// written while it ran.
+func observedRequest(t *testing.T, cfg config.Config, request *http.Request, opts ...Option) (*httptest.ResponseRecorder, *observer.ObservedLogs) {
+	t.Helper()
+
+	core, logs := observer.New(zap.DebugLevel)
+
+	gin.SetMode(gin.TestMode)
+
+	router, err := New(cfg, zap.New(core), opts...)
+	if err != nil {
+		t.Fatalf("build router: %v", err)
+	}
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	return response, logs
+}
+
+func requestLines(logs *observer.ObservedLogs) []observer.LoggedEntry {
+	return logs.FilterMessage("http request").All()
+}
+
+func TestRequestLogger(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		path    string
+		status  int
+		level   zapcore.Level
+		route   string
+		noRoute bool
+	}{
+		{name: "success is info", path: "/api/v1/ping", status: http.StatusOK, level: zapcore.InfoLevel, route: "/api/v1/ping"},
+		{name: "route is the pattern, not the path", path: "/items/4f1c9a?token=secret", status: http.StatusNoContent, level: zapcore.InfoLevel, route: "/items/{id}"},
+		{name: "wildcard is a named pattern", path: "/files/a/b.txt", status: http.StatusNoContent, level: zapcore.InfoLevel, route: "/files/{path}"},
+		{name: "client error is warn", path: "/missing/42", status: http.StatusNotFound, level: zapcore.WarnLevel, noRoute: true},
+		{name: "server error is error", path: "/panic", status: http.StatusInternalServerError, level: zapcore.ErrorLevel, route: "/panic"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, test.path, nil)
+			request.RemoteAddr = "198.51.100.1:4000"
+			response, logs := observedRequest(
+				t,
+				testConfig(),
+				request,
+				WithPinger(stubPinger{message: "pong"}),
+				WithRegistrar(itemRegistrar{}),
+				WithRegistrar(panicRegistrar{}),
+			)
+
+			lines := requestLines(logs)
+			if len(lines) != 1 {
+				t.Fatalf("want one request line, got %d: %v", len(lines), logs.All())
+			}
+
+			assertRequestLine(t, response, lines[0], test.status, test.level)
+
+			route, hasRoute := lines[0].ContextMap()["http.route"]
+			if test.noRoute && hasRoute {
+				t.Errorf("unmatched request logged http.route %v", route)
+			}
+
+			if !test.noRoute && route != test.route {
+				t.Errorf("http.route = %v, want %q", route, test.route)
+			}
+
+			assertNoQueryString(t, logs)
+		})
+	}
+}
+
+func assertRequestLine(t *testing.T, response *httptest.ResponseRecorder, line observer.LoggedEntry, status int, level zapcore.Level) {
+	t.Helper()
+
+	if response.Code != status || line.Level != level {
+		t.Fatalf("status %d at %s, want %d at %s", response.Code, line.Level, status, level)
+	}
+
+	fields := line.ContextMap()
+	expected := map[string]any{
+		"http.request.method":       http.MethodGet,
+		"http.response.status_code": int64(status),
+		"request_id":                response.Header().Get("X-Request-ID"),
+		"client.address":            "198.51.100.1",
+	}
+
+	for key, value := range expected {
+		if fields[key] != value {
+			t.Errorf("%s = %#v, want %#v", key, fields[key], value)
+		}
+	}
+
+	if duration, ok := fields["duration_ms"].(float64); !ok || duration < 0 {
+		t.Errorf("duration_ms = %#v, want a non-negative number", fields["duration_ms"])
+	}
+}
+
+func assertNoQueryString(t *testing.T, logs *observer.ObservedLogs) {
+	t.Helper()
+
+	for _, entry := range logs.All() {
+		for key, value := range entry.ContextMap() {
+			if text, ok := value.(string); ok && strings.Contains(text, "secret") {
+				t.Errorf("%q line logs the query string in %s", entry.Message, key)
+			}
+		}
+	}
+}
+
+func TestRequestLoggerProbes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		path      string
+		readiness error
+		logged    bool
+	}{
+		{name: "healthy liveness is not logged", path: "/healthz"},
+		{name: "healthy readiness is not logged", path: "/readyz"},
+		{name: "failing readiness is logged", path: "/readyz", readiness: errors.New("database down"), logged: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, test.path, nil)
+			_, logs := observedRequest(t, testConfig(), request, WithReadiness(stubReadiness{err: test.readiness}))
+
+			lines := requestLines(logs)
+			if !test.logged && len(lines) != 0 {
+				t.Fatalf("probe wrote %d request lines", len(lines))
+			}
+
+			if test.logged && (len(lines) != 1 || lines[0].Level != zapcore.ErrorLevel) {
+				t.Fatalf("want one error request line, got %v", lines)
+			}
+		})
+	}
+}
+
+func TestRequestLoggerDisabled(t *testing.T) {
+	t.Parallel()
+
+	cfg := testConfig()
+	cfg.LogRequests = false
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil)
+
+	_, logs := observedRequest(t, cfg, request, WithPinger(stubPinger{message: "pong"}))
+
+	if lines := requestLines(logs); len(lines) != 0 {
+		t.Fatalf("LOG_REQUESTS=false wrote %d request lines", len(lines))
+	}
+}
+
+func TestRequestLoggerClientAddress(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		peer    string
+		trusted []string
+		want    string
+	}{
+		{name: "untrusted peer is the client", peer: "198.51.100.1:4000", want: "198.51.100.1"},
+		{name: "trusted proxy forwards the client", peer: "192.0.2.10:4000", trusted: []string{"192.0.2.0/24"}, want: "203.0.113.7"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := testConfig()
+			cfg.TrustedProxies = test.trusted
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil)
+			request.RemoteAddr = test.peer
+			request.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+			_, logs := observedRequest(t, cfg, request, WithPinger(stubPinger{message: "pong"}))
+
+			lines := requestLines(logs)
+			if len(lines) != 1 {
+				t.Fatalf("want one request line, got %d", len(lines))
+			}
+
+			if got := lines[0].ContextMap()["client.address"]; got != test.want {
+				t.Fatalf("client.address = %v, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestRecoveryLogsStack(t *testing.T) {
+	t.Parallel()
+
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/panic?token=secret", nil)
+	response, logs := observedRequest(t, testConfig(), request, WithRegistrar(panicRegistrar{}))
+
+	panics := logs.FilterMessage("panic recovered").All()
+	if len(panics) != 1 {
+		t.Fatalf("want one panic line, got %v", logs.All())
+	}
+
+	line := panics[0]
+	fields := line.ContextMap()
+
+	if line.Level != zapcore.ErrorLevel {
+		t.Errorf("level = %s, want error", line.Level)
+	}
+
+	if stack, ok := fields["stack"].(string); !ok || !strings.Contains(stack, "goroutine") {
+		t.Errorf("stack = %#v, want the goroutine stack", fields["stack"])
+	}
+
+	if fields["request_id"] != response.Header().Get("X-Request-ID") {
+		t.Errorf("request_id = %v, want %q", fields["request_id"], response.Header().Get("X-Request-ID"))
+	}
+
+	if fields["http.route"] != "/panic" {
+		t.Errorf("http.route = %v, want /panic", fields["http.route"])
+	}
+
+	if _, ok := fields["path"]; ok {
+		t.Error("panic line logs the raw path")
+	}
+}

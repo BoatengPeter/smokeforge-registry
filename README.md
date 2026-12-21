@@ -62,8 +62,10 @@ tests/                                 # contract/build matrix
 - Go and Rust share one HTTP contract: error codes, time and size budgets, rate
   limits, and idempotency. `tests/verify-contract.sh` compares running servers.
 - Go, Rust, and Next.js share one log baseline: JSON lines on stdout with the
-  same field names, validated `X-Request-ID`s on every request log line, and
-  startup and shutdown lines. `tests/verify-contract.sh` checks it from stdout.
+  same field names, validated `X-Request-ID`s on every request log line, one
+  `http request` line per request with the route pattern (`LOG_REQUESTS`),
+  deep redaction, panics logged with their stack, and startup and shutdown
+  lines. `tests/verify-contract.sh` checks it from stdout.
 - Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
 - Presets: `api` (default backend: Postgres + JWT) and `api-custom` (choose features).
 - Frontend presets: `fullstack` (default) and `frontend`.

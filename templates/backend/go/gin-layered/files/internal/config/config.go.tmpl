@@ -25,6 +25,7 @@ type Config struct {
 	HTTPPort            int           `env:"HTTP_PORT" envDefault:"{{.http_port}}"`
 	PublicBaseURL       string        `env:"PUBLIC_BASE_URL" envDefault:"http://localhost:{{.http_port}}"`
 	LogLevel            string        `env:"LOG_LEVEL" envDefault:"info"`
+	LogRequests         bool          `env:"LOG_REQUESTS" envDefault:"true"`
 	GinMode             string        `env:"APP_GIN_MODE" envDefault:"auto"`
 	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" envDefault:"15s"`
 	LongRequestTimeout  time.Duration `env:"LONG_REQUEST_TIMEOUT" envDefault:"25s"`

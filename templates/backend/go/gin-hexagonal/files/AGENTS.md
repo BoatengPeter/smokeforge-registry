@@ -80,6 +80,9 @@ document into the Swagger UI contract.
   it is echoed in the response and on every log line of the request.
 - Logs are JSON lines on stdout (console when `APP_ENV=development`); see
   "Configuration and logging" in [CONTEXT.md](CONTEXT.md).
+- Every request gets one `http request` line with the route pattern, never the
+  raw path; `LOG_REQUESTS=false` turns it off. Secret-looking keys are
+  censored and credential headers dropped at any depth by the logger.
 - Never expose internal errors to clients; log them with Zap.
 
 ## Security

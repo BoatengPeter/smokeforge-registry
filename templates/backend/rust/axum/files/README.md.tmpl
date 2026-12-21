@@ -33,6 +33,7 @@ src/
   state.rs         cheaply cloneable AppState and readiness seam
   telemetry.rs     log baseline: JSON lines on stdout, console in development
   request_id.rs    keeps a valid X-Request-ID or creates a UUIDv7
+  request_log.rs   one "http request" line per request; LOG_REQUESTS=false turns it off
   health/          liveness and readiness routes
   db/              SQLx adapter (database overlay)
   auth/            JWT auth service and routes (auth overlay)

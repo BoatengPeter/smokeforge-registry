@@ -11,7 +11,7 @@ const echoSchema = z.object({
     .max(200, "Message must be 200 characters or fewer."),
 });
 
-export const POST = withApi(async (request) => {
+export const POST = withApi("/api/v1/echo", async (request) => {
   const input = await parseJson(request, echoSchema);
 
   return jsonOk({ message: input.message });

@@ -45,6 +45,7 @@ func testConfig() config.Config {
 		RateLimitBurst:       0,
 		APIDocsEnabled:       "true",
 		LogLevel:             "info",
+		LogRequests:          true,
 		GinMode:              "test",
 		CORSAllowedOrigins:   []string{"https://app.example.com"},
 		CORSAllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},

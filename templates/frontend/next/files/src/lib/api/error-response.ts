@@ -27,7 +27,15 @@ export function toErrorResponse(error: unknown): NextResponse {
     );
   }
 
-  logger.error({ err: error }, "unhandled api error");
+  // The same line as a recovered panic in the Go and Rust APIs. The client
+  // gets only the generic error below.
+  logger.error(
+    {
+      panic: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    },
+    "panic recovered",
+  );
 
   return NextResponse.json(
     failure("internal_error", "An unexpected error occurred."),

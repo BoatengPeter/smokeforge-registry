@@ -18,10 +18,22 @@ to the version and date, and start a new one.
   `server stopped` line.
 - A valid incoming `X-Request-ID` is kept; a malformed or oversized one is
   replaced by a UUIDv7. Every log line of a request carries `request_id`.
+- One `http request` line per request with `http.request.method`,
+  `http.route`, `http.response.status_code`, `duration_ms`, `request_id`, and
+  `client.address`; info below 400, warn for 4xx, error for 5xx. Successful
+  health and readiness probes are not logged. `LOG_REQUESTS=false` turns it
+  off.
+- Log redaction: credential headers are dropped and secret-looking keys are
+  censored at any depth, in any case, in JSON and console output.
 
 ### Changed
 
 - An invalid `LOG_LEVEL` fails startup with a config error.
 - Logs go to stdout and are no longer sampled.
+- The request line logs the route pattern instead of the raw path, and its
+  fields use the shared names instead of `method`, `path`, `status`,
+  `latency`, and `client_ip`.
+- The `panic recovered` line logs `http.route` instead of the raw path, once,
+  without Zap's duplicate `stacktrace`.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

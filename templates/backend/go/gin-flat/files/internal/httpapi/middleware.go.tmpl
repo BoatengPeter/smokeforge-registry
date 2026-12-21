@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 const (
@@ -80,43 +81,85 @@ func newRequestID() string {
 	return requestID.String()
 }
 
-// RequestLogger records one structured line per request.
+// probeRoutes answer health checks; their successful requests are not logged.
+var probeRoutes = []string{"/healthz", "/readyz"}
+
+// RequestLogger writes the log baseline's request line, "http request", once
+// per request: method, route pattern (in the shared {name} form), status, duration, request ID (from the
+// request logger), and the client address. The address comes from
+// c.ClientIP, which honours forwarding headers only from TRUSTED_PROXIES.
+// The level follows the status: info below 400, warn for 4xx, error for 5xx.
+// Successful probes are skipped. The raw path, query string, headers, and
+// bodies are never logged.
 func RequestLogger(logger *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		started := time.Now()
 
 		c.Next()
 
-		fields := []zap.Field{
-			zap.String("method", c.Request.Method),
-			zap.String("path", c.Request.URL.Path),
-			zap.Int("status", c.Writer.Status()),
-			zap.Duration("latency", time.Since(started)),
-			zap.String("client_ip", c.ClientIP()),
-		}
+		status := c.Writer.Status()
+		route := routePattern(c.FullPath())
 
-		requestLogger := logging.FromContext(c.Request.Context(), logger)
-		if c.Writer.Status() >= http.StatusInternalServerError {
-			requestLogger.Error("http request", fields...)
-
+		if status < http.StatusBadRequest && slices.Contains(probeRoutes, route) {
 			return
 		}
 
-		requestLogger.Info("http request", fields...)
+		fields := []zap.Field{
+			zap.String("http.request.method", c.Request.Method),
+			zap.Int("http.response.status_code", status),
+			zap.Float64("duration_ms", float64(time.Since(started).Microseconds())/1000),
+			zap.String("client.address", c.ClientIP()),
+		}
+		// Unmatched requests have no route; their path is never logged.
+		if route != "" {
+			fields = append(fields, zap.String("http.route", route))
+		}
+
+		// The line has no stack: a 5xx is not a fault in this middleware.
+		requestLogger := logging.FromContext(c.Request.Context(), logger).WithOptions(zap.AddStacktrace(zapcore.FatalLevel))
+
+		switch {
+		case status >= http.StatusInternalServerError:
+			requestLogger.Error("http request", fields...)
+		case status >= http.StatusBadRequest:
+			requestLogger.Warn("http request", fields...)
+		default:
+			requestLogger.Info("http request", fields...)
+		}
 	}
 }
 
+// routePattern spells a Gin route the way every stack logs http.route:
+// /items/:id becomes /items/{id} and /files/*path becomes /files/{path}.
+func routePattern(fullPath string) string {
+	segments := strings.Split(fullPath, "/")
+	for index, segment := range segments {
+		if strings.HasPrefix(segment, ":") || strings.HasPrefix(segment, "*") {
+			segments[index] = "{" + segment[1:] + "}"
+		}
+	}
+
+	return strings.Join(segments, "/")
+}
+
 // Recovery uses Gin's recovery wrapper and returns an RFC 9457 response while
-// logging the panic stack.
+// logging the panic, its stack, and the route pattern at error level.
 func Recovery(logger *zap.Logger) gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		logging.FromContext(c.Request.Context(), logger).Error(
-			"panic recovered",
+		fields := []zap.Field{
 			zap.Any("panic", recovered),
-			zap.String("method", c.Request.Method),
-			zap.String("path", c.Request.URL.Path),
+			zap.String("http.request.method", c.Request.Method),
 			zap.ByteString("stack", debug.Stack()),
-		)
+		}
+		if route := routePattern(c.FullPath()); route != "" {
+			fields = append(fields, zap.String("http.route", route))
+		}
+
+		// stack already holds the panicking goroutine; zap's own would only
+		// show this handler.
+		logging.FromContext(c.Request.Context(), logger).
+			WithOptions(zap.AddStacktrace(zapcore.FatalLevel)).
+			Error("panic recovered", fields...)
 
 		if !c.Writer.Written() {
 			response.WriteError(c, response.NewError(http.StatusInternalServerError, "internal_error", "Internal server error", "The request could not be completed."))
