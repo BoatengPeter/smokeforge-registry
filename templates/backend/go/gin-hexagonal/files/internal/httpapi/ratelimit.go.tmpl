@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/ratelimit"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
@@ -74,7 +75,7 @@ func (l *rateLimiter) warnUnconfiguredProxy(c *gin.Context) {
 	}
 
 	l.proxyOnce.Do(func() {
-		l.logger.Warn(
+		logging.FromContext(c.Request.Context(), l.logger).Warn(
 			"requests arrive through a proxy but TRUSTED_PROXIES is not set; "+
 				"anonymous clients share one rate limit (see docs/DEPLOYMENT.md)",
 			zap.String("proxy", c.RemoteIP()),
@@ -154,11 +155,10 @@ func (l *rateLimiter) logFailure(c *gin.Context, policy ratelimit.Policy, err er
 		return
 	}
 
-	l.logger.Warn(
+	logging.FromContext(c.Request.Context(), l.logger).Warn(
 		"rate limit store failed; request allowed",
 		zap.Error(err),
 		zap.String("policy", policy.Name),
-		zap.String("request_id", RequestID(c)),
 	)
 }
 

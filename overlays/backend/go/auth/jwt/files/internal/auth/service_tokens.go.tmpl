@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"{{.module_path}}/internal/logging"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -25,7 +26,7 @@ func (s *Service) Refresh(ctx context.Context, raw string) (TokenPair, error) {
 
 	if affected == 0 {
 		if revokeErr := s.store.RevokeUserTokens(ctx, token.UserID, tokenKindRefresh); revokeErr != nil {
-			s.logger.Error("revoke reused refresh tokens", zap.Error(revokeErr))
+			logging.FromContext(ctx, s.logger).Error("revoke reused refresh tokens", zap.Error(revokeErr))
 		}
 
 		return TokenPair{}, ErrInvalidToken
@@ -55,7 +56,7 @@ func (s *Service) Logout(ctx context.Context, raw string) {
 	}
 
 	if err := s.store.RevokeToken(ctx, token.ID); err != nil {
-		s.logger.Error("revoke refresh token", zap.Error(err))
+		logging.FromContext(ctx, s.logger).Error("revoke refresh token", zap.Error(err))
 	}
 }
 
@@ -105,7 +106,7 @@ func (s *Service) refreshToken(ctx context.Context, raw string) (TokenRecord, er
 
 	if token.UsedAt != nil {
 		if revokeErr := s.store.RevokeUserTokens(ctx, token.UserID, tokenKindRefresh); revokeErr != nil {
-			s.logger.Error("revoke reused refresh tokens", zap.Error(revokeErr))
+			logging.FromContext(ctx, s.logger).Error("revoke reused refresh tokens", zap.Error(revokeErr))
 		}
 
 		return TokenRecord{}, ErrInvalidToken

@@ -120,6 +120,22 @@ impl Config {
             .collect()
     }
 
+    /// Lists the optional behaviours this configuration turns on. The startup
+    /// log line reports them; the list never holds setting values.
+    pub fn enabled_features(&self) -> Vec<&'static str> {
+        let mut features = vec!["api_docs"];
+
+        if !self.cors_origins().is_empty() {
+            features.push("cors");
+        }
+
+        if self.rate_limit_per_second > 0.0 {
+            features.push("rate_limit");
+        }
+
+        features
+    }
+
     /// Returns the proxies whose forwarding headers are trusted.
     pub fn trusted_networks(&self) -> Result<Vec<Network>, String> {
         list(&self.trusted_proxies)
@@ -190,6 +206,16 @@ impl Config {
             ));
         }
 
+        if !LOG_LEVELS
+            .iter()
+            .any(|level| level.eq_ignore_ascii_case(&self.log_level))
+        {
+            return Err(ConfigError::Invalid(format!(
+                "LOG_LEVEL {:?} must be debug, info, warn, or error",
+                self.log_level
+            )));
+        }
+
         if self.http_port == 0 {
             return Err(ConfigError::Invalid(
                 "HTTP_PORT must be between 1 and 65535".to_owned(),
@@ -216,6 +242,9 @@ impl Config {
     }
 }
 
+/// Levels `LOG_LEVEL` accepts, in any case; the same set in every stack.
+const LOG_LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
+
 /// Splits a comma-separated setting into trimmed, non-empty values.
 #[must_use]
 pub fn list(value: &str) -> Vec<String> {
@@ -230,6 +259,37 @@ pub fn list(value: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_log_level_is_rejected() {
+        let config = Config {
+            log_level: "loud".to_owned(),
+            ..Config::default()
+        };
+
+        let error = config.validate().expect_err("LOG_LEVEL=loud must fail");
+        assert!(error.to_string().contains("LOG_LEVEL"), "{error}");
+    }
+
+    #[test]
+    fn log_level_ignores_case() {
+        let config = Config {
+            log_level: "WARN".to_owned(),
+            ..Config::default()
+        };
+
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn enabled_features_follow_the_settings() {
+        let mut config = Config::default();
+        assert_eq!(config.enabled_features(), ["api_docs", "rate_limit"]);
+
+        config.cors_allowed_origins = "https://app.example.com".to_owned();
+        config.rate_limit_per_second = 0.0;
+        assert_eq!(config.enabled_features(), ["api_docs", "cors"]);
+    }
 
     #[test]
     fn misordered_budgets_are_rejected() {

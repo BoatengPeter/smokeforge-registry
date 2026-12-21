@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -55,12 +56,11 @@ func Deadline(budgets Budgets, logger *zap.Logger) gin.HandlerFunc {
 			return
 		}
 
-		logger.Warn(
+		logging.FromContext(c.Request.Context(), logger).Warn(
 			"request exceeded its time budget",
 			zap.String("route", route),
 			zap.String("method", c.Request.Method),
 			zap.Duration("budget", budget),
-			zap.String("request_id", RequestID(c)),
 		)
 
 		if !c.Writer.Written() {

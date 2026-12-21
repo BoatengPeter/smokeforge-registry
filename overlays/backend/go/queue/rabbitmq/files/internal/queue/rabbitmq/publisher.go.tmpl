@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/queue"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.uber.org/zap"
@@ -180,7 +181,7 @@ func (p *Publisher) publishJob(
 		return ErrPublishNacked
 	}
 
-	p.logger.Debug(
+	logging.FromContext(ctx, p.logger).Debug(
 		"job published",
 		zap.String("job_id", job.ID.String()),
 		zap.String("job_type", job.Type),

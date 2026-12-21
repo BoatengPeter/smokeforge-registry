@@ -21,6 +21,8 @@ make build
 src/main.rs        process startup and graceful shutdown
 src/lib.rs         crate composition, router, OpenAPI
 src/config.rs      figment + dotenv configuration
+src/telemetry.rs   log baseline: JSON lines on stdout (see CONTEXT.md)
+src/request_id.rs  X-Request-ID validation and the request span
 src/error.rs       application error type and status mapping
 src/response.rs    success helpers and RFC 9457 problem responses
 src/json.rs        ValidJson extractor: use it instead of axum::Json for input

@@ -108,7 +108,9 @@ The smokeforge generator writes `.env` from `.env.example`. Never commit
 | `BETTER_AUTH_TRUSTED_ORIGINS` | no | Better Auth | Comma-separated additional origins if the app is served elsewhere. |
 | `RESEND_API_KEY` | auth email | Better Auth email | Required for production OTP delivery. |
 | `EMAIL_FROM` | auth email | Better Auth email | Verified sender for Resend. |
-| `LOG_LEVEL` | no | Pino | `trace`, `debug`, `info`, `warn`, `error`, or `fatal`. |
+| `APP_ENV` | no | Logs | `development`, `staging`, or `production`; defaults from `NODE_ENV`. `development` prints readable lines, the others JSON lines. |
+| `LOG_LEVEL` | no | Pino | `debug`, `info`, `warn`, or `error` (`silent` for tests). Anything else stops the server at startup. |
+| `SERVICE_NAME` | no | Logs | `service` field on every log line; defaults to the `package.json` name. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | analytics overlay | PostHog | Public project key. Analytics remains disabled when unset. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | no | PostHog | Defaults to US cloud; set an EU or self-hosted host if needed. |
 | `PORT` | no | Node/Docker runtime | Docker sets `3000`; override only when required. |
@@ -151,8 +153,22 @@ Selecting the auth overlay wires Better Auth sessions with email/password and
 
 ## Logging
 
-Server code uses `logger` from `@/server/logger` (Pino). Set `LOG_LEVEL` to
-control verbosity. Do not log secrets or production OTPs.
+Server code uses `logger` from `@/server/logger` (Pino). It follows the log
+baseline shared with the Go and Rust backends:
+
+- One JSON object per line on stdout with `time` (RFC 3339, UTC), `level`,
+  `msg`, `service`, `env`, and `version`. `APP_ENV=development` prints
+  readable lines instead. Next.js prints its own startup banner first.
+- An invalid `LOG_LEVEL` or `APP_ENV` stops the server at startup
+  (`src/instrumentation.ts`).
+- One `server started` line (address and enabled features, never setting
+  values) and one `server stopped` line.
+- `src/proxy.ts` keeps a valid incoming `X-Request-ID` (at most 128
+  characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`), replaces anything else
+  with a UUIDv7, and echoes it in the response. Every line logged inside a
+  `withApi` Route Handler carries it as `request_id`.
+
+Do not log secrets or production OTPs.
 
 ## Deployment
 

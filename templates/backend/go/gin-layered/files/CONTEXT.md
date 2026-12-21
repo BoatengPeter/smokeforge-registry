@@ -106,8 +106,9 @@ Rules:
 - `/api/v1/**` is the public API. Version before breaking changes.
 - Swagger UI lives at `/docs`; the merged contract at `/openapi.json`.
 - `API_DOCS_ENABLED=auto` is on in development and off in production.
-- Request IDs are generated server-side as UUIDv7 and returned in
-  `X-Request-ID`.
+- A valid incoming `X-Request-ID` (at most 128 characters of `A-Z`, `a-z`,
+  `0-9`, `.`, `_`, `-`) is kept; anything else is replaced by a UUIDv7. The ID
+  is returned in `X-Request-ID` and attached to every log line of the request.
 - Errors are RFC 9457 `application/problem+json` with stable `code` and
   `request_id` extension members.
 - Validation errors return `422` with field-level `errors`.
@@ -126,6 +127,16 @@ Rules:
 - Validate configuration at startup and fail closed.
 - Use Zap everywhere. Never log secrets, passwords, tokens, OTPs, or full
   request bodies.
+- Logs follow the **log baseline**: one JSON object per line on stdout with
+  `time` (RFC 3339, UTC), `level`, `msg`, `service`, `env`, and `version`.
+  `APP_ENV=development` prints Zap's console format instead. Lines are never
+  sampled.
+- `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
+  stops startup with a config error.
+- The server writes one `server started` line (`address`, `features`, never
+  setting values) and one `server stopped` line.
+- Inside a request, log through `logging.FromContext(ctx, logger)` so the line
+  carries `request_id`. Do not add `request_id` fields by hand.
 - Keep log messages stable and low-cardinality; attach IDs as fields.
 
 ## Database (when the Postgres overlay is present)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -210,7 +211,7 @@ func (s *Service) cleanupReservation(ctx context.Context, item Media) {
 	defer cancel()
 
 	if err := s.repository.Delete(cleanupCtx, item.ID, item.OwnerID); err != nil {
-		s.logger.Warn("failed to remove media reservation", zap.Error(err))
+		logging.FromContext(ctx, s.logger).Warn("failed to remove media reservation", zap.Error(err))
 	}
 }
 

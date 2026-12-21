@@ -12,5 +12,16 @@ to the version and date, and start a new one.
 ### Added
 
 - Project scaffolded with smokeforge.
+- Log baseline: JSON lines on stdout with `time`, `level`, `msg`, `service`,
+  `env`, and `version`; readable lines only when `APP_ENV=development`.
+- One `server started` line (address and enabled features) and one
+  `server stopped` line.
+- `X-Request-ID` on every response: a valid incoming ID is kept, anything else
+  becomes a UUIDv7. Lines logged inside `withApi` carry `request_id`.
+
+### Changed
+
+- An invalid `LOG_LEVEL` or `APP_ENV` stops the server at startup.
+  `LOG_LEVEL` accepts `debug`, `info`, `warn`, `error`, and `silent`.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

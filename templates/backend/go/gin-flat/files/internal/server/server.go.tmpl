@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"{{.module_path}}/internal/config"
@@ -76,10 +77,11 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 	}
 
+	// The startup line names settings that are on, never their values.
 	s.logger.Info(
-		"http server listening",
+		"server started",
 		zap.String("address", httpListener.Addr().String()),
-		zap.String("environment", s.config.AppEnv),
+		zap.String("features", strings.Join(s.config.Features(), ",")),
 		zap.String("gin_mode", s.config.HTTPMode()),
 	)
 
@@ -96,7 +98,6 @@ func (s *Server) Run(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
-		s.logger.Info("shutdown requested")
 	case serveErr := <-serverErrors:
 		shutdownErr := s.shutdown(httpServer, pprofServer)
 
@@ -121,6 +122,8 @@ func (s *Server) shutdown(httpServer, pprofServer *http.Server) error {
 			shutdownError = errors.Join(shutdownError, fmt.Errorf("shutdown pprof server: %w", err))
 		}
 	}
+
+	s.logger.Info("server stopped", zap.Bool("graceful", shutdownError == nil))
 
 	return shutdownError
 }

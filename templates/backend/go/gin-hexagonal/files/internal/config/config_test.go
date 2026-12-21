@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +59,15 @@ func TestConfigValidate(t *testing.T) {
 			name:    "invalid environment",
 			mutate:  func(config *Config) { config.AppEnv = "qa" },
 			wantErr: true,
+		},
+		{
+			name:    "invalid log level",
+			mutate:  func(config *Config) { config.LogLevel = "loud" },
+			wantErr: true,
+		},
+		{
+			name:   "upper-case log level",
+			mutate: func(config *Config) { config.LogLevel = "WARN" },
 		},
 		{
 			name:    "invalid port",
@@ -136,6 +146,28 @@ func TestConfigValidate(t *testing.T) {
 				t.Fatalf("validate: %v", err)
 			}
 		})
+	}
+}
+
+func TestConfigFeatures(t *testing.T) {
+	t.Parallel()
+
+	config := validConfig()
+	config.CORSAllowedOrigins = []string{"https://app.example.com"}
+	config.PprofAddr = "127.0.0.1:6060"
+
+	got := strings.Join(config.Features(), ",")
+	if got != "api_docs,cors,pprof,rate_limit" {
+		t.Fatalf("features = %q", got)
+	}
+
+	config.APIDocsEnabled = "false"
+	config.CORSAllowedOrigins = nil
+	config.PprofAddr = ""
+	config.RateLimitRPS = 0
+
+	if features := config.Features(); len(features) != 0 {
+		t.Fatalf("features = %q, want none", features)
 	}
 }
 

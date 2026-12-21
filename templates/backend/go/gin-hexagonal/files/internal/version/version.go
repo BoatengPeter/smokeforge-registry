@@ -9,6 +9,11 @@ var (
 	date    = "unknown"
 )
 
+// Version returns the release version, "dev" in an unreleased build.
+func Version() string {
+	return version
+}
+
 // String returns a human-readable build identifier.
 func String() string {
 	return fmt.Sprintf("%s (%s, %s)", version, commit, date)

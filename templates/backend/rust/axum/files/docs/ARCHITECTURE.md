@@ -15,7 +15,8 @@ modules instead of a shared technical-layer directory.
 | `src/error.rs` | `AppError`, stable error codes, and the `IntoResponse` boundary. |
 | `src/response.rs` | Success helpers, RFC 9457 `ProblemDetails`, field errors, and response finalization. |
 | `src/state.rs` | Cheaply cloneable `AppState` and the readiness trait. |
-| `src/telemetry.rs` | Tracing subscriber and structured logging setup. |
+| `src/telemetry.rs` | Log baseline: JSON lines on stdout with shared field names; console format in development. |
+| `src/request_id.rs` | Keeps a valid incoming `X-Request-ID` or creates a UUIDv7, and opens the request span that carries `request_id`. |
 | `src/health/` | Liveness and readiness routes. |
 | `tests/` | HTTP integration tests and shared test helpers. |
 

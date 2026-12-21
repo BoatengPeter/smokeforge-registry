@@ -13,6 +13,7 @@ import (
 
 	"{{.module_path}}/internal/auth"
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
 	"go.uber.org/zap"
 )
 
@@ -52,8 +53,8 @@ func newLogSender(logger *zap.Logger) *logSender {
 	return &logSender{logger: logger}
 }
 
-func (s *logSender) Send(_ context.Context, to, subject, body string) error {
-	s.logger.Info(
+func (s *logSender) Send(ctx context.Context, to, subject, body string) error {
+	logging.FromContext(ctx, s.logger).Info(
 		"development email",
 		zap.String("to", to),
 		zap.String("subject", subject),
