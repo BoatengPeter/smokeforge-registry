@@ -30,6 +30,8 @@ type options struct {
 	rateLimitStore ratelimit.Store
 	identity       IdentityResolver
 	loginRoutes    []string
+
+	telemetry telemetry
 }
 
 // Option customizes the HTTP server.
@@ -94,8 +96,11 @@ func New(cfg config.Config, logger *zap.Logger, opts ...Option) (*gin.Engine, er
 	}
 
 	engine.HandleMethodNotAllowed = true
+	serverOptions.telemetry = serverOptions.telemetry.withDefaults()
 
-	engine.Use(RequestIDMiddleware(logger))
+	// The server span starts first, so it measures the whole request and the
+	// request logger can carry its trace_id and span_id.
+	engine.Use(newServerTelemetry(serverOptions.telemetry).handle, RequestIDMiddleware(logger))
 	// LOG_REQUESTS=false leaves the request line to a proxy's access log.
 	if cfg.LogRequests {
 		engine.Use(RequestLogger(logger))
@@ -131,6 +136,7 @@ func New(cfg config.Config, logger *zap.Logger, opts ...Option) (*gin.Engine, er
 		serverOptions.readiness,
 		logger,
 		cfg.ServiceName,
+		serverOptions.telemetry,
 	)
 
 	RegisterHandlersWithOptions(engine, requestHandler, GinServerOptions{

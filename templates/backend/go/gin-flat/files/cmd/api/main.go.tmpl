@@ -18,6 +18,7 @@ import (
 	"{{.module_path}}/internal/jsonbinding"
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/server"
+	// smokeforge:anchor import-telemetry
 	// smokeforge:anchor import-cache
 	// smokeforge:anchor import-search
 )
@@ -48,6 +49,8 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// smokeforge:anchor main-telemetry
 
 	// smokeforge:anchor main-database
 	// smokeforge:anchor main-cache

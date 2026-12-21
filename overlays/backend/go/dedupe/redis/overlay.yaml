@@ -49,3 +49,8 @@ ops:
 
         pool.SetDeduplicator(dedupeStore)
   - env: {key: DEDUPE_TTL, example: 24h}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: dedupe:redis-feature
+      content: '"dedupe:redis",'

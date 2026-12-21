@@ -20,6 +20,8 @@ import (
 	"{{.module_path}}/internal/ratelimit"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
 )
 
@@ -40,6 +42,9 @@ type rateLimiter struct {
 
 	warnsProxy bool
 	proxyOnce  sync.Once
+
+	decisions   metric.Int64Counter
+	storeErrors metric.Int64Counter
 }
 
 type rateCheck struct {
@@ -53,6 +58,8 @@ func newRateLimiter(cfg config.Config, options options, logger *zap.Logger) *rat
 		store = ratelimit.NewMemory()
 	}
 
+	meter := options.telemetry.meter()
+
 	return &rateLimiter{
 		store:       ratelimit.NewBreaker(store),
 		identity:    options.identity,
@@ -64,6 +71,18 @@ func newRateLimiter(cfg config.Config, options options, logger *zap.Logger) *rat
 		loginRoutes: options.loginRoutes,
 		exempt:      append([]string{"/healthz", "/readyz"}, cfg.RateLimitExemptRoutes...),
 		warnsProxy:  len(cfg.TrustedProxies) == 0,
+		decisions: int64Counter(
+			meter,
+			rateLimitDecisionsMetric,
+			"{decision}",
+			"Rate limit decisions, by policy and outcome (allowed or limited).",
+		),
+		storeErrors: int64Counter(
+			meter,
+			rateLimitStoreErrorsMetric,
+			"{error}",
+			"Rate limit store failures, by policy; each request was allowed.",
+		),
 	}
 }
 
@@ -101,10 +120,13 @@ func (l *rateLimiter) handle(c *gin.Context) {
 
 		decision, err := l.store.Take(c.Request.Context(), check.policy.Name+":"+check.key, check.policy)
 		if err != nil {
+			l.storeErrors.Add(c.Request.Context(), 1, metric.WithAttributes(attribute.String("policy", check.policy.Name)))
 			l.logFailure(c, check.policy, err)
 
 			continue
 		}
+
+		l.countDecision(c, check.policy, decision)
 
 		if tightest == nil || !decision.Allowed || decision.Remaining < tightest.Remaining {
 			tightest = &decision
@@ -146,6 +168,19 @@ func (l *rateLimiter) checks(c *gin.Context) []rateCheck {
 	}
 
 	return checks
+}
+
+func (l *rateLimiter) countDecision(c *gin.Context, policy ratelimit.Policy, decision ratelimit.Decision) {
+	outcome := "allowed"
+	if !decision.Allowed {
+		outcome = "limited"
+	}
+
+	l.decisions.Add(
+		c.Request.Context(),
+		1,
+		metric.WithAttributes(attribute.String("policy", policy.Name), attribute.String("outcome", outcome)),
+	)
 }
 
 // logFailure stays quiet while the breaker is open; the failures that opened it

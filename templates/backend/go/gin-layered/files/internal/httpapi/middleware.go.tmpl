@@ -13,6 +13,7 @@ import (
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -32,7 +33,9 @@ func RequestID(c *gin.Context) string {
 // RequestIDMiddleware keeps a valid incoming X-Request-ID (at most 128
 // characters of A-Z, a-z, 0-9, '.', '_', '-') and replaces anything else with
 // a UUIDv7. The ID is echoed in the response, and a logger that carries it as
-// request_id is stored in the request context for logging.FromContext.
+// request_id is stored in the request context for logging.FromContext. While
+// the request has a span (the observability feature is on), that logger also
+// carries trace_id and span_id.
 func RequestIDMiddleware(logger *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// security: only validated IDs reach logs and headers, so a caller
@@ -46,13 +49,24 @@ func RequestIDMiddleware(logger *zap.Logger) gin.HandlerFunc {
 		c.Request.Header.Set(requestIDHeader, requestID)
 		c.Header(requestIDHeader, requestID)
 
-		requestLogger := logger.With(zap.String("request_id", requestID))
+		requestLogger := logger.With(requestFields(c, requestID)...)
 		c.Request = c.Request.WithContext(logging.NewContext(c.Request.Context(), requestLogger))
 
 		// Code below the Gin layer logs the route pattern, not the raw path.
 		c.Request.Pattern = c.FullPath()
 		c.Next()
 	}
+}
+
+func requestFields(c *gin.Context, requestID string) []zap.Field {
+	fields := []zap.Field{zap.String("request_id", requestID)}
+
+	span := trace.SpanContextFromContext(c.Request.Context())
+	if span.IsValid() {
+		fields = append(fields, zap.String("trace_id", span.TraceID().String()), zap.String("span_id", span.SpanID().String()))
+	}
+
+	return fields
 }
 
 func validRequestID(requestID string) bool {

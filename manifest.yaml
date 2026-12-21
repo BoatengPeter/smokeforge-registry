@@ -163,6 +163,19 @@ features:
       next: overlays/next/docker
       workspace/fullstack: overlays/workspace/fullstack/docker
       workspace/mobile: overlays/workspace/mobile/docker
+  - id: observability
+    name: Observability (OpenTelemetry traces and metrics over OTLP)
+    kinds: [backend]
+    stacks:
+      - go/gin-flat
+      - go/gin-layered
+      - go/gin-hexagonal
+      - go/gin-ddd
+    overlays:
+      go/gin-flat: overlays/backend/go/observability
+      go/gin-layered: overlays/backend/go/observability
+      go/gin-hexagonal: overlays/backend/go/observability
+      go/gin-ddd: overlays/backend/go/observability
   - id: ci
     name: CI
     kinds: [backend, frontend, fullstack, workspace, desktop]

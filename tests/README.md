@@ -89,6 +89,37 @@ It prints a summary that must be identical for all three stacks, and the script
 diffs them. Next.js prints its own startup banner, so only its target allows
 lines that are not JSON objects. It needs `node` and `pnpm` too.
 
+`verify-telemetry.sh` checks the **observability** contract with a fake
+OTLP/HTTP receiver inside `contract/telemetry.py`. The receiver listens on
+127.0.0.1 and decodes OTLP protobuf itself, so the run is hermetic and needs no
+protobuf package, database, or collector. `verify-contract.sh` runs it at the
+end; run it alone with `SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the Go
+architecture, default `go/gin-flat`; `TELEMETRY_WORKDIR` keeps the generated
+projects for a rerun). It generates three Go APIs, adds test-only routes (a
+parameterised route and a JSON-binding route) to the copies, and checks:
+
+- **with `observability`:**
+  - with `OTEL_EXPORTER_OTLP_ENDPOINT` empty, and again with
+    `OTEL_SDK_DISABLED=true`, nothing reaches the receiver and exactly one
+    `telemetry export disabled` info line names the setting;
+  - with the endpoint set, one `telemetry export enabled` line, `observability`
+    in the startup `features`, and a server span parented from the incoming
+    `traceparent` with `http.route` (the pattern, never the raw path) and the
+    configured `service.name`;
+  - the request's log lines carry the span's `trace_id` and `span_id`;
+  - `http.server.request.duration` arrives as a histogram in seconds with the
+    advisory buckets and exactly the semantic-convention attributes, with
+    `http.server.active_requests`, Go runtime metrics, and the `app.ping.calls`
+    example;
+  - `http.server.unknown_json_fields{outcome="logged"}` and
+    `http.server.rate_limit.decisions` (allowed and limited, by `policy`);
+  - only `/v1/traces` and `/v1/metrics` are used (no OTLP logs), as protobuf;
+- **without the feature:** an endpoint and a `traceparent` change nothing: no
+  export, no `trace_id` on log lines, no telemetry lines;
+- **with `observability` and `cache:redis` pointed at a closed port:** requests
+  still succeed and `http.server.rate_limit.store_errors` counts them by
+  `policy`.
+
 `verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
 just before the drop by executing the `drill` blocks of the generated runbook.
 

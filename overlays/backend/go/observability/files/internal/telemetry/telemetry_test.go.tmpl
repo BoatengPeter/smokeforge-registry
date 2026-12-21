@@ -1,0 +1,150 @@
+package telemetry
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+func telemetryConfig() config.Config {
+	return config.Config{
+		AppEnv:               "staging",
+		ServiceName:          "test-service",
+		ShutdownTimeout:      5 * time.Second,
+		OTelExporterProtocol: "http/protobuf",
+		OTelTracesSampler:    "parentbased_traceidratio",
+		OTelTracesSamplerArg: 1,
+	}
+}
+
+// TestStartWithoutExport needs no SDK: the providers stay no-ops and exactly
+// one line says why nothing is exported. It reads the global providers, so it
+// runs before TestStartExports replaces them, and not in parallel.
+//
+//nolint:paralleltest // reads the global providers that TestStartExports replaces
+func TestStartWithoutExport(t *testing.T) {
+	tests := []struct {
+		name     string
+		endpoint string
+		disabled bool
+		reason   string
+	}{
+		{name: "no endpoint", reason: "OTEL_EXPORTER_OTLP_ENDPOINT is not set"},
+		{name: "sdk disabled", endpoint: "http://127.0.0.1:1", disabled: true, reason: "OTEL_SDK_DISABLED is true"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := telemetryConfig()
+			cfg.OTelExporterEndpoint = test.endpoint
+			cfg.OTelSDKDisabled = test.disabled
+			core, logs := observer.New(zap.DebugLevel)
+
+			stop, err := Start(t.Context(), cfg, zap.New(core))
+			if err != nil {
+				t.Fatalf("Start() = %v", err)
+			}
+
+			stop()
+
+			lines := logs.All()
+			if len(lines) != 1 || lines[0].Message != "telemetry export disabled" || lines[0].ContextMap()["reason"] != test.reason {
+				t.Fatalf("lines = %v, want one %q line with reason %q", lines, "telemetry export disabled", test.reason)
+			}
+
+			if _, isSDK := otel.GetTracerProvider().(*sdktrace.TracerProvider); isSDK {
+				t.Fatal("the global tracer provider is the SDK while export is off")
+			}
+		})
+	}
+}
+
+func TestSampler(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		sampler  string
+		arg      float64
+		expected string
+	}{
+		{name: "default", sampler: "parentbased_traceidratio", arg: 0.25, expected: "ParentBased{root:TraceIDRatioBased{0.25}"},
+		{name: "ratio without parent", sampler: "traceidratio", arg: 0.5, expected: "TraceIDRatioBased{0.5}"},
+		{name: "always on", sampler: "always_on", expected: "AlwaysOnSampler"},
+		{name: "parent based always off", sampler: "parentbased_always_off", expected: "ParentBased{root:AlwaysOffSampler"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := telemetryConfig()
+			cfg.OTelTracesSampler, cfg.OTelTracesSamplerArg = test.sampler, test.arg
+
+			if got := sampler(cfg).Description(); len(got) < len(test.expected) || got[:len(test.expected)] != test.expected {
+				t.Fatalf("sampler = %q, want it to start with %q", got, test.expected)
+			}
+		})
+	}
+}
+
+// collector records the OTLP/HTTP paths it receives.
+type collector struct {
+	mu    sync.Mutex
+	paths map[string]string
+}
+
+func (c *collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+
+	c.mu.Lock()
+	c.paths[r.URL.Path] = r.Header.Get("Content-Type")
+	c.mu.Unlock()
+
+	w.WriteHeader(http.StatusOK)
+}
+
+// TestStartExports installs the global providers, so it cannot run in
+// parallel with tests that read them; t.Setenv enforces that.
+func TestStartExports(t *testing.T) {
+	received := &collector{paths: map[string]string{}}
+	server := httptest.NewServer(received)
+	t.Cleanup(server.Close)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", server.URL)
+
+	cfg := telemetryConfig()
+	cfg.OTelExporterEndpoint = server.URL
+	core, logs := observer.New(zap.DebugLevel)
+
+	stop, err := Start(context.Background(), cfg, zap.New(core))
+	if err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+
+	_, span := otel.Tracer("test").Start(context.Background(), "work")
+	span.End()
+	stop()
+
+	if logs.FilterMessage("telemetry export enabled").Len() != 1 {
+		t.Fatalf("lines = %v, want one %q line", logs.All(), "telemetry export enabled")
+	}
+
+	received.mu.Lock()
+	defer received.mu.Unlock()
+
+	for _, path := range []string{"/v1/traces", "/v1/metrics"} {
+		if received.paths[path] != "application/x-protobuf" {
+			t.Errorf("%s received %q, want an OTLP/HTTP protobuf export (got %v)", path, received.paths[path], received.paths)
+		}
+	}
+}

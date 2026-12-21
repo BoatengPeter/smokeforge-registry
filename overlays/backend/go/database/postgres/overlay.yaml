@@ -121,3 +121,8 @@ ops:
   - env: {key: DATABASE_LOCK_TIMEOUT, example: 10s}
   - env: {key: DATABASE_CONNECT_RETRIES, example: "5"}
   - env: {key: DATABASE_CONNECT_BACKOFF, example: 1s}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: database:postgres-feature
+      content: '"database:postgres",'

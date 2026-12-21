@@ -86,3 +86,8 @@ ops:
   - env: {key: MEDIA_IMGPROXY_BASE_URL, example: "http://localhost:8081"}
   - env: {key: MEDIA_IMGPROXY_KEY, example: 0123456789abcdef0123456789abcdef, secret: true}
   - env: {key: MEDIA_IMGPROXY_SALT, example: fedcba9876543210fedcba9876543210, secret: true}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: media-provider:minio-feature
+      content: '"media-provider:minio",'

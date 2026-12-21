@@ -25,6 +25,14 @@ to the version and date, and start a new one.
   off.
 - Log redaction: credential headers are dropped and secret-looking keys are
   censored at any depth, in any case, in JSON and console output.
+- OpenTelemetry instrumentation through the API only: a server span per
+  request that continues an incoming `traceparent`, `trace_id` and `span_id`
+  on request log lines, `http.server.request.duration`,
+  `http.server.active_requests`, rate-limit decision and store-error counters,
+  and `http.server.unknown_json_fields`. Nothing is recorded or exported
+  without the `observability` feature.
+- The `server started` line's `features` also lists the smokeforge features
+  the project was generated with.
 
 ### Changed
 

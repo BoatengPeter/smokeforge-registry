@@ -30,3 +30,8 @@ ops:
       anchor: http-options
       marker: sync:library-http
       content: 'httpapi.WithRegistrar(libraryHandler),'
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: sync:library-feature
+      content: '"sync:library",'

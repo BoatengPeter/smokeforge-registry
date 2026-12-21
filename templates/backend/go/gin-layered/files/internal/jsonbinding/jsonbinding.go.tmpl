@@ -5,6 +5,7 @@ package jsonbinding
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin/binding"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
 )
 
@@ -29,22 +33,60 @@ const (
 	ModeReject Mode = "reject"
 )
 
-const unknownFieldPrefix = "json: unknown field "
+const (
+	unknownFieldPrefix = "json: unknown field "
+	// unknownFieldsMetric counts undeclared fields with outcome "logged" or
+	// "rejected". Switch to reject once the logged count stays at zero.
+	unknownFieldsMetric  = "http.server.unknown_json_fields"
+	instrumentationScope = "{{.module_path}}/internal/jsonbinding"
+)
 
 type strictJSON struct {
-	mode   Mode
-	logger *zap.Logger
+	mode    Mode
+	logger  *zap.Logger
+	unknown metric.Int64Counter
+}
+
+type settings struct {
+	meterProvider metric.MeterProvider
+}
+
+// Option customizes the strict binding.
+type Option func(*settings)
+
+// WithMeterProvider records the unknown-field counter with provider instead
+// of the global one, mainly for tests.
+func WithMeterProvider(provider metric.MeterProvider) Option {
+	return func(settings *settings) {
+		settings.meterProvider = provider
+	}
 }
 
 // Install makes every Gin JSON bind use the strict binding. Call it once at
 // startup, before the server accepts requests.
-func Install(mode Mode, logger *zap.Logger) {
-	binding.JSON = New(mode, logger)
+func Install(mode Mode, logger *zap.Logger, opts ...Option) {
+	binding.JSON = New(mode, logger, opts...)
 }
 
-// New returns the strict JSON binding.
-func New(mode Mode, logger *zap.Logger) binding.BindingBody {
-	return strictJSON{mode: mode, logger: logger}
+// New returns the strict JSON binding. It counts undeclared fields on the
+// global OpenTelemetry meter provider, a no-op unless the observability
+// feature installs the SDK.
+func New(mode Mode, logger *zap.Logger, opts ...Option) binding.BindingBody {
+	settings := settings{meterProvider: otel.GetMeterProvider()}
+	for _, option := range opts {
+		option(&settings)
+	}
+
+	unknown, err := settings.meterProvider.Meter(instrumentationScope).Int64Counter(
+		unknownFieldsMetric,
+		metric.WithUnit("{field}"),
+		metric.WithDescription("Undeclared JSON request fields, by outcome (logged or rejected)."),
+	)
+	if err != nil {
+		otel.Handle(err)
+	}
+
+	return strictJSON{mode: mode, logger: logger, unknown: unknown}
 }
 
 // Name implements binding.Binding.
@@ -63,20 +105,27 @@ func (b strictJSON) Bind(request *http.Request, target any) error {
 		return fmt.Errorf("read request body: %w", err)
 	}
 
-	return b.decode(logging.FromContext(request.Context(), b.logger), body, target, request.Pattern)
+	return b.decode(request.Context(), body, target, request.Pattern)
 }
 
 // BindBody implements binding.BindingBody.
 func (b strictJSON) BindBody(body []byte, target any) error {
-	return b.decode(b.logger, body, target, "")
+	// binding.BindingBody gives no request, so there is no context to carry.
+	return b.decode(context.Background(), body, target, "")
 }
 
-func (b strictJSON) decode(logger *zap.Logger, body []byte, target any, route string) error {
+func (b strictJSON) decode(ctx context.Context, body []byte, target any, route string) error {
 	err := decodeJSON(body, target, true)
 
 	field, unknown := unknownField(err)
 	if unknown {
-		logger.Warn(
+		outcome := "logged"
+		if b.mode == ModeReject {
+			outcome = "rejected"
+		}
+
+		b.unknown.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+		logging.FromContext(ctx, b.logger).Warn(
 			"unknown json field",
 			zap.String("field", field),
 			zap.String("route", route),

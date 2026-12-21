@@ -56,3 +56,8 @@ ops:
       anchor: http-options
       marker: totp-http
       content: 'httpapi.WithRegistrar(totpHandler),'
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: totp-feature
+      content: '"totp",'

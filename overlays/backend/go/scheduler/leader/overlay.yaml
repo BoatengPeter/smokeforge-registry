@@ -50,3 +50,8 @@ ops:
   - env: {key: SCHEDULER_LEASE_TTL, example: 30s}
   - env: {key: SCHEDULER_LEASE_RENEW, example: 10s}
   - env: {key: SCHEDULER_LEASE_RETRY, example: 5s}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: scheduler:leader-feature
+      content: '"scheduler:leader",'

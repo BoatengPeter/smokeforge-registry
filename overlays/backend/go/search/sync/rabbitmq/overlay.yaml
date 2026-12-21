@@ -62,3 +62,8 @@ ops:
         if err := searchsync.Register(registry, searchIndexer); err != nil {
         	return fmt.Errorf("register search handlers: %w", err)
         }
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: search-sync:rabbitmq-feature
+      content: '"search-sync:rabbitmq",'

@@ -142,3 +142,8 @@ ops:
   - env: {key: RABBITMQ_PUBLISH_TIMEOUT, example: 5s}
   - env: {key: WORKER_CONCURRENCY, example: "4"}
   - env: {key: SCHEDULER_HEARTBEAT, example: "@every 1m"}
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: queue:rabbitmq-feature
+      content: '"queue:rabbitmq",'

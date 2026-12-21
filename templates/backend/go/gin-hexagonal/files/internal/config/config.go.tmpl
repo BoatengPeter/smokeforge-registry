@@ -260,8 +260,9 @@ func (c Config) Address() string {
 	return fmt.Sprintf(":%d", c.HTTPPort)
 }
 
-// Features lists the optional behaviours this configuration turns on. The
-// startup log line reports them; the list never holds setting values.
+// Features lists the optional behaviours this configuration turns on, then the
+// smokeforge features the project was generated with. The startup log line
+// reports them; the list never holds setting values.
 func (c Config) Features() []string {
 	features := []string{}
 
@@ -281,7 +282,13 @@ func (c Config) Features() []string {
 		features = append(features, "rate_limit")
 	}
 
-	return features
+	return append(features, generatedFeatures...)
+}
+
+// generatedFeatures names the smokeforge features this project was generated
+// with; each feature's overlay adds its own entry.
+var generatedFeatures = []string{
+	// smokeforge:anchor config-features
 }
 
 // IsProduction reports whether the service is running with production defaults.

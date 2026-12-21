@@ -145,6 +145,7 @@ for stack in "${stacks[@]}"; do
     --feature search-sync:rabbitmq \
     --feature pagination \
     --feature sync:library \
+    --feature observability \
     --feature backup:wal-g \
     --feature docker \
     --feature ci:github \
@@ -205,6 +206,28 @@ target="$TMP/go-gin-layered-db"
   --var module_path=example.com/verify/database \
   --var http_port=8080 \
   --no-input --no-git
+run_generated_checks "$target"
+
+echo "== observability-only overlay"
+target="$TMP/go-gin-hexagonal-observability"
+"$CLI_BIN" new "$target" \
+  --registry "$ROOT" \
+  --kind backend \
+  --stack go/gin-hexagonal \
+  --name "Verify observability only" \
+  --preset api-custom \
+  --feature observability \
+  --var module_path=example.com/verify/observability \
+  --var http_port=8080 \
+  --no-input --no-git
+if [[ ! -f "$target/docs/OBSERVABILITY.md" || ! -f "$target/internal/telemetry/telemetry.go" ]]; then
+  echo "  observability overlay files are missing" >&2
+  exit 1
+fi
+if ! grep -q '^OTEL_EXPORTER_OTLP_ENDPOINT=$' "$target/.env.example"; then
+  echo "  .env.example must leave OTEL_EXPORTER_OTLP_ENDPOINT empty (export off)" >&2
+  exit 1
+fi
 run_generated_checks "$target"
 
 echo "== cache-only overlay"
