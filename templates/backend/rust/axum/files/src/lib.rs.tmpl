@@ -7,6 +7,7 @@ pub mod health;
 pub mod json;
 pub mod ratelimit;
 pub mod request_id;
+pub mod request_log;
 pub mod response;
 pub mod state;
 pub mod telemetry;
@@ -149,6 +150,7 @@ pub fn app_with_features(
         features.login_routes,
     )?);
     let unknown_fields: UnknownFields = config.json_unknown_fields.parse()?;
+    let request_log = request_log::RequestLog::new(config)?;
 
     // Layers run bottom to top: the last one added sees the request first.
     let router = Router::new()
@@ -183,8 +185,24 @@ pub fn app_with_features(
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
-        ))
-        .layer(TraceLayer::new_for_http().make_span_with(request_id::RequestSpan))
+        ));
+    // Inside the request span, so the line carries request_id, and outside
+    // every other layer, so it sees the final status. LOG_REQUESTS=false
+    // leaves the request line to a proxy's access log.
+    let router = if config.log_requests {
+        router.layer(from_fn_with_state(request_log, request_log::log))
+    } else {
+        router
+    };
+    let router = router
+        // The request line replaces tower-http's own request events.
+        .layer(
+            TraceLayer::new_for_http()
+                .make_span_with(request_id::RequestSpan)
+                .on_request(())
+                .on_response(())
+                .on_failure(()),
+        )
         // Outermost, so every layer and the request span see the final ID.
         .layer(from_fn(request_id::assign));
 

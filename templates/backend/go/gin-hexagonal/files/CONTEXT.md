@@ -135,6 +135,25 @@ Rules:
   setting values) and one `server stopped` line.
 - Inside a request, log through `logging.FromContext(ctx, logger)` so the line
   carries `request_id`. Do not add `request_id` fields by hand.
+- `RequestLogger` writes one `http request` line per request with
+  `http.request.method`, `http.route` (the route pattern in the shared form:
+  Gin's `/api/v1/items/:id` is logged as `/api/v1/items/{id}`; never the raw
+  path), `http.response.status_code`,
+  `duration_ms`, `request_id`, and `client.address`. The level is info below
+  400, warn for 4xx, and error for 5xx. Successful `/healthz` and `/readyz`
+  requests are skipped; failing ones are logged. `LOG_REQUESTS=false` turns
+  the line off.
+- `client.address` is `c.ClientIP()`: forwarding headers count only when the
+  peer is listed in `TRUSTED_PROXIES`.
+- The logger redacts every line, in both formats: fields named `Authorization`,
+  `Cookie`, `Set-Cookie`, `X-Api-Key`, or `Proxy-Authorization` are dropped,
+  and `password`, `token`, `access_token`, `refresh_token`, `secret`, `otp`,
+  and `api_key` become `[REDACTED]`, in any case and at any depth (maps,
+  structs, and dotted keys such as `user.password`; `-` matches `_`). It is a
+  safety net: never log query strings, headers, or request and response
+  bodies.
+- A panic is logged once as `panic recovered` at error level with `panic`,
+  `stack`, `http.route`, and `request_id`; the client gets the RFC 9457 500.
 - Keep log messages stable and low-cardinality; attach IDs as fields.
 
 ## Database (when the Postgres overlay is present)

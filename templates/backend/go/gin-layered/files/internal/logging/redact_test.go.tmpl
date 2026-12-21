@@ -1,0 +1,91 @@
+package logging
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+const planted = "planted-credential-value"
+
+type credentials struct {
+	User     string `json:"user"`
+	Password string `json:"Password"`
+}
+
+func TestRedaction(t *testing.T) {
+	t.Parallel()
+
+	for _, env := range []string{"staging", "development"} {
+		t.Run(env, func(t *testing.T) {
+			t.Parallel()
+
+			var output bytes.Buffer
+
+			logger, err := build(config.Config{AppEnv: env, ServiceName: "orders", LogLevel: "debug"}, zapcore.AddSync(&output))
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+
+			logger.With(zap.String("Refresh_Token", planted)).Info(
+				"request",
+				zap.String("Authorization", "Bearer "+planted),
+				zap.String("x-api-key", planted),
+				zap.String("PassWord", planted),
+				zap.String("user.password", planted),
+				zap.Any("headers", http.Header{"Cookie": {planted}, "Set-Cookie": {planted}, "Accept": {"application/json"}}),
+				zap.Any("body", map[string]any{
+					"Profile": map[string]any{"OTP": planted, "items": []any{map[string]any{"API_KEY": planted}}},
+					"name":    "kept",
+				}),
+				zap.Any("login", credentials{User: "ada", Password: planted}),
+				zap.String("route", "/items"),
+			)
+
+			text := output.String()
+			if strings.Contains(text, planted) {
+				t.Fatalf("output contains the planted secret: %s", text)
+			}
+
+			for _, kept := range []string{"/items", "kept", "ada", "application/json", "[REDACTED]"} {
+				if !strings.Contains(text, kept) {
+					t.Errorf("output lacks %q: %s", kept, text)
+				}
+			}
+
+			for _, dropped := range []string{"Authorization", "x-api-key", "Cookie"} {
+				if strings.Contains(text, dropped) {
+					t.Errorf("output still names the %s header: %s", dropped, text)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactionKeepsJSONLines(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+
+	logger, err := build(config.Config{AppEnv: "staging", ServiceName: "orders", LogLevel: "info"}, zapcore.AddSync(&output))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	logger.Info("login", zap.String("token", planted), zap.Int("attempt", 2))
+
+	var line map[string]any
+	if err := json.Unmarshal(output.Bytes(), &line); err != nil {
+		t.Fatalf("want one JSON line, got %q: %v", output.String(), err)
+	}
+
+	if line["token"] != "[REDACTED]" || line["attempt"] != float64(2) || line["service"] != "orders" {
+		t.Fatalf("line = %v", line)
+	}
+}

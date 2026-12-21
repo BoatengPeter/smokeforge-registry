@@ -4,6 +4,12 @@
 // Every line is one JSON object on stdout with the shared log baseline fields
 // time (RFC 3339, UTC), level, msg, service, env, and version. Development
 // (APP_ENV=development) uses a readable console format instead.
+//
+// Both formats are redacted: fields named after credential headers
+// (Authorization, Cookie, Set-Cookie, X-Api-Key, Proxy-Authorization) are
+// dropped, and secret-looking keys (password, token, access_token,
+// refresh_token, secret, otp, api_key) are censored, in any case and at any
+// depth. Never log query strings or request and response bodies.
 package logging
 
 import (
@@ -48,7 +54,7 @@ func build(cfg config.Config, sink zapcore.WriteSyncer) (*zap.Logger, error) {
 
 	// Lines are never sampled: a dropped line would break a request's trail.
 	options = append(options, zap.AddCaller(), zap.AddStacktrace(stacktraceLevel))
-	core := zapcore.NewCore(encoder, sink, level)
+	core := redactingCore{Core: zapcore.NewCore(encoder, sink, level)}
 
 	return zap.New(core, options...).With(
 		zap.String("service", cfg.ServiceName),

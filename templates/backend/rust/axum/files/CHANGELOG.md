@@ -17,6 +17,15 @@ to the version and date, and start a new one.
 - One `server started` line (address and enabled features) and one
   `server stopped` line.
 - Every log line of a request carries `request_id`.
+- One `http request` line per request with `http.request.method`,
+  `http.route`, `http.response.status_code`, `duration_ms`, `request_id`, and
+  `client.address`; info below 400, warn for 4xx, error for 5xx. Successful
+  health and readiness probes are not logged. `LOG_REQUESTS=false` turns it
+  off.
+- Log redaction: credential headers are dropped and secret-looking keys are
+  censored at any depth, in any case, in JSON and console output.
+- Panics are logged at error level with the stack: `panic recovered` with
+  `request_id` inside a request, `panic` anywhere else.
 
 ### Changed
 
@@ -24,5 +33,15 @@ to the version and date, and start a new one.
   instead of being passed through.
 - An invalid `LOG_LEVEL` fails startup with a config error. `LOG_LEVEL` is a
   level (`debug`, `info`, `warn`, `error`), not a filter directive.
+- `tower-http`'s own request events (`started processing request`,
+  `finished processing request`, `response failed`) are gone; the request line
+  replaces them.
+- The development console format is the log baseline's own `key=value` format,
+  without colours, so it is redacted too.
+
+### Fixed
+
+- Events without a message, such as SQLx query events, use their target as
+  `msg` instead of `null`.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

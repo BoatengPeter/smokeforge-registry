@@ -100,6 +100,7 @@ Configuration is validated at startup and fails fast on invalid values.
 | `HTTP_PORT` | `{{.http_port}}` | HTTP listen port |
 | `PUBLIC_BASE_URL` | `http://localhost:{{.http_port}}` | Public origin used in links |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`; anything else fails startup |
+| `LOG_REQUESTS` | `true` | One `http request` line per request; `false` relies on a proxy's access log |
 | `APP_GIN_MODE` | `auto` | `auto`, `debug`, `release`, or `test`; `GIN_MODE` is owned by Gin |
 | `API_DOCS_ENABLED` | `auto` | Docs on in development, off in production |
 | `REQUEST_TIMEOUT` | `15s` | Time budget of an ordinary request |

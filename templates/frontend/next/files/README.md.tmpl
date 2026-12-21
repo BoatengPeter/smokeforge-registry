@@ -111,6 +111,8 @@ The smokeforge generator writes `.env` from `.env.example`. Never commit
 | `APP_ENV` | no | Logs | `development`, `staging`, or `production`; defaults from `NODE_ENV`. `development` prints readable lines, the others JSON lines. |
 | `LOG_LEVEL` | no | Pino | `debug`, `info`, `warn`, or `error` (`silent` for tests). Anything else stops the server at startup. |
 | `SERVICE_NAME` | no | Logs | `service` field on every log line; defaults to the `package.json` name. |
+| `LOG_REQUESTS` | no | Logs | `true` (default) writes one `http request` line per `withApi` request; `false` relies on a proxy's access log. |
+| `TRUSTED_PROXIES` | no | Logs | Comma-separated IPs or CIDRs of proxies whose `X-Forwarded-For` sets `client.address`. Never `0.0.0.0/0`. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | analytics overlay | PostHog | Public project key. Analytics remains disabled when unset. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | no | PostHog | Defaults to US cloud; set an EU or self-hosted host if needed. |
 | `PORT` | no | Node/Docker runtime | Docker sets `3000`; override only when required. |
@@ -126,8 +128,11 @@ overlays are selected. Analytics must not capture until the user opts in.
 - Success: `{ "data": ... }`
 - Error: `{ "error": { "code", "message", "fields"? } }`
 - Throw `AppError` from `@/lib/api/app-error` and wrap handlers with
-  `withApi` from `@/lib/api/handler`. The helper maps thrown errors to the
-  single response shape and logs unexpected failures with Pino.
+  `withApi(route, handler)` from `@/lib/api/handler`, where `route` is the
+  handler's folder pattern (`"/api/v1/items/[id]"`, checked by
+  `src/app/api/routes.test.ts`) and is logged as `/api/v1/items/{id}`. The helper maps thrown errors to
+  the single response shape, logs unexpected failures with their stack, and
+  writes the request line.
 - Validate input with Zod (`parseJson`) and authorize inside every protected
   route handler.
 - Keep secrets server-side; never expose them through `NEXT_PUBLIC_*`.
@@ -167,8 +172,21 @@ baseline shared with the Go and Rust backends:
   characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`), replaces anything else
   with a UUIDv7, and echoes it in the response. Every line logged inside a
   `withApi` Route Handler carries it as `request_id`.
+- Each `withApi` request writes one `http request` line with the method, the
+  route pattern (never the raw path or query string), the status, the
+  duration, `request_id`, and `client.address`. The level is info below 400,
+  warn for 4xx, and error for 5xx; successful probes (`{ probe: true }`) are
+  skipped, and `LOG_REQUESTS=false` turns the line off. Page renders are not
+  logged.
+- `client.address` follows `X-Forwarded-For` only when the connection comes
+  from an address in `TRUSTED_PROXIES`.
+- Keys such as `password`, `token`, `secret`, `otp`, and `api_key` are
+  censored at any depth, and credential headers (`Authorization`, `Cookie`,
+  `Set-Cookie`, `X-Api-Key`, `Proxy-Authorization`) are dropped.
+- An unexpected error is logged as `panic recovered` with its stack and
+  `request_id`; the client gets the generic `internal_error`.
 
-Do not log secrets or production OTPs.
+Do not log secrets, production OTPs, query strings, or request bodies.
 
 ## Deployment
 

@@ -20,7 +20,15 @@ before changing code.
 - `src/telemetry.rs` writes one JSON object per line on stdout with `time`
   (RFC 3339, UTC), `level`, `msg`, `service`, `env`, and `version`, plus the
   event's fields and the fields of every span it happens in.
-  `APP_ENV=development` prints the compact console format instead.
+  `APP_ENV=development` prints `HH:MM:SS.mmm LEVEL msg key=value` lines
+  instead, from the same layer.
+- Both formats are redacted: fields named `authorization`, `cookie`,
+  `set-cookie`, `x-api-key`, or `proxy-authorization` are dropped, and
+  `password`, `token`, `access_token`, `refresh_token`, `secret`, `otp`, and
+  `api_key` become `[REDACTED]`, in any case and at any depth (dotted names
+  such as `user.password` match on their last segment; `-` matches `_`). It is
+  a safety net: never log query strings, headers, or request and response
+  bodies.
 - `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
   stops startup with a config error.
 - `main.rs` writes one `server started` line (`address`, `features`, never
@@ -30,6 +38,18 @@ before changing code.
   with a UUIDv7. It is echoed in the response and recorded on the request span,
   so every `tracing` event of the request carries `request_id`. Do not add
   `request_id` fields by hand; log inside the request's future.
+- `src/request_log.rs` writes one `http request` event per request, inside the
+  request span, with `http.request.method`, `http.route` (the Axum pattern,
+  such as `/api/v1/items/{id}`, never the raw path),
+  `http.response.status_code`, `duration_ms`, and `client.address`. The level
+  is info below 400, warn for 4xx, and error for 5xx. Successful `/healthz`
+  and `/readyz` requests are skipped; failing ones are logged.
+  `LOG_REQUESTS=false` removes the layer. `client.address` honours forwarding
+  headers only from `TRUSTED_PROXIES`, like the rate limiter.
+- `telemetry::log_panics` (installed by `telemetry::init`) logs every panic at
+  error level with `panic`, `location`, and `stack`. Inside a request it is
+  `panic recovered` and carries `request_id`, and `CatchPanicLayer` answers
+  with the RFC 9457 500; anywhere else it is `panic`.
 - Use parameterized SQL only; never concatenate user input into queries.
 - Return RFC 9457 `application/problem+json` errors through `AppError` and
   `src/response.rs`. Never hand-build an error JSON body.

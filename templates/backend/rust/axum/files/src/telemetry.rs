@@ -3,11 +3,16 @@
 //! the event and of every span it happens in. The request span carries
 //! `request_id`, so every line written during a request carries it too.
 //! `APP_ENV=development` uses a readable console format instead.
+//!
+//! Both formats are redacted: fields named after credential headers
+//! (`authorization`, `cookie`, `set-cookie`, `x-api-key`,
+//! `proxy-authorization`) are dropped, and secret-looking keys (`password`,
+//! `token`, `access_token`, `refresh_token`, `secret`, `otp`, `api_key`) are
+//! censored, in any case and at any depth. A dotted key such as
+//! `user.password` matches on its last segment, and `-` matches `_`. Never log query strings or
+//! request and response bodies.
 
-use std::{
-    fmt,
-    io::{IsTerminal, Write},
-};
+use std::{backtrace::Backtrace, fmt, io::Write};
 
 use serde_json::{Map, Value};
 use tracing::{
@@ -32,44 +37,137 @@ use crate::config::Config;
 /// Release version reported on every line.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Installs the process-wide subscriber for `config`.
+/// Replaces the value of a secret-looking field.
+pub const CENSORED: &str = "[REDACTED]";
+
+/// Credential headers: a field with one of these names is left out.
+const DROPPED: [&str; 5] = [
+    "authorization",
+    "cookie",
+    "set_cookie",
+    "x_api_key",
+    "proxy_authorization",
+];
+
+/// Secret-looking keys: the key stays, the value becomes [`CENSORED`].
+const SECRETS: [&str; 7] = [
+    "password",
+    "token",
+    "access_token",
+    "refresh_token",
+    "secret",
+    "otp",
+    "api_key",
+];
+
+/// Installs the process-wide subscriber for `config` and logs panics.
 pub fn init(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
     let filter = EnvFilter::try_new(config.log_level.to_ascii_lowercase())?;
 
-    if config.app_env == "development" {
-        tracing_subscriber::registry()
-            .with(filter)
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .compact()
-                    .with_ansi(std::io::stdout().is_terminal()),
-            )
-            .try_init()?;
-    } else {
-        tracing_subscriber::registry()
-            .with(filter)
-            .with(JsonLines::new(config, std::io::stdout))
-            .try_init()?;
-    }
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(JsonLines::new(config, std::io::stdout))
+        .try_init()?;
+    log_panics();
 
     Ok(())
 }
 
-/// Writes each event as one JSON line in the shared log baseline format.
+/// Replaces the panic hook so every panic is logged at error level with its
+/// message, location, and stack. A panic inside a request happens inside the
+/// request span, so the line is `panic recovered` and carries `request_id`;
+/// `CatchPanicLayer` then answers with the standard error contract. Any other
+/// panic is logged as `panic`.
+pub fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let panic = payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic".to_owned());
+        let location = info.location().map(ToString::to_string);
+        let stack = Backtrace::force_capture();
+
+        if tracing::Span::current().is_none() {
+            tracing::error!(panic, location = location.as_deref(), stack = %stack, "panic");
+        } else {
+            tracing::error!(
+                panic,
+                location = location.as_deref(),
+                stack = %stack,
+                "panic recovered"
+            );
+        }
+    }));
+}
+
+/// Redacts `value` in place: credential headers are removed and secret
+/// values replaced with [`CENSORED`], at every depth.
+pub fn redact(value: &mut Value) {
+    match value {
+        Value::Object(map) => redact_map(map),
+        Value::Array(items) => items.iter_mut().for_each(redact),
+        _ => {}
+    }
+}
+
+fn redact_map(map: &mut Map<String, Value>) {
+    map.retain(|key, _| !DROPPED.contains(&last_segment(key).as_str()));
+
+    for (key, value) in map.iter_mut() {
+        if SECRETS.contains(&last_segment(key).as_str()) {
+            *value = CENSORED.into();
+        } else {
+            redact(value);
+        }
+    }
+}
+
+/// The part of `key` that is matched: its last dotted segment, lowercase,
+/// with `-` read as `_`.
+fn last_segment(key: &str) -> String {
+    key.rsplit('.')
+        .next()
+        .unwrap_or(key)
+        .to_ascii_lowercase()
+        .replace('-', "_")
+}
+
+/// How [`JsonLines`] writes a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Format {
+    Json,
+    /// `HH:MM:SS.mmm LEVEL msg key=value ...`, for `APP_ENV=development`.
+    Console,
+}
+
+/// Writes each event as one redacted line in the shared log baseline format.
 pub struct JsonLines<W> {
     base: Map<String, Value>,
+    format: Format,
     writer: W,
 }
 
 impl<W> JsonLines<W> {
     /// Builds the layer; `writer` receives one complete line per event.
+    /// `APP_ENV=development` selects the console format.
     pub fn new(config: &Config, writer: W) -> Self {
         let mut base = Map::new();
         base.insert("service".to_owned(), config.service_name.clone().into());
         base.insert("env".to_owned(), config.app_env.clone().into());
         base.insert("version".to_owned(), VERSION.into());
+        let format = if config.app_env == "development" {
+            Format::Console
+        } else {
+            Format::Json
+        };
 
-        Self { base, writer }
+        Self {
+            base,
+            format,
+            writer,
+        }
     }
 }
 
@@ -144,8 +242,14 @@ where
 
         let mut fields = Fields::default();
         event.record(&mut fields);
-        let message = fields.0.remove("message").unwrap_or_default();
+        // Some libraries log fields without a message; their target says
+        // where the line came from.
+        let message = fields
+            .0
+            .remove("message")
+            .unwrap_or_else(|| event.metadata().target().into());
         line.extend(fields.0);
+        redact_map(&mut line);
 
         let mut time = String::new();
         if SystemTime.format_time(&mut Writer::new(&mut time)).is_err() {
@@ -167,13 +271,45 @@ where
         line.insert("target".to_owned(), event.metadata().target().into());
         line.extend(self.base.clone());
 
-        let Ok(mut bytes) = serde_json::to_vec(&line) else {
-            return;
+        let mut bytes = match self.format {
+            Format::Json => match serde_json::to_vec(&line) {
+                Ok(bytes) => bytes,
+                Err(_) => return,
+            },
+            Format::Console => console_line(&line).into_bytes(),
         };
         bytes.push(b'\n');
         // A failed write cannot be logged; dropping the line is the only option.
         let _ = self.writer.make_writer().write_all(&bytes);
     }
+}
+
+/// Fields the console format shows in its prefix or leaves out.
+const CONSOLE_PREFIX: [&str; 6] = ["time", "level", "msg", "service", "env", "version"];
+
+fn console_line(line: &Map<String, Value>) -> String {
+    let text = |key: &str| match line.get(key) {
+        Some(Value::String(value)) => value.clone(),
+        Some(value) => value.to_string(),
+        None => String::new(),
+    };
+    let time = text("time");
+    let clock = time.get(11..23).unwrap_or(&time);
+    let mut output = format!(
+        "{clock} {:<5} {}",
+        text("level").to_ascii_uppercase(),
+        text("msg")
+    );
+
+    for key in line.keys() {
+        if CONSOLE_PREFIX.contains(&key.as_str()) {
+            continue;
+        }
+
+        output.push_str(&format!(" {key}={}", text(key)));
+    }
+
+    output
 }
 
 #[cfg(test)]
@@ -203,10 +339,10 @@ mod tests {
         }
     }
 
-    fn lines(write: impl FnOnce()) -> Vec<Value> {
+    fn output(app_env: &str, write: impl FnOnce()) -> String {
         let buffer = Buffer::default();
         let config = Config {
-            app_env: "staging".to_owned(),
+            app_env: app_env.to_owned(),
             service_name: "orders".to_owned(),
             ..Config::default()
         };
@@ -215,11 +351,29 @@ mod tests {
         tracing::subscriber::with_default(subscriber, write);
 
         let output = buffer.0.lock().expect("buffer lock").clone();
-        String::from_utf8(output)
-            .expect("utf-8 output")
+        String::from_utf8(output).expect("utf-8 output")
+    }
+
+    fn lines(write: impl FnOnce()) -> Vec<Value> {
+        output("staging", write)
             .lines()
             .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
             .collect()
+    }
+
+    const PLANTED: &str = "planted-credential-value";
+
+    fn log_secrets() {
+        let span = tracing::error_span!("request", Refresh_Token = PLANTED);
+        let _entered = span.enter();
+        tracing::info!(
+            authorization = PLANTED,
+            x_api_key = PLANTED,
+            PassWord = PLANTED,
+            user.token = PLANTED,
+            route = "/items",
+            "login"
+        );
     }
 
     #[test]
@@ -247,6 +401,70 @@ mod tests {
         });
 
         assert_eq!(lines[0]["request_id"], "client-id");
+    }
+
+    #[test]
+    fn secret_fields_are_censored_and_credential_headers_dropped() {
+        let lines = lines(log_secrets);
+
+        let line = &lines[0];
+        assert_eq!(line["PassWord"], CENSORED);
+        assert_eq!(line["user.token"], CENSORED);
+        assert_eq!(line["Refresh_Token"], CENSORED);
+        assert_eq!(line["route"], "/items");
+        assert!(line.get("authorization").is_none(), "{line}");
+        assert!(!line.to_string().contains(PLANTED), "{line}");
+    }
+
+    #[test]
+    fn nested_json_values_are_redacted() {
+        let mut value = serde_json::json!({
+            "Profile": {"OTP": PLANTED, "items": [{"API_KEY": PLANTED}], "name": "kept"},
+            "Set-Cookie": PLANTED,
+        });
+        redact(&mut value);
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "Profile": {"OTP": CENSORED, "items": [{"API_KEY": CENSORED}], "name": "kept"},
+            })
+        );
+    }
+
+    #[test]
+    fn development_console_lines_are_redacted() {
+        let output = output("development", log_secrets);
+
+        assert!(output.contains("login"), "{output}");
+        assert!(
+            serde_json::from_str::<Value>(output.trim()).is_err(),
+            "{output}"
+        );
+        assert!(!output.contains(PLANTED), "{output}");
+    }
+
+    #[test]
+    fn panics_outside_a_request_are_logged_as_panic() {
+        log_panics();
+        let lines = lines(|| {
+            let _ = std::panic::catch_unwind(|| panic!("outside"));
+        });
+
+        let line = lines
+            .iter()
+            .find(|line| line["panic"] == "outside")
+            .expect("a panic line");
+        assert_eq!(line["msg"], "panic");
+        assert_eq!(line["level"], "error");
+        assert!(line["stack"].is_string(), "{line}");
+    }
+
+    #[test]
+    fn events_without_a_message_use_their_target() {
+        let lines = lines(|| tracing::debug!(target: "sqlx::query", rows = 1));
+
+        assert_eq!(lines[0]["msg"], "sqlx::query");
     }
 
     #[test]

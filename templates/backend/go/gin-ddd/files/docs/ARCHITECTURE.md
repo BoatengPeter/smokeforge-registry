@@ -26,7 +26,7 @@ flowchart LR
 | `internal/ping/domain` | Pure ping domain value. |
 | `internal/ping/application` | Ping use case handler. |
 | `internal/config` | Typed environment configuration and validation. |
-| `internal/logging` | Zap configuration (log baseline) and the request logger in the context. |
+| `internal/logging` | Zap configuration (log baseline), redaction, and the request logger in the context. |
 | `internal/server` | HTTP and pprof listeners, graceful shutdown. |
 | `internal/version` | Build metadata. |
 
@@ -93,9 +93,12 @@ RequestID
 - `RequestID` keeps a valid incoming `X-Request-ID` or creates a UUIDv7, sets
   the response header, and stores a logger carrying `request_id` in the
   request context (`logging.FromContext`).
-- `RequestLogger` emits one structured line per request with the request ID.
-- `Recovery` uses `gin.CustomRecovery`, logs the panic and stack, and returns an
-  RFC 9457 500 response.
+- `RequestLogger` (skipped when `LOG_REQUESTS=false`) emits one `http request`
+  line per request with the route pattern, status, duration, request ID, and
+  client address; its level follows the status, and successful probes are
+  skipped.
+- `Recovery` uses `gin.CustomRecovery`, logs the panic, its stack, and the route
+  pattern, and returns an RFC 9457 500 response.
 - `SecurityHeaders` sets defensive browser headers; HSTS is added in production.
 - `CORS` handles preflight and actual cross-origin requests before body or rate
   limiting so browser clients can read those errors.

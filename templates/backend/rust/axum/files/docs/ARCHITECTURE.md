@@ -17,6 +17,7 @@ modules instead of a shared technical-layer directory.
 | `src/state.rs` | Cheaply cloneable `AppState` and the readiness trait. |
 | `src/telemetry.rs` | Log baseline: JSON lines on stdout with shared field names; console format in development. |
 | `src/request_id.rs` | Keeps a valid incoming `X-Request-ID` or creates a UUIDv7, and opens the request span that carries `request_id`. |
+| `src/request_log.rs` | Writes one `http request` line per request with the route pattern, status, duration, and client address; level follows the status, successful probes are skipped, and `LOG_REQUESTS=false` removes it. |
 | `src/health/` | Liveness and readiness routes. |
 | `tests/` | HTTP integration tests and shared test helpers. |
 

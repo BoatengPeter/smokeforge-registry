@@ -18,10 +18,26 @@ to the version and date, and start a new one.
   `server stopped` line.
 - `X-Request-ID` on every response: a valid incoming ID is kept, anything else
   becomes a UUIDv7. Lines logged inside `withApi` carry `request_id`.
+- One `http request` line per `withApi` request with `http.request.method`,
+  `http.route`, `http.response.status_code`, `duration_ms`, `request_id`, and
+  `client.address`; info below 400, warn for 4xx, error for 5xx. Successful
+  probes are not logged. `LOG_REQUESTS=false` turns it off, and
+  `TRUSTED_PROXIES` decides when `X-Forwarded-For` sets `client.address`.
+- Unexpected Route Handler errors are logged as `panic recovered` with their
+  stack and `request_id`.
 
 ### Changed
 
 - An invalid `LOG_LEVEL` or `APP_ENV` stops the server at startup.
   `LOG_LEVEL` accepts `debug`, `info`, `warn`, `error`, and `silent`.
+- `withApi` takes the route pattern first: `withApi("/api/health", handler)`.
+  A test fails when it does not match the Route Handler's folder.
+- The `started processing request` debug line is gone; the request line
+  replaces it.
+
+### Security
+
+- Log redaction now works at any depth and in any case, and covers child
+  logger bindings. Pino's own `redact` matched only a few top-level keys.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

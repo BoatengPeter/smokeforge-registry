@@ -60,7 +60,30 @@ scenario set: Next.js does not answer the API error-contract scenarios.
 - a valid `X-Request-ID` (including 128 characters) is kept, and a 129-character,
   malformed, or missing one is replaced by a UUIDv7, in the response and on
   every line logged during the request;
-- no value of a secret-looking environment variable appears in stdout.
+- one `http request` line per request with `http.request.method`,
+  `http.route`, `http.response.status_code`, `duration_ms`, `request_id`, and
+  `client.address`;
+- `http.route` holds the pattern of a parameterised route in the `{name}` form
+  all three stacks share (`/api/v1/library/{id}`), and the raw path appears on
+  no line;
+- levels follow the status (info, warn for 4xx, error for 5xx); successful
+  probes write no request line, and a failing probe is logged at error (Go and
+  Rust: `/readyz` while their database refuses connections; Next.js: a probe
+  route that answers 503);
+- a panicking route logs `panic recovered` at error level with `stack` and the
+  request ID, and the client receives the error contract (RFC 9457 for Go and
+  Rust, the `{"error": {"code"}}` envelope for Next.js) without the stack;
+- `LOG_REQUESTS=false` writes no request line;
+- `X-Forwarded-For` sets `client.address` only when the peer is in
+  `TRUSTED_PROXIES`;
+- no value of a secret-looking environment variable appears in stdout, nor a
+  secret planted in the `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
+  and `Proxy-Authorization` headers, the query string, and nested,
+  mixed-case body keys.
+
+The script adds test-only routes to its generated copies, never to the
+templates: a route that panics in each stack, and for Next.js a cheap route,
+a parameterised route, and a failing probe.
 
 It prints a summary that must be identical for all three stacks, and the script
 diffs them. Next.js prints its own startup banner, so only its target allows
