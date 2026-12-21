@@ -102,6 +102,12 @@ def decode_spans(body):
                         "kind": one(span, 6, 0),
                         "attributes": attributes(span, 9),
                         "status": one(status, 3, 0),
+                        "status_message": text(status, 2),
+                        "events": len(span.get(11, [])),
+                        "links": [
+                            {"trace_id": one(link, 1, b"").hex(), "span_id": one(link, 2, b"").hex()}
+                            for link in map(fields, span.get(13, []))
+                        ],
                     }
                 )
     return spans

@@ -143,6 +143,30 @@ Next.js has these further exceptions, which `comparable` in the script leaves ou
   server span is found by walking up to the incoming `traceparent`, and the
   spans it emits are also checked for query strings.
 
+`verify-telemetry.sh` then checks the **dependency spans** of a generated Go project (Rust will join
+with #40). These scenarios need `docker` and `curl`. Each one starts only the
+containers it uses, on random ports of 127.0.0.1, and removes them when it ends:
+
+- **data** (PostgreSQL, MinIO; `database:postgres`, `auth:jwt`, `media`): an
+  account's `INSERT` is a client span under the request, with placeholders in
+  the query text and the planted email and password nowhere in the trace; a
+  duplicate one carries its SQLSTATE; `db.client.operation.duration` and the
+  `db.client.connection.*` pool metrics arrive; the Google code exchange, which a
+  local proxy refuses, is a failed client span without the code; checking and
+  deleting an uploaded object are client spans without the object key.
+- **jobs** (RabbitMQ, Redis; `queue:rabbitmq`, `cache:redis`,
+  `scheduler:leader`): the rate limiter's Redis call is a client span; a
+  scheduler run is a root span, its publish a child, and the worker's span a new
+  trace that links to the publish and appears on the job's log line.
+- **search** (Meilisearch; `search:meilisearch`): a search is a client span
+  without the search term.
+
+Each scenario also checks that nothing outside a request makes a client span. Its
+summary is keyed by dependency and holds no addresses, so a second stack can be
+diffed against it. `TELEMETRY_SCENARIOS` picks from `contract` (everything above
+that needs no container), `data`, `jobs`, and `search`; the default is all four,
+and `TELEMETRY_SCENARIOS=contract` runs without docker.
+
 `verify-propagation.sh` checks **trace propagation in a workspace**. It generates
 a web app and a Go API with `observability`, adds two test-only web routes (with
 and without `withApi`) that fetch the API and then a third party, and checks with

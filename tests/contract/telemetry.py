@@ -8,7 +8,9 @@ Usage: telemetry.py [OPTIONS] MODE PORT -- COMMAND...
 MODE is one of:
   exporting    the app has the observability feature;
   absent       it does not: it must behave as before and export nothing;
-  store-errors it has the feature and its rate-limit store is unreachable.
+  store-errors it has the feature and its rate-limit store is unreachable;
+  dependencies it has the feature and the dependencies named by --dependency
+               are running: each one must produce its client spans.
 
 COMMAND starts the app. It must read its listen port from HTTP_PORT or PORT,
 which are both set to PORT, and its OTLP endpoint from
@@ -38,6 +40,11 @@ Options:
                      starts, pass its address as REDIS_URL, and take it down
                      once the app is ready. For apps that choose their
                      rate-limit store at startup.
+  --dependency NAME  dependencies only: postgres, http, storage, redis, jobs, or
+                     search; repeat it for each one. The app's own environment
+                     variables point at them.
+  --worker COMMAND, --scheduler COMMAND
+                     jobs only: the worker and scheduler processes.
 
 The receiver (otlp.py) listens on 127.0.0.1, so the run is hermetic.
 """
@@ -52,16 +59,21 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 
-from otlp import Receiver
+from otlp import WAIT, Receiver
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 PARENT_SPAN_ID = "00f067aa0ba902b7"
 TRACEPARENT = f"00-{TRACE_ID}-{PARENT_SPAN_ID}-01"
-SPAN_KIND_SERVER = 2
+SPAN_KIND_INTERNAL, SPAN_KIND_SERVER, SPAN_KIND_CLIENT, SPAN_KIND_PRODUCER, SPAN_KIND_CONSUMER = 1, 2, 3, 4, 5
 # Semantic-convention advisory buckets of http.server.request.duration.
 DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
+# Semantic-convention advisory buckets of db.client.operation.duration.
+DB_DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]
 SPAN_STATUS_ERROR = 2
 # Export fast so a run takes seconds; the shipped default is one minute.
 FAST_EXPORT = {"OTEL_METRIC_EXPORT_INTERVAL": "300", "OTEL_BSP_SCHEDULE_DELAY": "100"}
@@ -79,7 +91,11 @@ parser.add_argument("--probe", action="append", default=[], dest="probes")
 parser.add_argument("--framework", action="store_true")
 parser.add_argument("--no-hardening", action="store_true")
 parser.add_argument("--redis-outage", action="store_true")
-parser.add_argument("mode", choices=["exporting", "absent", "store-errors"])
+parser.add_argument("--dependency", action="append", default=[], dest="dependencies",
+                    choices=["postgres", "http", "storage", "redis", "jobs", "search"])
+parser.add_argument("--worker")
+parser.add_argument("--scheduler")
+parser.add_argument("mode", choices=["exporting", "absent", "store-errors", "dependencies"])
 parser.add_argument("port", type=int)
 options = parser.parse_args(sys.argv[1:split])
 PORT = options.port
@@ -147,10 +163,10 @@ class RedisStandIn:
 class App:
     """A running app whose stdout lines are kept as parsed JSON objects."""
 
-    def __init__(self, **env):
+    def __init__(self, command=None, **env):
         settings = {**os.environ, "HTTP_PORT": str(PORT), "PORT": str(PORT), "APP_ENV": "staging", **env}
         self.process = subprocess.Popen(
-            COMMAND, env=settings, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+            command or COMMAND, env=settings, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
         )
         self.lines = []
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -620,8 +636,404 @@ def store_errors():
     return result
 
 
+# --- Dependencies ------------------------------------------------------------
+#
+# Every value planted below is unique to the run, so a span or metric holding
+# one leaked it.
+
+
+def exchange(method, url, headers=None, body=None):
+    """One request of the harness itself: (status, headers, body)."""
+    request = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    try:
+        with NO_REDIRECT.open(request, timeout=30) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+NO_REDIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+
+def api(method, path, body=None, headers=None):
+    """A traced API request: (status, headers, decoded body, trace ID)."""
+    trace_id = uuid.uuid4().hex
+    settings = {"traceparent": f"00-{trace_id}-{PARENT_SPAN_ID}-01", **(headers or {})}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        settings["Content-Type"] = "application/json"
+    status, received, raw = exchange(method, f"http://127.0.0.1:{PORT}{path}", settings, data)
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        decoded = {}
+    return status, received, decoded, trace_id
+
+
+def described(span, server=None, planted=()):
+    """What every stack must agree on about one dependency span."""
+    result = {
+        "name": span["name"],
+        "kind": span["kind"],
+        "attributes": sorted(span["attributes"]),
+        "error": span["status"] == SPAN_STATUS_ERROR,
+        "events": span["events"],
+        "leaks": leaks([span], planted),
+    }
+    if server:
+        result["child of the server span"] = (
+            span["trace_id"] == server["trace_id"] and span["parent_span_id"] == server["span_id"]
+        )
+    return result
+
+
+def leaks(spans, planted):
+    """How many planted values appear anywhere in the spans."""
+    recorded = json.dumps([[s["name"], s["attributes"], s["status_message"]] for s in spans])
+    return sum(value in recorded for value in planted)
+
+
+def dependency_span(trace_id, wanted):
+    """The server span of a trace and its first CLIENT span with the wanted attributes."""
+
+    def find(spans, _):
+        trace = [span for span in spans if span["trace_id"] == trace_id]
+        server = next((span for span in trace if span["kind"] == SPAN_KIND_SERVER), None)
+        client = next(
+            (span for span in trace if span["kind"] == SPAN_KIND_CLIENT and wanted.items() <= span["attributes"].items()),
+            None,
+        )
+        return (server, client) if server and client else None
+
+    return receiver.wait(find)
+
+
+def missing(name, trace_id, status):
+    trace = [span for span in receiver.snapshot()[0] if span["trace_id"] == trace_id]
+    problems.append(f"{name}: no client span in the request's trace: status {status}, spans {trace}")
+    return {"client span": False}
+
+
+def verdict(name, result, wanted):
+    if result != wanted:
+        problems.append(f"{name}: {json.dumps(result)}, want {json.dumps(wanted)}")
+    return result
+
+
+def client(name, attributes, error=False):
+    """The description every healthy client span in a request must have."""
+    return {
+        "name": name, "kind": SPAN_KIND_CLIENT, "attributes": sorted(attributes), "error": error,
+        "events": 0, "leaks": 0, "child of the server span": True,
+    }
+
+
+DB_ATTRIBUTES = ["db.namespace", "db.operation.name", "db.system.name", "server.address", "server.port"]
+
+
+def account(email=None):
+    email = email or f"planted-{uuid.uuid4().hex}@example.com"
+    password = f"Planted-{uuid.uuid4().hex}!"
+    status, _, _, trace_id = api("POST", "/api/v1/auth/register", {"email": email, "password": password})
+    return email, password, status, trace_id
+
+
+def postgres(_app):
+    """Statements are client spans with placeholders, never values; a rejected
+    one carries its SQLSTATE; the pool is measured."""
+    email, password, status, trace_id = account()
+    planted = (email, password)
+    insert = {"db.system.name": "postgresql", "db.operation.name": "INSERT"}
+    found = dependency_span(trace_id, insert)
+    if status != 201 or not found:
+        return missing("postgres", trace_id, status)
+    server, span = found
+    result = {"span": described(span, server, planted)}
+    result["query text has placeholders"] = "$1" in str(span["attributes"].get("db.query.text"))
+    trace = [s for s in receiver.snapshot()[0] if s["trace_id"] == trace_id]
+    result["values anywhere in the trace"] = leaks(trace, planted)
+
+    # The same address again: PostgreSQL answers unique_violation.
+    _, _, status, trace_id = account(email)
+    found = dependency_span(trace_id, {**insert, "error.type": "23505"})
+    if not found:
+        return missing("postgres unique violation", trace_id, status)
+    result["rejected statement"] = described(found[1], found[0], planted)
+
+    entry = receiver.wait(lambda _, metrics: db_duration(metrics, insert))
+    pool = receiver.wait(lambda _, metrics: pool_metrics(metrics))
+    result["db.client.operation.duration"] = entry
+    result["pool"] = pool
+    return verdict("postgres", result, {
+        "span": client("INSERT", [*DB_ATTRIBUTES, "db.query.text"]),
+        "query text has placeholders": True,
+        "values anywhere in the trace": 0,
+        "rejected statement": client(
+            "INSERT", [*DB_ATTRIBUTES, "db.query.text", "db.response.status_code", "error.type"], error=True),
+        "db.client.operation.duration": {
+            "type": "histogram", "unit": "s", "advisory buckets": True, "attributes": sorted(DB_ATTRIBUTES)},
+        "pool": {
+            "db.client.connection.count": {
+                "type": "updowncounter", "unit": "{connection}", "states": ["idle", "used"],
+                "attributes": ["db.client.connection.pool.name", "db.client.connection.state"]},
+            "db.client.connection.limit": {
+                "type": "updowncounter", "unit": "{connection}", "value": 7,
+                "attributes": ["db.client.connection.pool.name"]},
+        },
+    })
+
+
+def db_duration(metrics, wanted):
+    entry = metric(metrics, "db.client.operation.duration")
+    for point in entry["points"] if entry else []:
+        if wanted.items() <= point["attributes"].items() and "error.type" not in point["attributes"]:
+            return {
+                "type": entry["type"], "unit": entry["unit"],
+                "advisory buckets": point["bounds"] == DB_DURATION_BUCKETS,
+                "attributes": sorted(point["attributes"]),
+            }
+    return None
+
+
+def pool_metrics(metrics):
+    count, limit = metric(metrics, "db.client.connection.count"), metric(metrics, "db.client.connection.limit")
+    if not count or not limit:
+        return None
+    return {
+        "db.client.connection.count": {
+            "type": count["type"], "unit": count["unit"],
+            "states": sorted(str(p["attributes"].get("db.client.connection.state")) for p in count["points"]),
+            "attributes": sorted({key for p in count["points"] for key in p["attributes"]}),
+        },
+        "db.client.connection.limit": {
+            "type": limit["type"], "unit": limit["unit"], "value": limit["points"][0]["value"],
+            "attributes": sorted(limit["points"][0]["attributes"]),
+        },
+    }
+
+
+class RefusingProxy:
+    """An HTTPS proxy that answers every CONNECT with 502, so a request to a
+    real provider stays on this machine and fails."""
+
+    def __init__(self):
+        self.targets = []
+        proxy = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                proxy.targets.append(self.path)
+                self.send_error(502)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def outgoing_http(_app):
+    """The Google OAuth code exchange is a client span without the code. The
+    proxy refuses it, so it is also the failure case."""
+    status, headers, _, _ = api("GET", "/api/v1/auth/oauth/google")
+    location = urllib.parse.urlsplit(headers.get("Location", ""))
+    state = urllib.parse.parse_qs(location.query).get("state", [""])[0]
+    cookies = "; ".join(value.split(";")[0] for value in headers.get_all("Set-Cookie", []))
+    code = f"planted-{uuid.uuid4().hex}"
+    query = urllib.parse.urlencode({"state": state, "code": code})
+    status, _, _, trace_id = api("GET", f"/api/v1/auth/oauth/google/callback?{query}", headers={"Cookie": cookies})
+    found = dependency_span(trace_id, {"server.address": "oauth2.googleapis.com"})
+    if not found or not proxy.targets:
+        return missing(f"outgoing http (proxy saw {proxy.targets})", trace_id, status)
+    server, span = found
+    result = {"span": described(span, server, (code, state)), "url.full": span["attributes"].get("url.full")}
+    return verdict("outgoing http", result, {
+        "span": client(
+            "POST", ["error.type", "http.request.method", "server.address", "server.port", "url.full"], error=True),
+        "url.full": "https://oauth2.googleapis.com/token",
+    })
+
+
+def storage(_app):
+    """Checking and deleting an uploaded object are client spans without the
+    object key, which holds the owner's ID."""
+    email, password, _, _ = account()
+    _, _, tokens, _ = api("POST", "/api/v1/auth/login", {"email": email, "password": password})
+    bearer = {"Authorization": f"Bearer {tokens.get('access_token')}"}
+    image = b"planted image"
+    status, _, upload, trace_id = api(
+        "POST", "/api/v1/media/uploads",
+        {"filename": "a.png", "content_type": "image/png", "size_bytes": len(image)}, bearer)
+    if status != 201:
+        return missing("storage upload reservation", trace_id, status)
+    status, _, answer = exchange("PUT", upload["upload_url"], upload["upload_headers"], image)
+    if status != 200:
+        problems.append(f"storage: the upload was refused: {status} {answer[:300]}")
+    media = upload["media"]["id"]
+    result = {}
+    for operation, method, path in [
+        ("HeadObject", "POST", f"/api/v1/media/{media}/complete"), ("DeleteObject", "DELETE", f"/api/v1/media/{media}")
+    ]:
+        status, _, _, trace_id = api(method, path, headers=bearer)
+        found = dependency_span(trace_id, {"rpc.method": operation})
+        if status // 100 != 2 or not found:
+            return missing(f"storage {operation}", trace_id, status)
+        result[operation] = described(found[1], found[0], (media, "users/"))
+    attributes = ["aws.s3.bucket", "cloud.region", "rpc.method", "rpc.system.name", "server.address", "server.port"]
+    return verdict("storage", result, {
+        operation: client(f"S3.{operation}", attributes) for operation in ("HeadObject", "DeleteObject")
+    })
+
+
+def redis_cache(_app):
+    """The shared rate limiter's Redis call is a client span without the key."""
+    api("GET", "/api/v1/ping")  # The first call loads the script.
+    status, _, _, trace_id = api("GET", "/api/v1/ping")
+    found = dependency_span(trace_id, {"db.system.name": "redis", "db.operation.name": "EVALSHA"})
+    if status != 200 or not found:
+        return missing("redis", trace_id, status)
+    server, span = found
+    result = {"span": described(span, server, ("ratelimit:",)), "db.namespace": span["attributes"].get("db.namespace")}
+    return verdict("redis", result, {"span": client("EVALSHA", DB_ATTRIBUTES), "db.namespace": "0"})
+
+
+def search(_app):
+    """A search is a client span without the search term."""
+    term = f"planted{uuid.uuid4().hex}"
+    status, _, _, trace_id = api("GET", f"/api/v1/search?q={term}")
+    found = dependency_span(trace_id, {"db.system.name": "meilisearch"})
+    if status != 200 or not found:
+        return missing("search", trace_id, status)
+    server, span = found
+    result = {
+        "span": described(span, server, (term,)),
+        "db.response.status_code": span["attributes"].get("db.response.status_code"),
+    }
+    return verdict("search", result, {
+        "span": client("search documents", [
+            "db.collection.name", "db.operation.name", "db.response.status_code", "db.system.name",
+            "http.request.method", "server.address", "server.port", "url.full"]),
+        "db.response.status_code": "200",
+    })
+
+
+def jobs(app):
+    """A scheduler run is a root span, its publish a child, and the worker's
+    span starts its own trace with a link to the publish."""
+    env = {**app.env, "SCHEDULER_HEARTBEAT": "@every 1s"}
+    worker = App([options.worker], **env)
+    scheduler = App([options.scheduler], **env)
+
+    def find(spans, _):
+        for process in spans:
+            links = [(link["trace_id"], link["span_id"]) for link in process["links"]]
+            publish = next((s for s in spans if (s["trace_id"], s["span_id"]) in links), None)
+            run = publish and next((s for s in spans if s["span_id"] == publish["parent_span_id"]), None)
+            if process["kind"] == SPAN_KIND_CONSUMER and run:
+                return run, publish, process
+        return None
+
+    found = receiver.wait(find, timeout=2 * WAIT)
+    worker.stop()
+    scheduler.stop()
+    if not found:
+        kinds = [(s["name"], s["kind"], s["links"]) for s in receiver.snapshot()[0]]
+        problems.append(
+            f"jobs: no worker span links to a scheduled publish: spans {kinds}, "
+            f"worker {worker.lines[-5:]}, scheduler {scheduler.lines[-5:]}")
+        return {"linked worker span": False}
+    run, publish, process = found
+    lines = [line for line in worker.messages("heartbeat received") if line.get("trace_id") == process["trace_id"]]
+    result = {
+        "run": described(run),
+        "run is a root span": not run["parent_span_id"] and not run["links"],
+        "publish": described(publish),
+        "publish is a child of the run": publish["trace_id"] == run["trace_id"],
+        "process": described(process),
+        "process is a root span": not process["parent_span_id"] and process["trace_id"] != run["trace_id"],
+        "links on process": len(process["links"]),
+        "worker log line carries the span": any(line.get("span_id") == process["span_id"] for line in lines),
+        "enabled lines": [len(a.messages("telemetry export enabled")) for a in (worker, scheduler)],
+    }
+    messaging = [
+        "app.job.type", "messaging.destination.name", "messaging.message.id", "messaging.operation.name",
+        "messaging.operation.type", "messaging.system.name", "rabbitmq.destination.routing_key", "server.address",
+        "server.port",
+    ]
+
+    def healthy(name, kind, attributes):
+        return {"name": name, "kind": kind, "attributes": sorted(attributes), "error": False, "events": 0, "leaks": 0}
+
+    destination = "smokeforge.jobs:smokeforge.jobs"
+    return verdict("jobs", result, {
+        "run": healthy("run system.heartbeat", SPAN_KIND_INTERNAL, ["app.job.schedule", "app.job.type"]),
+        "run is a root span": True,
+        "publish": healthy(f"publish {destination}", SPAN_KIND_PRODUCER, messaging),
+        "publish is a child of the run": True,
+        "process": healthy(
+            f"process {destination}", SPAN_KIND_CONSUMER,
+            [*messaging, "app.job.attempt", "rabbitmq.message.delivery_tag"]),
+        "process is a root span": True,
+        "links on process": 1,
+        "worker log line carries the span": True,
+        "enabled lines": [1, 1],
+    })
+
+
+def orphans():
+    """Work outside a request or job (startup checks, health checks, lease
+    renewals) makes no client span: each would be a trace of its own."""
+    found = sorted({s["name"] for s in receiver.snapshot()[0]
+                    if s["kind"] == SPAN_KIND_CLIENT and not s["parent_span_id"]})
+    if found:
+        problems.append(f"client spans without a parent: {found}")
+    return found
+
+
+proxy = None
+
+
+def dependencies():
+    global proxy
+    proxy = RefusingProxy()
+    receiver.reset()
+    env = {
+        **FAST_EXPORT,
+        "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint,
+        "OTEL_SDK_DISABLED": "false",
+        "OTEL_TRACES_SAMPLER_ARG": "1.0",
+        "DATABASE_MAX_CONNS": "7",
+        "GOOGLE_CLIENT_ID": "contract",
+        "GOOGLE_CLIENT_SECRET": "contract-secret",
+        "HTTPS_PROXY": proxy.url,
+        "COOKIE_SECURE": "false",
+        "REQUIRE_EMAIL_VERIFICATION": "false",
+    }
+    app = started("dependencies", env)
+    if app is None:
+        return {}
+    app.env = env
+    scenarios = {
+        "postgres": postgres, "http": outgoing_http, "storage": storage, "redis": redis_cache, "search": search,
+        "jobs": jobs,
+    }
+    results = {name: scenarios[name](app) for name in options.dependencies}
+    app.stop()
+    results["client spans without a parent"] = orphans()
+    return results
+
+
 def main():
-    scenario = {"exporting": exporting, "absent": absent, "store-errors": store_errors}[options.mode]
+    scenario = {
+        "exporting": exporting, "absent": absent, "store-errors": store_errors, "dependencies": dependencies,
+    }[options.mode]
     results = scenario()
     print(json.dumps(results, indent=2, sort_keys=True))
     for line in problems:

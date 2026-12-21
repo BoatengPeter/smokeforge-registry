@@ -9,9 +9,16 @@ import (
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/jobs/heartbeat"
 	"{{.module_path}}/internal/queue"
+	"{{.module_path}}/internal/telemetry"
 	"github.com/robfig/cron/v3"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
+
+// instrumentationScope names the tracer of this package in exported telemetry.
+const instrumentationScope = "{{.module_path}}/internal/scheduler"
 
 // Scheduler publishes scheduled jobs through a queue publisher.
 type Scheduler struct {
@@ -19,6 +26,7 @@ type Scheduler struct {
 	logger    *zap.Logger
 	publisher queue.Publisher
 	leader    LeaderElector
+	tracer    trace.Tracer
 }
 
 // New constructs a scheduler.
@@ -33,6 +41,7 @@ func New(
 		logger:    logger,
 		publisher: publisher,
 		leader:    leader,
+		tracer:    otel.GetTracerProvider().Tracer(instrumentationScope),
 	}
 }
 
@@ -44,7 +53,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	))
 
 	if _, err := runner.AddFunc(s.config.SchedulerHeartbeat, func() {
-		s.publishHeartbeat(ctx)
+		s.traced(ctx, heartbeat.Type, s.config.SchedulerHeartbeat, s.publishHeartbeat)
 	}); err != nil {
 		return fmt.Errorf("add heartbeat schedule: %w", err)
 	}
@@ -62,28 +71,46 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	})
 }
 
-func (s *Scheduler) publishHeartbeat(parent context.Context) {
-	if parent.Err() != nil {
+// traced runs one scheduled job in a span of its own: each run is the root of a
+// trace. A run that starts finishes even when the scheduler is stopping.
+func (s *Scheduler) traced(ctx context.Context, jobType, schedule string, run func(context.Context) error) {
+	if ctx.Err() != nil {
 		return
 	}
 
+	ctx, span := s.tracer.Start(
+		context.WithoutCancel(ctx),
+		"run "+jobType,
+		trace.WithNewRoot(),
+		trace.WithAttributes(
+			attribute.String("app.job.type", jobType),
+			attribute.String("app.job.schedule", schedule),
+		),
+	)
+	defer span.End()
+
+	if err := run(ctx); err != nil {
+		telemetry.Fail(span, telemetry.ErrorType(err))
+		s.logger.Error("scheduled run failed", zap.String("job_type", jobType), zap.Error(err))
+	}
+}
+
+func (s *Scheduler) publishHeartbeat(ctx context.Context) error {
 	job, err := heartbeat.NewJob(time.Now())
 	if err != nil {
-		s.logger.Error("create heartbeat job", zap.Error(err))
-
-		return
+		return fmt.Errorf("create heartbeat job: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.config.RabbitMQPublishTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.config.RabbitMQPublishTimeout)
 	defer cancel()
 
 	if err := s.publisher.Publish(ctx, job); err != nil {
-		s.logger.Error("publish heartbeat job", zap.String("job_id", job.ID.String()), zap.Error(err))
-
-		return
+		return fmt.Errorf("publish heartbeat job %s: %w", job.ID, err)
 	}
 
 	s.logger.Info("heartbeat scheduled", zap.String("job_id", job.ID.String()))
+
+	return nil
 }
 
 type cronLogger struct {

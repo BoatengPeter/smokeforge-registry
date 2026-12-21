@@ -1,0 +1,226 @@
+package rabbitmq
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
+	"{{.module_path}}/internal/queue"
+	"github.com/google/uuid"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+type jobHandler func(context.Context, queue.Job) error
+
+func (h jobHandler) Handle(ctx context.Context, job queue.Job) error {
+	return h(ctx, job)
+}
+
+func recordedMessaging() (messaging, *tracetest.SpanRecorder) {
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	cfg := config.Config{RabbitMQURL: "amqp://queue.internal:5673/"}
+
+	return newMessagingWith(cfg, provider, propagation.TraceContext{}), recorder
+}
+
+func attributesOf(span sdktrace.ReadOnlySpan) map[attribute.Key]string {
+	values := map[attribute.Key]string{}
+	for _, entry := range span.Attributes() {
+		values[entry.Key] = entry.Value.String()
+	}
+
+	return values
+}
+
+func assertAttributes(t *testing.T, span sdktrace.ReadOnlySpan, want map[attribute.Key]string) {
+	t.Helper()
+
+	got := attributesOf(span)
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("%s = %q, want %q", key, got[key], value)
+		}
+	}
+
+	if len(got) != len(want) {
+		t.Errorf("attributes = %v, want %v", got, want)
+	}
+}
+
+func TestPublishSpanCarriesItsContextToTheConsumer(t *testing.T) {
+	t.Parallel()
+
+	telemetry, recorder := recordedMessaging()
+	worker := testWorker(&fakeRetryPublisher{}, jobHandler(func(ctx context.Context, _ queue.Job) error {
+		logging.FromContext(ctx, zap.NewNop()).Info("handled")
+
+		return nil
+	}))
+	core, logs := observer.New(zapcore.InfoLevel)
+	worker.logger = zap.New(core)
+	worker.config.RabbitMQQueue = "jobs"
+	worker.telemetry = telemetry
+
+	headers := amqp.Table{}
+	job := queue.Job{ID: uuid.New(), Type: "test.job"}
+
+	_, publish := telemetry.startPublish(t.Context(), "jobs", "jobs", job, headers)
+	publish.End()
+
+	delivery := testDelivery(t, 2, &fakeAcknowledger{})
+	delivery.Exchange, delivery.RoutingKey = "jobs", "jobs"
+	delivery.MessageId, delivery.Headers = job.ID.String(), headers
+	worker.handleDelivery(t.Context(), delivery)
+
+	ended := recorder.Ended()
+	if len(ended) != 2 {
+		t.Fatalf("recorded %d spans, want 2", len(ended))
+	}
+
+	produced, consumed := ended[0], ended[1]
+	common := map[attribute.Key]string{
+		"app.job.type":                     "test.job",
+		"messaging.system.name":            "rabbitmq",
+		"messaging.operation.name":         "publish",
+		"messaging.operation.type":         "send",
+		"messaging.destination.name":       "jobs:jobs",
+		"messaging.message.id":             job.ID.String(),
+		"rabbitmq.destination.routing_key": "jobs",
+		"server.address":                   "queue.internal",
+		"server.port":                      "5673",
+	}
+
+	if produced.Name() != "publish jobs:jobs" || produced.SpanKind() != trace.SpanKindProducer {
+		t.Errorf("produced %q, kind %s", produced.Name(), produced.SpanKind())
+	}
+
+	assertAttributes(t, produced, common)
+
+	if consumed.Name() != "process jobs:jobs" || consumed.SpanKind() != trace.SpanKindConsumer || consumed.Parent().IsValid() {
+		t.Errorf("consumed %q, kind %s, parent %v", consumed.Name(), consumed.SpanKind(), consumed.Parent())
+	}
+
+	if links := consumed.Links(); len(links) != 1 || links[0].SpanContext.SpanID() != produced.SpanContext().SpanID() {
+		t.Errorf("links = %v, want the publishing span", links)
+	}
+
+	common["messaging.operation.name"], common["messaging.operation.type"] = "process", "process"
+	common["app.job.attempt"], common["rabbitmq.message.delivery_tag"] = "2", "1"
+	assertAttributes(t, consumed, common)
+
+	lines := logs.FilterMessage("handled").FilterField(zap.String("trace_id", consumed.SpanContext().TraceID().String()))
+	if lines.Len() != 1 {
+		t.Errorf("handler log lines = %v, want one with the span's trace_id", logs.All())
+	}
+}
+
+func TestProcessSpanRecordsWhyAJobFailed(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		change  func(*WorkerPool, *amqp.Delivery)
+		handler jobHandler
+		want    string
+	}{
+		"handler error": {
+			handler: func(context.Context, queue.Job) error { return errors.New("private@example.com") },
+			want:    "_OTHER",
+		},
+		"handler timeout": {
+			handler: func(context.Context, queue.Job) error { return context.DeadlineExceeded },
+			want:    "timeout",
+		},
+		"oversized": {
+			change: func(worker *WorkerPool, _ *amqp.Delivery) { worker.config.RabbitMQMaxMessageBytes = 1 },
+			want:   "message_too_large",
+		},
+		"undecodable": {
+			change: func(_ *WorkerPool, delivery *amqp.Delivery) { delivery.Body = []byte("private") },
+			want:   "invalid_message",
+		},
+		"no handler": {
+			change: func(worker *WorkerPool, _ *amqp.Delivery) { worker.registry = queue.NewRegistry() },
+			want:   "unknown_job_type",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			telemetry, recorder := recordedMessaging()
+			worker := testWorker(&fakeRetryPublisher{}, test.handler)
+			worker.telemetry = telemetry
+			delivery := testDelivery(t, 0, &fakeAcknowledger{})
+
+			if test.change != nil {
+				test.change(worker, &delivery)
+			}
+
+			worker.handleDelivery(t.Context(), delivery)
+
+			ended := recorder.Ended()
+			if len(ended) != 1 {
+				t.Fatalf("recorded %d spans, want 1", len(ended))
+			}
+
+			if got := attributesOf(ended[0])["error.type"]; got != test.want {
+				t.Errorf("error.type = %q, want %q", got, test.want)
+			}
+
+			if status := ended[0].Status(); status.Code != codes.Error || status.Description != "" {
+				t.Errorf("status = %+v", status)
+			}
+
+			if len(ended[0].Links()) != 0 {
+				t.Errorf("links = %v, want none for a message without a traceparent", ended[0].Links())
+			}
+		})
+	}
+}
+
+func TestFailedPublishFailsItsSpan(t *testing.T) {
+	t.Parallel()
+
+	telemetry, recorder := recordedMessaging()
+	publisher := NewPublisher(&ConnectionManager{}, config.Config{RabbitMQQueue: "jobs", RabbitMQMaxMessageBytes: 1024}, zap.NewNop())
+	publisher.telemetry = telemetry
+
+	if err := publisher.PublishDLQ(t.Context(), queue.Job{ID: uuid.New(), Type: "test.job"}); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("publish = %v, want %v", err, ErrNotConnected)
+	}
+
+	ended := recorder.Ended()
+	if len(ended) != 1 || ended[0].Status().Code != codes.Error || attributesOf(ended[0])["error.type"] != "_OTHER" {
+		t.Fatalf("spans = %v", ended)
+	}
+}
+
+func TestDestinationName(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string][3]string{
+		"jobs.exchange:jobs.key:jobs": {"jobs.exchange", "jobs.key", "jobs"},
+		"jobs.exchange:jobs":          {"jobs.exchange", "jobs", "jobs"},
+		"jobs:jobs":                   {"jobs", "jobs", "jobs"},
+		"jobs.dlq":                    {"", "jobs.dlq", ""},
+	}
+
+	for want, parts := range tests {
+		if got := destinationName(parts[0], parts[1], parts[2]); got != want {
+			t.Errorf("destination of %q = %q, want %q", parts, got, want)
+		}
+	}
+}

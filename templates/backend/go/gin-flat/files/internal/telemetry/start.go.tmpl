@@ -1,0 +1,27 @@
+// Package telemetry connects the application to OpenTelemetry. Everything in
+// the base uses the OpenTelemetry API only: StartClient, Fail, and ErrorType
+// keep the spans of outgoing calls uniform. The observability feature adds the
+// SDK, which Start installs; without it every span and metric is a no-op.
+package telemetry
+
+import (
+	"context"
+
+	"{{.module_path}}/internal/config"
+	"go.uber.org/zap"
+)
+
+// install is set by the observability feature.
+var install func(ctx context.Context, cfg config.Config, logger *zap.Logger) (stop func(), err error)
+
+// Start turns telemetry on for this process when the observability feature is
+// present, and does nothing otherwise. Every command calls it once, before it
+// connects to anything. The returned stop flushes what is pending; call it
+// after everything else has stopped.
+func Start(ctx context.Context, cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+	if install == nil {
+		return func() {}, nil
+	}
+
+	return install(ctx, cfg, logger)
+}

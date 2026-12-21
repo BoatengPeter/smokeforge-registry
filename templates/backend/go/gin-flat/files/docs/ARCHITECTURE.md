@@ -25,7 +25,7 @@ flowchart LR
 | `internal/app` | Application behavior. |
 | `internal/config` | Typed environment configuration and validation. |
 | `internal/logging` | Zap configuration (log baseline), redaction, and the request logger in the context. |
-| `internal/telemetry` | OpenTelemetry SDK and OTLP export, added by the `observability` feature; `deps.go` pins their versions. |
+| `internal/telemetry` | Helpers for the spans of outgoing calls, through the OpenTelemetry API. The `observability` feature adds the SDK and OTLP export; `deps.go` pins their versions. |
 | `internal/server` | HTTP and pprof listeners, graceful shutdown. |
 | `internal/version` | Build metadata. |
 

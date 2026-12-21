@@ -1,6 +1,3 @@
-// Package telemetry installs the OpenTelemetry SDK for the observability
-// feature. The rest of the API instruments against the OpenTelemetry API only;
-// see docs/OBSERVABILITY.md.
 package telemetry
 
 import (
@@ -22,7 +19,11 @@ import (
 	"go.uber.org/zap"
 )
 
-// Start installs the OpenTelemetry SDK as the global tracer provider, meter
+func init() {
+	install = installSDK
+}
+
+// installSDK installs the OpenTelemetry SDK as the global tracer provider, meter
 // provider, and propagator, and starts the Go runtime metrics. Traces and
 // metrics are pushed over OTLP/HTTP; logs stay on stdout.
 //
@@ -34,7 +35,7 @@ import (
 //
 // The returned stop flushes and shuts the SDK down within SHUTDOWN_TIMEOUT.
 // Call it once, after the server has stopped.
-func Start(ctx context.Context, cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+func installSDK(ctx context.Context, cfg config.Config, logger *zap.Logger) (stop func(), err error) {
 	if reason := disabledReason(cfg); reason != "" {
 		logger.Info("telemetry export disabled", zap.String("reason", reason))
 

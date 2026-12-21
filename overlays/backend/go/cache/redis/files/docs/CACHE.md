@@ -136,3 +136,8 @@ atomic script. If Redis fails, requests are allowed.
 
 Redis-backed sessions and distributed locks are separate overlays. They can depend on `cache:redis` but must define their own
 failure and consistency rules.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Redis".

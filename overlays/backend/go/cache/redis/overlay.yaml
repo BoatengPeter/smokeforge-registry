@@ -7,6 +7,8 @@ ops:
       - {path: internal/cache/cache_test.go, dest: internal/cache/cache_test.go}
       - {path: internal/cache/redis/store.go.tmpl, dest: internal/cache/redis/store.go}
       - {path: internal/cache/redis/store_test.go.tmpl, dest: internal/cache/redis/store_test.go}
+      - {path: internal/cache/redis/telemetry.go.tmpl, dest: internal/cache/redis/telemetry.go}
+      - {path: internal/cache/redis/telemetry_test.go.tmpl, dest: internal/cache/redis/telemetry_test.go}
       - {path: internal/cache/redis/ratelimit.go.tmpl, dest: internal/cache/redis/ratelimit.go}
       - {path: internal/cache/redis/ratelimit_test.go.tmpl, dest: internal/cache/redis/ratelimit_test.go}
       - {path: internal/config/config_cache.go, dest: internal/config/config_cache.go}
@@ -136,3 +138,28 @@ ops:
       anchor: config-features
       marker: cache:redis-feature
       content: '"cache:redis",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: cache:redis-observability
+      content: |-
+        ### Redis
+
+        Each command is a client span named after it (`GET`, `EVALSHA`). A pipeline or
+        transaction is one span: `PIPELINE SET` or `MULTI SET` when its commands are the
+        same, `PIPELINE` or `MULTI` when they differ.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `db.system.name` | `redis` |
+        | `db.namespace` | The database index from `REDIS_URL`, such as `0`. |
+        | `db.operation.name` | The span name. |
+        | `db.operation.batch.size` | Pipelines and transactions only. |
+        | `db.response.status_code` | On an error reply: its prefix, such as `WRONGTYPE`. |
+        | `error.type` | On failure: the prefix, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `REDIS_URL`. |
+
+        Keys and values are never recorded. A missing key is not an error. After Redis
+        restarts, the rate limiter's first `EVALSHA` fails with `NOSCRIPT` and an `EVAL`
+        follows it; that is expected. Call `rediscache.Instrument` on any further Redis
+        client you create.

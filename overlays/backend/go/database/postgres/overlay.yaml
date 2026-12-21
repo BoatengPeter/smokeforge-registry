@@ -4,6 +4,8 @@ files: files
 ops:
   - addFiles:
       - {path: internal/database/database.go.tmpl, dest: internal/database/database.go}
+      - {path: internal/database/telemetry.go.tmpl, dest: internal/database/telemetry.go}
+      - {path: internal/database/telemetry_test.go.tmpl, dest: internal/database/telemetry_test.go}
       - {path: internal/database/migrator/migrator.go.tmpl, dest: internal/database/migrator/migrator.go}
       - {path: internal/database/migrator/migrations/00001_init.sql, dest: internal/database/migrator/migrations/00001_init.sql}
       - {path: internal/config/config_database.go.tmpl, dest: internal/config/config_database.go}
@@ -126,3 +128,39 @@ ops:
       anchor: config-features
       marker: database:postgres-feature
       content: '"database:postgres",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: database:postgres-observability
+      content: |-
+        ### PostgreSQL
+
+        Each statement is a client span named after its SQL keyword (`SELECT`,
+        `INSERT`, `BEGIN`). A batch is one span (`BATCH INSERT`, or `BATCH` when its
+        statements differ), and so is a `COPY`.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `db.system.name` | `postgresql` |
+        | `db.namespace` | The database name from `DATABASE_URL`. |
+        | `db.operation.name` | The SQL keyword; absent when it is not a known one. |
+        | `db.query.text` | The SQL with its `$1` placeholders, only for a statement with parameters. Values are never recorded, and a statement without parameters has no text, because it may hold literals. Always pass values as parameters. |
+        | `db.operation.batch.size` | Batches only. |
+        | `db.collection.name` | `COPY` only: the table. |
+        | `db.response.status_code` | On a database error: the SQLSTATE, such as `23505`. |
+        | `error.type` | On failure: the SQLSTATE, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `DATABASE_URL`. |
+
+        Metrics:
+
+        - `db.client.operation.duration`: a histogram in seconds, with the attributes
+          above except the query text, batch size, and table. It also covers statements
+          outside a request.
+        - `db.client.connection.count`: connections by `db.client.connection.state`
+          (`idle` or `used`) and `db.client.connection.pool.name`.
+        - `db.client.connection.limit`: `DATABASE_MAX_CONNS`, by pool name. Alert when
+          `used` stays close to it.
+
+        The `db.client.connection.*` names have **Development** stability in the
+        semantic conventions: an OpenTelemetry upgrade may rename them, so expect to
+        update dashboards.

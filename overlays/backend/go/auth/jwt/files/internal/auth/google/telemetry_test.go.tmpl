@@ -1,0 +1,212 @@
+package googleauth
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+// fakeGoogle answers the two calls of a sign-in.
+func fakeGoogle(userStatus int, seen *[]*http.Request) roundTripper {
+	return func(request *http.Request) (*http.Response, error) {
+		*seen = append(*seen, request)
+
+		if err := request.Context().Err(); err != nil {
+			return nil, err
+		}
+
+		status, body := userStatus, `{"id":"google-123","email":"user@example.com","verified_email":true}`
+		if request.Method == http.MethodPost {
+			status, body = http.StatusOK, `{"access_token":"private-token","token_type":"Bearer","expires_in":3600}`
+		}
+
+		return &http.Response{
+			StatusCode: status,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    request,
+		}, nil
+	}
+}
+
+func testProvider(t *testing.T, next http.RoundTripper) (*Provider, *tracetest.SpanRecorder) {
+	t.Helper()
+
+	provider, err := New(config.Config{
+		JWTSecret: "0123456789abcdef0123456789abcdef", PublicBaseURL: "http://localhost:8080",
+		GoogleClientID: "id", GoogleClientSecret: "secret",
+	})
+	if err != nil {
+		t.Fatalf("new provider: %v", err)
+	}
+
+	recorder := tracetest.NewSpanRecorder()
+	provider.next = next
+	provider.tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+	return provider, recorder
+}
+
+// callback begins a sign-in and returns the browser's callback request. A
+// non-empty state replaces the one Google would send back.
+func callback(t *testing.T, provider *Provider, state string) *http.Request {
+	t.Helper()
+
+	begin := httptest.NewRecorder()
+	if err := provider.Begin(begin, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	response := begin.Result()
+
+	t.Cleanup(func() { _ = response.Body.Close() })
+
+	if state == "" {
+		location, err := response.Location()
+		if err != nil {
+			t.Fatalf("location: %v", err)
+		}
+
+		state = location.Query().Get("state")
+	}
+
+	query := url.Values{"state": {state}, "code": {"private-code"}}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?"+query.Encode(), http.NoBody)
+
+	for _, cookie := range response.Cookies() {
+		request.AddCookie(cookie)
+	}
+
+	return request
+}
+
+//nolint:paralleltest // gothic.Store is process-global and New configures it.
+func TestCompleteTracesTheCallsToGoogle(t *testing.T) {
+	tests := map[string]struct {
+		userStatus int
+		wantErr    bool
+	}{
+		"signed in": {http.StatusOK, false},
+		"refused":   {http.StatusForbidden, true},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var seen []*http.Request
+
+			provider, recorder := testProvider(t, fakeGoogle(test.userStatus, &seen))
+			request := callback(t, provider, "")
+			ctx, parent := provider.tracer.Start(request.Context(), "request")
+			writer := httptest.NewRecorder()
+
+			identity, err := provider.Complete(writer, request.WithContext(ctx))
+			if (err != nil) != test.wantErr || (err == nil && identity.ProviderID != "google-123") {
+				t.Fatalf("identity = %+v, error = %v", identity, err)
+			}
+
+			if cookie := writer.Header().Get("Set-Cookie"); !strings.Contains(cookie, "Max-Age=0") {
+				t.Errorf("session cookie = %q, want it cleared", cookie)
+			}
+
+			spans := recorder.Ended()
+			if len(spans) != 2 || len(seen) != 2 {
+				t.Fatalf("recorded %d spans for %d calls, want 2", len(spans), len(seen))
+			}
+
+			assertCall(t, spans[0], parent, http.MethodPost, "https://oauth2.googleapis.com/token", http.StatusOK)
+			assertCall(t, spans[1], parent, http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", test.userStatus)
+
+			for _, call := range seen {
+				if call.Header.Get("traceparent") != "" {
+					t.Error("Google was sent a traceparent")
+				}
+			}
+		})
+	}
+}
+
+func assertCall(t *testing.T, span sdktrace.ReadOnlySpan, parent trace.Span, method, target string, status int) {
+	t.Helper()
+
+	if span.Name() != method || span.SpanKind() != trace.SpanKindClient ||
+		span.Parent().SpanID() != parent.SpanContext().SpanID() {
+		t.Errorf("name = %q, kind = %s, parent = %v", span.Name(), span.SpanKind(), span.Parent())
+	}
+
+	attributes := attribute.NewSet(span.Attributes()...)
+	full, _ := attributes.Value("url.full")
+	code, _ := attributes.Value("http.response.status_code")
+	port, _ := attributes.Value("server.port")
+
+	if full.AsString() != target || code.AsInt64() != int64(status) || port.AsInt64() != 443 {
+		t.Errorf("attributes = %v", attributes.ToSlice())
+	}
+
+	if strings.Contains(attributes.Encoded(attribute.DefaultEncoder()), "private") {
+		t.Errorf("attributes hold a secret: %v", attributes.ToSlice())
+	}
+
+	if failed := status >= http.StatusBadRequest; (span.Status().Code == codes.Error) != failed || attributes.HasValue("error.type") != failed {
+		t.Errorf("status = %+v, attributes = %v", span.Status(), attributes.ToSlice())
+	}
+}
+
+//nolint:paralleltest // gothic.Store is process-global and New configures it.
+func TestCompleteRejectsAForeignCallback(t *testing.T) {
+	var seen []*http.Request
+
+	provider, _ := testProvider(t, fakeGoogle(http.StatusOK, &seen))
+
+	if _, err := provider.Complete(httptest.NewRecorder(), callback(t, provider, "forged")); !errors.Is(err, errStateMismatch) {
+		t.Errorf("forged state: error = %v, want %v", err, errStateMismatch)
+	}
+
+	withoutSession := callback(t, provider, "")
+	withoutSession.Header.Del("Cookie")
+
+	if _, err := provider.Complete(httptest.NewRecorder(), withoutSession); err == nil {
+		t.Error("callback without a session was accepted")
+	}
+
+	if len(seen) != 0 {
+		t.Errorf("Google was called %d times for a rejected callback", len(seen))
+	}
+}
+
+//nolint:paralleltest // gothic.Store is process-global and New configures it.
+func TestCompleteStopsWithTheRequest(t *testing.T) {
+	var seen []*http.Request
+
+	provider, recorder := testProvider(t, fakeGoogle(http.StatusOK, &seen))
+	request := callback(t, provider, "")
+	ctx, _ := provider.tracer.Start(request.Context(), "request")
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	if _, err := provider.Complete(httptest.NewRecorder(), request.WithContext(ctx)); err == nil {
+		t.Fatal("a canceled request completed the sign-in")
+	}
+
+	attributes := attribute.NewSet(recorder.Ended()[0].Attributes()...)
+	if value, _ := attributes.Value("error.type"); value.AsString() != "canceled" {
+		t.Errorf("error.type = %q, want canceled", value.AsString())
+	}
+}

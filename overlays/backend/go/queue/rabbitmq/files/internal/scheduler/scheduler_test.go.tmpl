@@ -2,11 +2,16 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/queue"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -14,6 +19,60 @@ type stubPublisher struct{}
 
 func (stubPublisher) Publish(context.Context, queue.Job) error {
 	return nil
+}
+
+type publisherFunc func(context.Context, queue.Job) error
+
+func (f publisherFunc) Publish(ctx context.Context, job queue.Job) error {
+	return f(ctx, job)
+}
+
+func TestEachRunIsARootSpan(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		publishErr error
+		code       codes.Code
+	}{
+		"published": {code: codes.Unset},
+		"failed":    {publishErr: errors.New("private"), code: codes.Error},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := tracetest.NewSpanRecorder()
+			tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+			var publishedIn trace.SpanContext
+
+			publisher := publisherFunc(func(ctx context.Context, _ queue.Job) error {
+				publishedIn = trace.SpanContextFromContext(ctx)
+
+				return test.publishErr
+			})
+			scheduler := New(config.Config{RabbitMQPublishTimeout: time.Second}, zap.NewNop(), publisher, AlwaysLeader{})
+			scheduler.tracer = tracer
+
+			ctx, outer := tracer.Start(t.Context(), "outer")
+			scheduler.traced(ctx, "system.heartbeat", "@every 1m", scheduler.publishHeartbeat)
+			outer.End()
+
+			run := recorder.Ended()[0]
+			if run.Name() != "run system.heartbeat" || run.Parent().IsValid() || run.SpanKind() != trace.SpanKindInternal {
+				t.Errorf("name = %q, parent = %v, kind = %s", run.Name(), run.Parent(), run.SpanKind())
+			}
+
+			if !run.SpanContext().Equal(publishedIn) {
+				t.Error("the job was published outside the run's span")
+			}
+
+			if status := run.Status(); status.Code != test.code || status.Description != "" {
+				t.Errorf("status = %+v", status)
+			}
+		})
+	}
 }
 
 func TestAlwaysLeaderRunsScheduler(t *testing.T) {

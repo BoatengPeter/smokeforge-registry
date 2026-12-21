@@ -73,3 +73,8 @@ make search-down
 The API starts even when Meilisearch is unavailable. Search requests return 503
 until the engine is reachable. A first search before any documents exist returns
 an empty result page.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Meilisearch".

@@ -1,0 +1,113 @@
+package meilisearch
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"testing"
+
+	"{{.module_path}}/internal/search"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func TestRequestsAreClientSpansWithoutTheirContent(t *testing.T) {
+	t.Parallel()
+
+	searchFor := func(ctx context.Context, client *Client) {
+		_, _ = client.Search(ctx, "private", search.Options{Limit: 1})
+	}
+	missingIndex := `{"code":"index_not_found","message":"private"}`
+
+	tests := map[string]struct {
+		call      func(context.Context, *Client)
+		status    int
+		body      string
+		operation string
+		path      string
+		failed    bool
+	}{
+		"search":        {searchFor, http.StatusOK, `{}`, "search", "/search", false},
+		"missing index": {searchFor, http.StatusNotFound, missingIndex, "search", "/search", false},
+		"server error":  {searchFor, http.StatusInternalServerError, `private`, "search", "/search", true},
+		"add": {
+			func(ctx context.Context, client *Client) {
+				document := search.Document{ID: "private"}
+				_ = client.Upsert(ctx, []search.Document{document})
+			},
+			http.StatusAccepted, `{}`, "add_documents", "/documents", false,
+		},
+		"delete": {
+			func(ctx context.Context, client *Client) { _ = client.Delete(ctx, []string{"private"}) },
+			http.StatusAccepted, `{}`, "delete_documents", "/documents/delete-batch", false,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(test.status)
+				_, _ = writer.Write([]byte(test.body))
+			}))
+			defer server.Close()
+
+			recorder := tracetest.NewSpanRecorder()
+			client := newTestClient(t, server.URL)
+			client.tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+			ctx, parent := client.tracer.Start(t.Context(), "request")
+			test.call(ctx, client)
+
+			span := recorder.Ended()[0]
+			if span.Name() != test.operation+" "+client.index || span.SpanKind() != trace.SpanKindClient ||
+				span.Parent().SpanID() != parent.SpanContext().SpanID() {
+				t.Errorf("name = %q, kind = %s, parent = %v", span.Name(), span.SpanKind(), span.Parent())
+			}
+
+			want := []attribute.KeyValue{
+				attribute.String("db.system.name", "meilisearch"),
+				attribute.String("db.operation.name", test.operation),
+				attribute.String("db.collection.name", client.index),
+				attribute.String("db.response.status_code", strconv.Itoa(test.status)),
+				attribute.String("http.request.method", http.MethodPost),
+				attribute.String("url.full", server.URL+"/indexes/"+client.index+test.path),
+			}
+			want = append(want, address(t, server.URL)...)
+
+			status := codes.Unset
+			if test.failed {
+				status = codes.Error
+
+				want = append(want, attribute.String("error.type", strconv.Itoa(test.status)))
+			}
+
+			gotSet, wantSet := attribute.NewSet(span.Attributes()...), attribute.NewSet(want...)
+			if !gotSet.Equals(&wantSet) || span.Status().Code != status || span.Status().Description != "" {
+				t.Errorf("attributes = %v, want %v; status = %+v", gotSet.ToSlice(), wantSet.ToSlice(), span.Status())
+			}
+		})
+	}
+}
+
+func address(t *testing.T, raw string) []attribute.KeyValue {
+	t.Helper()
+
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	return []attribute.KeyValue{attribute.String("server.address", parsed.Hostname()), attribute.Int("server.port", port)}
+}

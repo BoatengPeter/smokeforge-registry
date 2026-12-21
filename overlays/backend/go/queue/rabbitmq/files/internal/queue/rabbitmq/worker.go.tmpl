@@ -8,7 +8,10 @@ import (
 
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/queue"
+	"{{.module_path}}/internal/telemetry"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
 
@@ -28,6 +31,7 @@ type WorkerPool struct {
 	codec        queue.Codec
 	logger       *zap.Logger
 	retryPolicy  queue.RetryPolicy
+	telemetry    messaging
 }
 
 // NewWorkerPool constructs a bounded worker pool.
@@ -46,6 +50,7 @@ func NewWorkerPool(
 		codec:       queue.JSONCodec{},
 		logger:      logger,
 		retryPolicy: queue.DefaultRetryPolicy,
+		telemetry:   newMessaging(cfg),
 	}
 }
 
@@ -168,11 +173,24 @@ func (p *WorkerPool) consume(ctx context.Context, deliveries <-chan amqp.Deliver
 }
 
 func (p *WorkerPool) handleDelivery(ctx context.Context, delivery amqp.Delivery) {
+	ctx, span := p.telemetry.startProcess(ctx, p.config.RabbitMQQueue, delivery)
+	defer span.End()
+
+	if errorType := p.process(ctx, delivery); errorType != "" {
+		telemetry.Fail(span, errorType)
+	}
+}
+
+// process settles one delivery. It returns the error.type of a job that was
+// not processed, or "".
+func (p *WorkerPool) process(ctx context.Context, delivery amqp.Delivery) string {
+	ctx, logger := withTraceLogger(ctx, p.logger)
+
 	if len(delivery.Body) > p.config.RabbitMQMaxMessageBytes {
-		p.logger.Warn("rejected oversized job", zap.Int("bytes", len(delivery.Body)))
+		logger.Warn("rejected oversized job", zap.Int("bytes", len(delivery.Body)))
 		p.nack(delivery, false)
 
-		return
+		return "message_too_large"
 	}
 
 	codec := p.codec
@@ -182,39 +200,44 @@ func (p *WorkerPool) handleDelivery(ctx context.Context, delivery amqp.Delivery)
 
 	job, err := codec.Decode(delivery.Body)
 	if err != nil {
-		p.logger.Warn("rejected invalid job", zap.Error(err))
+		logger.Warn("rejected invalid job", zap.Error(err))
 		p.nack(delivery, false)
 
-		return
+		return "invalid_message"
 	}
+
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.String("app.job.type", job.Type),
+		attribute.Int("app.job.attempt", job.Attempt),
+	)
 
 	handler, ok := p.registry.Lookup(job.Type)
 	if !ok {
-		p.logger.Warn("no handler for job type", zap.String("job_type", job.Type))
+		logger.Warn("no handler for job type", zap.String("job_type", job.Type))
 		p.nack(delivery, false)
 
-		return
+		return "unknown_job_type"
 	}
 
 	if p.deduplicator != nil {
 		seen, err := p.deduplicator.Seen(ctx, job)
 		if err != nil {
-			p.logger.Error("check job deduplication", zap.String("job_id", job.ID.String()), zap.Error(err))
+			logger.Error("check job deduplication", zap.String("job_id", job.ID.String()), zap.Error(err))
 			p.nack(delivery, true)
 
-			return
+			return telemetry.ErrorType(err)
 		}
 
 		if seen {
-			p.logger.Debug("duplicate job acknowledged", zap.String("job_id", job.ID.String()))
+			logger.Debug("duplicate job acknowledged", zap.String("job_id", job.ID.String()))
 			p.ack(delivery)
 
-			return
+			return ""
 		}
 	}
 
 	if err := handler.Handle(ctx, job); err != nil {
-		p.logger.Error(
+		logger.Error(
 			"job failed",
 			zap.String("job_id", job.ID.String()),
 			zap.String("job_type", job.Type),
@@ -224,18 +247,20 @@ func (p *WorkerPool) handleDelivery(ctx context.Context, delivery amqp.Delivery)
 
 		p.retryOrDeadLetter(ctx, delivery, job)
 
-		return
+		return telemetry.ErrorType(err)
 	}
 
 	if p.deduplicator != nil {
 		if err := p.deduplicator.Mark(ctx, job); err != nil {
-			p.logger.Error("mark job deduplication", zap.String("job_id", job.ID.String()), zap.Error(err))
+			logger.Error("mark job deduplication", zap.String("job_id", job.ID.String()), zap.Error(err))
 		}
 	}
 
 	if err := delivery.Ack(false); err != nil {
-		p.logger.Error("ack job", zap.String("job_id", job.ID.String()), zap.Error(err))
+		logger.Error("ack job", zap.String("job_id", job.ID.String()), zap.Error(err))
 	}
+
+	return ""
 }
 
 func (p *WorkerPool) retryOrDeadLetter(

@@ -14,6 +14,8 @@ ops:
       - {path: internal/search/http/openapi.yaml, dest: internal/search/http/openapi.yaml}
       - {path: internal/search/meilisearch/client.go.tmpl, dest: internal/search/meilisearch/client.go}
       - {path: internal/search/meilisearch/client_test.go.tmpl, dest: internal/search/meilisearch/client_test.go}
+      - {path: internal/search/meilisearch/telemetry.go.tmpl, dest: internal/search/meilisearch/telemetry.go}
+      - {path: internal/search/meilisearch/telemetry_test.go.tmpl, dest: internal/search/meilisearch/telemetry_test.go}
       - {path: internal/config/config_search.go.tmpl, dest: internal/config/config_search.go}
       - {path: internal/config/config_search_test.go.tmpl, dest: internal/config/config_search_test.go}
       - {path: compose.search.yaml, dest: compose.search.yaml}
@@ -111,3 +113,26 @@ ops:
       anchor: config-features
       marker: search:meilisearch-feature
       content: '"search:meilisearch",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: search:meilisearch-observability
+      content: |-
+        ### Meilisearch
+
+        Each request is a client span named `{operation} {index}`, such as
+        `search documents`.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `db.system.name` | `meilisearch` |
+        | `db.operation.name` | `search`, `add_documents`, or `delete_documents` |
+        | `db.collection.name` | The index. |
+        | `http.request.method` | `POST` |
+        | `url.full` | The request URL without its query. |
+        | `db.response.status_code` | The HTTP status, as text. |
+        | `error.type` | On failure: the HTTP status, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `SEARCH_URL`. |
+
+        The search term and the documents are never recorded. An index that does not
+        exist yet answers 404 and is not an error.

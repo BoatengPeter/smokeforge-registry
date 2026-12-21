@@ -35,6 +35,8 @@ ops:
       - {path: internal/auth/email/sender.go.tmpl, dest: internal/auth/email/sender.go}
       - {path: internal/auth/google/provider.go.tmpl, dest: internal/auth/google/provider.go}
       - {path: internal/auth/google/provider_test.go.tmpl, dest: internal/auth/google/provider_test.go}
+      - {path: internal/auth/google/telemetry.go.tmpl, dest: internal/auth/google/telemetry.go}
+      - {path: internal/auth/google/telemetry_test.go.tmpl, dest: internal/auth/google/telemetry_test.go}
       - {path: sqlc.yaml, dest: sqlc.yaml}
       - {path: internal/database/seed/users.go.tmpl, dest: internal/database/seed/users.go}
       - {path: cmd/seed/main.go.tmpl, dest: cmd/seed/main.go}
@@ -178,3 +180,23 @@ ops:
       anchor: config-features
       marker: auth:jwt-feature
       content: '"auth:jwt",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: auth:jwt-observability
+      content: |-
+        ### Google sign-in
+
+        The two calls to Google at the end of a sign-in (the code exchange and the
+        profile) are client spans named after the HTTP method.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `http.request.method` | `POST` or `GET` |
+        | `url.full` | The URL without its query, which holds the access token. |
+        | `server.address`, `server.port` | The Google host. |
+        | `http.response.status_code` | When Google answered. |
+        | `error.type` | On failure: the status code from 400 up, or `timeout`, `canceled`, or `_OTHER`. |
+
+        Google is not sent a `traceparent`. Email over SMTP has no span: the semantic
+        conventions define none for it.

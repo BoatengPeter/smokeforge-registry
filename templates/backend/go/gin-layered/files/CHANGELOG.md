@@ -31,6 +31,10 @@ to the version and date, and start a new one.
   `http.server.active_requests`, rate-limit decision and store-error counters,
   and `http.server.unknown_json_fields`. Nothing is recorded or exported
   without the `observability` feature.
+- Calls to the selected features' dependencies (PostgreSQL, Redis, RabbitMQ,
+  Meilisearch, object storage, and Google sign-in) are client spans, jobs link
+  back to the trace that queued them, and each scheduled run is a trace.
+  `docs/OBSERVABILITY.md` lists them; they too need the `observability` feature.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 

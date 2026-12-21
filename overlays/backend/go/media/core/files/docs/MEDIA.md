@@ -45,3 +45,8 @@ Direct browser uploads need bucket CORS. Allow the application origin, `PUT`, an
 
 - MinIO + imgproxy + nginx: see `docs/MEDIA_MINIO.md`.
 - Cloudflare R2: see `docs/MEDIA_R2.md`; transformations are not available.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Object storage".

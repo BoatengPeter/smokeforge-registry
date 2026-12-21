@@ -11,6 +11,7 @@ import (
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/queue"
+	"{{.module_path}}/internal/telemetry"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.uber.org/zap"
 )
@@ -24,9 +25,10 @@ var (
 
 // Publisher publishes job envelopes with publisher confirms.
 type Publisher struct {
-	manager *ConnectionManager
-	config  config.Config
-	logger  *zap.Logger
+	manager   *ConnectionManager
+	config    config.Config
+	logger    *zap.Logger
+	telemetry messaging
 
 	mu      sync.Mutex
 	channel *amqp.Channel
@@ -42,10 +44,11 @@ func NewPublisher(
 	logger *zap.Logger,
 ) *Publisher {
 	return &Publisher{
-		manager: manager,
-		config:  cfg,
-		logger:  logger,
-		codec:   queue.JSONCodec{},
+		manager:   manager,
+		config:    cfg,
+		logger:    logger,
+		telemetry: newMessaging(cfg),
+		codec:     queue.JSONCodec{},
 	}
 }
 
@@ -114,6 +117,30 @@ func (p *Publisher) publishJob(
 	job queue.Job,
 	expiration string,
 ) error {
+	headers := amqp.Table{
+		"x-job-id":      job.ID.String(),
+		"x-job-type":    job.Type,
+		"x-job-attempt": job.Attempt,
+	}
+
+	ctx, span := p.telemetry.startPublish(ctx, exchange, routingKey, job, headers)
+	defer span.End()
+
+	err := p.send(ctx, exchange, routingKey, job, expiration, headers)
+	if err != nil {
+		telemetry.Fail(span, telemetry.ErrorType(err))
+	}
+
+	return err
+}
+
+func (p *Publisher) send(
+	ctx context.Context,
+	exchange, routingKey string,
+	job queue.Job,
+	expiration string,
+	headers amqp.Table,
+) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -155,11 +182,7 @@ func (p *Publisher) publishJob(
 			Type:         job.Type,
 			Timestamp:    job.CreatedAt,
 			Expiration:   expiration,
-			Headers: amqp.Table{
-				"x-job-id":      job.ID.String(),
-				"x-job-type":    job.Type,
-				"x-job-attempt": job.Attempt,
-			},
+			Headers:      headers,
 		},
 	)
 	if err != nil {

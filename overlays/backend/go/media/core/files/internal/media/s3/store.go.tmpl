@@ -13,14 +13,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Store signs uploads and reads against a private bucket.
 type Store struct {
-	bucket    string
-	client    *s3.Client
-	presigner *s3.PresignClient
-	public    *s3.PresignClient
+	bucket     string
+	client     *s3.Client
+	presigner  *s3.PresignClient
+	public     *s3.PresignClient
+	tracer     trace.Tracer
+	attributes []attribute.KeyValue
 }
 
 // New constructs an S3 client with static credentials.
@@ -51,10 +56,12 @@ func New(cfg config.Config) (*Store, error) {
 	}
 
 	return &Store{
-		bucket:    cfg.MediaS3Bucket,
-		client:    client,
-		presigner: s3.NewPresignClient(client),
-		public:    s3.NewPresignClient(publicClient),
+		bucket:     cfg.MediaS3Bucket,
+		client:     client,
+		presigner:  s3.NewPresignClient(client),
+		public:     s3.NewPresignClient(publicClient),
+		tracer:     otel.GetTracerProvider().Tracer(instrumentationScope),
+		attributes: spanAttributes(cfg),
 	}, nil
 }
 
@@ -107,9 +114,15 @@ func (s *Store) PresignGet(ctx context.Context, key string, ttl time.Duration) (
 
 // Head returns object metadata.
 func (s *Store) Head(ctx context.Context, key string) (media.ObjectInfo, error) {
-	output, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+	var output *s3.HeadObjectOutput
+
+	err := s.traced(ctx, "HeadObject", func(ctx context.Context) (err error) {
+		output, err = s.client.HeadObject(ctx, &s3.HeadObjectInput{
+			Bucket: aws.String(s.bucket),
+			Key:    aws.String(key),
+		})
+
+		return err
 	})
 	if err != nil {
 		var apiErr smithy.APIError
@@ -131,9 +144,13 @@ func (s *Store) Head(ctx context.Context, key string) (media.ObjectInfo, error) 
 
 // Delete removes an object. S3 treats missing keys as success.
 func (s *Store) Delete(ctx context.Context, key string) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
+	err := s.traced(ctx, "DeleteObject", func(ctx context.Context) error {
+		_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+			Bucket: aws.String(s.bucket),
+			Key:    aws.String(key),
+		})
+
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("delete object: %w", err)

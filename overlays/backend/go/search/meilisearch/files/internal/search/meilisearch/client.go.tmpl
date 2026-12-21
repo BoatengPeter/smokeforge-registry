@@ -14,6 +14,9 @@ import (
 
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/search"
+	"{{.module_path}}/internal/telemetry"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const maxResponseBytes = 1 << 20
@@ -24,6 +27,7 @@ type Client struct {
 	index   string
 	apiKey  string
 	http    *http.Client
+	tracer  trace.Tracer
 }
 
 var _ search.Engine = (*Client)(nil)
@@ -44,6 +48,7 @@ func New(cfg config.Config) (*Client, error) {
 		index:   cfg.SearchIndex,
 		apiKey:  cfg.SearchAPIKey,
 		http:    &http.Client{Timeout: cfg.SearchTimeout},
+		tracer:  otel.GetTracerProvider().Tracer(instrumentationScope),
 	}, nil
 }
 
@@ -59,7 +64,7 @@ func (c *Client) Search(
 		Offset: options.Offset,
 	}
 
-	status, body, err := c.do(ctx, http.MethodPost, c.indexPath("/search"), payload)
+	status, body, err := c.do(ctx, operationSearch, http.MethodPost, c.indexPath("/search"), payload)
 	if err != nil {
 		return search.Result{}, fmt.Errorf("%w: %w", search.ErrUnavailable, err)
 	}
@@ -99,7 +104,7 @@ func (c *Client) Upsert(ctx context.Context, documents []search.Document) error 
 		payload = append(payload, fields)
 	}
 
-	status, _, err := c.do(ctx, http.MethodPost, c.indexPath("/documents?primaryKey=id"), payload)
+	status, _, err := c.do(ctx, operationAddDocuments, http.MethodPost, c.indexPath("/documents?primaryKey=id"), payload)
 	if err != nil {
 		return fmt.Errorf("%w: %w", search.ErrUnavailable, err)
 	}
@@ -115,6 +120,7 @@ func (c *Client) Upsert(ctx context.Context, documents []search.Document) error 
 func (c *Client) Delete(ctx context.Context, ids []string) error {
 	status, body, err := c.do(
 		ctx,
+		operationDeleteDocuments,
 		http.MethodPost,
 		c.indexPath("/documents/delete-batch"),
 		ids,
@@ -140,7 +146,7 @@ func (c *Client) indexPath(suffix string) string {
 
 func (c *Client) do(
 	ctx context.Context,
-	method, path string,
+	operation, method, path string,
 	payload any,
 ) (int, []byte, error) {
 	body, err := json.Marshal(payload)
@@ -166,8 +172,13 @@ func (c *Client) do(
 		request.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	response, err := c.http.Do(request)
+	ctx, span := c.startSpan(ctx, operation, request)
+	defer span.End()
+
+	response, err := c.http.Do(request.WithContext(ctx))
 	if err != nil {
+		telemetry.Fail(span, telemetry.ErrorType(err))
+
 		return 0, nil, fmt.Errorf("request search engine: %w", err)
 	}
 
@@ -177,8 +188,12 @@ func (c *Client) do(
 
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
 	if err != nil {
+		telemetry.Fail(span, telemetry.ErrorType(err))
+
 		return 0, nil, fmt.Errorf("read search response: %w", err)
 	}
+
+	recordResponse(span, response.StatusCode, responseBody)
 
 	return response.StatusCode, responseBody, nil
 }
