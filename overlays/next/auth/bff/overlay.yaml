@@ -20,6 +20,11 @@ ops:
       - {path: src/app/(auth)/signup/page.tsx, dest: src/app/(auth)/signup/page.tsx}
       - {path: src/app/(app)/dashboard/page.tsx, dest: src/app/(app)/dashboard/page.tsx}
       - {path: docs/AUTH-BFF.md, dest: docs/AUTH-BFF.md}
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: auth:bff-feature
+      content: '"auth:bff",'
   - env:
       key: API_URL
       example: http://localhost:8080

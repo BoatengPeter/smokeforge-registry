@@ -87,6 +87,14 @@ describe("withApi", () => {
     expect(JSON.stringify(mockLines)).not.toMatch(/4f1c9a|secret/);
   });
 
+  it("adds no trace to log lines without the observability feature", async () => {
+    await call(withApi("/api/items/[id]", () => new Response(null, { status: 204 })), {
+      traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    });
+
+    expect(requestLines()[0]).not.toHaveProperty("trace_id");
+  });
+
   it("logs catch-all segments in the shared {name} form", async () => {
     await call(withApi("/api/files/[...path]", () => new Response(null, { status: 204 })));
     await call(withApi("/api/docs/[[...slug]]", () => new Response(null, { status: 204 })));

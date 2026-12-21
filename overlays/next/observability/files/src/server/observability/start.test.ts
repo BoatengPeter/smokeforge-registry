@@ -1,0 +1,71 @@
+/** @jest-environment node */
+
+import { trace } from "@opentelemetry/api";
+import { createLogger } from "@/server/logger";
+import { loadTelemetrySettings } from "@/server/observability/settings";
+import { buildSampler, startTelemetry } from "@/server/observability/start";
+
+function capture() {
+  const lines: Record<string, unknown>[] = [];
+  const logger = createLogger(
+    { env: "staging", level: "info", service: "web", version: "1.0.0" },
+    { write: (line: string) => lines.push(JSON.parse(line)) },
+  );
+
+  return { lines, logger };
+}
+
+// Runs first: the global providers can be set only once.
+describe("without export", () => {
+  it.each([
+    [{}, "OTEL_EXPORTER_OTLP_ENDPOINT is not set"],
+    [
+      { OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1", OTEL_SDK_DISABLED: "true" },
+      "OTEL_SDK_DISABLED is true",
+    ],
+  ])("stays a no-op with one line that says why: %j", async (source, reason) => {
+    const { lines, logger } = capture();
+
+    await startTelemetry(loadTelemetrySettings(source), logger)();
+
+    expect(lines).toEqual([expect.objectContaining({ level: "info", msg: "telemetry export disabled", reason })]);
+    expect(trace.getTracer("test").startSpan("work").isRecording()).toBe(false);
+  });
+});
+
+describe("sampler", () => {
+  it.each([
+    ["parentbased_traceidratio", "ParentBased{root=TraceIdRatioBased{0.25}"],
+    ["parentbased_always_off", "ParentBased{root=AlwaysOffSampler"],
+    ["traceidratio", "TraceIdRatioBased{0.25}"],
+    ["always_on", "AlwaysOnSampler"],
+  ] as const)("builds %s", (sampler, description) => {
+    expect(buildSampler({ sampler, samplerArg: 0.25 }).toString()).toContain(description);
+  });
+});
+
+// The exporters load node:http on first use, which Jest cannot do, so this
+// checks everything up to the network.
+describe("with an endpoint", () => {
+  it("installs the SDK and says so in one line", () => {
+    const { lines, logger } = capture();
+    const settings = loadTelemetrySettings({
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1",
+      OTEL_SERVICE_NAME: "shop-web",
+      OTEL_TRACES_SAMPLER_ARG: "1",
+    });
+
+    startTelemetry(settings, logger);
+
+    expect(trace.getTracer("test").startSpan("work").isRecording()).toBe(true);
+    expect(lines).toEqual([
+      expect.objectContaining({
+        level: "info",
+        msg: "telemetry export enabled",
+        "service.name": "shop-web",
+        sampler: "parentbased_traceidratio",
+        sampler_arg: 1,
+      }),
+    ]);
+  });
+});

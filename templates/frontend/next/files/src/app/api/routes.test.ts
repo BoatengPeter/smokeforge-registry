@@ -2,6 +2,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { PROBE_ROUTES } from "@/lib/api/probes";
 
 // withApi cannot see which pattern matched, so each Route Handler names its own
 // route. This keeps that name in step with the folder it lives in.
@@ -49,4 +50,10 @@ describe("Route Handlers", () => {
       }
     },
   );
+
+  it("lists every probe in PROBE_ROUTES", () => {
+    const probes = files.filter((file) => /probe:\s*true/.test(readFileSync(file, "utf8")));
+
+    expect(probes.map(folderPattern).sort()).toEqual([...PROBE_ROUTES].sort());
+  });
 });

@@ -202,6 +202,38 @@ code beside its route or component; do not create generic `utils/` dumps.
   error level with `panic`, `stack`, and `request_id`; the client gets only
   `{ "error": { "code": "internal_error" } }`.
 
+## Telemetry (OpenTelemetry)
+
+- Instrument with `@opentelemetry/api` only. Only `src/server/observability/`,
+  added by the `observability` feature, uses the SDK. Without that feature the
+  API records nothing and exports nothing.
+- `withApi` opens one server span per request (`src/server/telemetry.ts`),
+  joining the trace of an incoming W3C `traceparent`, and records
+  `http.server.request.duration` (seconds) and `http.server.active_requests`
+  with the attributes the Go and Rust APIs use. Page renders, Server Actions,
+  and Route Handlers without `withApi` get only the spans Next.js emits.
+- Probes are neither traced nor measured. Pass `{ probe: true }` to `withApi`
+  **and** list the route in `src/lib/api/probes.ts`;
+  `src/app/api/routes.test.ts` fails when the two differ.
+- While a span is active, every log line carries `trace_id` and `span_id`.
+  Never add them by hand.
+- Metric attributes stay low-cardinality: route patterns and fixed outcomes,
+  never raw paths, IDs, or user input. Never record secrets or query strings in
+  span attributes: log redaction does not apply to spans.
+- Create instruments at module scope of a Route Handler or a module it imports.
+  Never create one in a module `src/instrumentation.ts` loads: an instrument
+  created before the SDK is installed records nothing.
+- `POST /api/v1/echo` is the worked example of a custom span and a business
+  metric (`app.echo.calls`). With the feature, `docs/OBSERVABILITY.md` covers
+  settings and naming.
+- Telemetry is server-side only: never import `@opentelemetry/*` in a client
+  component. `traceparent` goes only to the configured API, never to a third
+  party.
+- `package.json` pins the `@opentelemetry` SDK and exporter packages even though
+  the base never imports them, so adding or removing the feature never edits it.
+  Keep them, whatever an unused-dependency check says; they are not in the
+  build output.
+
 ## Security
 
 - Secrets never use `NEXT_PUBLIC_*`; validate server env with Zod.
@@ -246,7 +278,7 @@ Rules:
 
 ## Environment variables
 
-- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup. Log settings (`APP_ENV`, `LOG_LEVEL`, `SERVICE_NAME`, `LOG_REQUESTS`, `TRUSTED_PROXIES`) are the exception: `src/server/log-settings.ts` validates them, because the logger starts before anything else.
+- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup. Log settings (`APP_ENV`, `LOG_LEVEL`, `SERVICE_NAME`, `LOG_REQUESTS`, `TRUSTED_PROXIES`) are the exception: `src/server/log-settings.ts` validates them, because the logger starts before anything else. With the `observability` feature, `src/server/observability/settings.ts` validates the `OTEL_*` settings.
 - Never read `process.env` directly in components, hooks, stores, or route handlers.
 - Only truly public values use `NEXT_PUBLIC_*`. Secrets and server credentials never use that prefix.
 - `.env` stays local; `.env.example` documents keys and safe placeholders. Do not commit `.env` or log values.

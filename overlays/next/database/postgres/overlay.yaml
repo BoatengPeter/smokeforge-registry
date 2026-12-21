@@ -75,6 +75,11 @@ ops:
       anchor: db-targets
       marker: database:db-targets
       content: "db-up:\n\tnode scripts/db-up.mjs\n\ndb-down:\n\tdocker compose -f compose.db.yaml down\n\ndb-generate:\n\t$(RUN) db:generate\n\ndb-migrate:\n\t$(RUN) db:migrate\n\ndb-push:\n\t$(RUN) db:push\n\ndb-studio:\n\t$(RUN) db:studio\n"
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: database:postgres-feature
+      content: '"database:postgres",'
   - env:
       key: DATABASE_URL
       example: postgres://postgres:postgres@localhost:5432/app

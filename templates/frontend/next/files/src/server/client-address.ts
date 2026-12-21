@@ -10,12 +10,15 @@ import { BlockList, isIP } from "node:net";
 // request arrives, overwriting anything the client sent, so clientAddress can
 // apply TRUSTED_PROXIES the way the Go and Rust APIs do.
 export const PEER_HEADER = "x-peer-address";
+// The connection's scheme and HTTP version ("http/1.1"), recorded the same way
+// for telemetry.
+const PROTOCOL_HEADER = "x-peer-protocol";
 
 const TRACKING = Symbol.for("app.peer-address-tracking");
 
 type RequestStart = {
-  request: Pick<IncomingMessage, "headers">;
-  socket: { remoteAddress?: string };
+  request: Pick<IncomingMessage, "headers"> & { httpVersion?: string };
+  socket: { remoteAddress?: string; encrypted?: boolean };
 };
 
 type Tracked = typeof globalThis & { [TRACKING]?: boolean };
@@ -36,6 +39,8 @@ export function trackPeerAddresses(): void {
     } else {
       delete request.headers[PEER_HEADER];
     }
+
+    request.headers[PROTOCOL_HEADER] = `${socket.encrypted ? "https" : "http"}/${request.httpVersion ?? ""}`;
   });
   scope[TRACKING] = true;
 }
@@ -48,6 +53,15 @@ export function peerAddress(headers: Pick<Headers, "get">): string | undefined {
   }
 
   return canonical(headers.get(PEER_HEADER) ?? undefined);
+}
+
+// How the peer reached this server, not what a proxy in front of it claims in
+// X-Forwarded-Proto.
+export function peerProtocol(headers: Pick<Headers, "get">): { scheme: "http" | "https"; version?: string } {
+  const recorded = (globalThis as Tracked)[TRACKING] ? headers.get(PROTOCOL_HEADER) : null;
+  const [scheme, version] = (recorded ?? "").split("/");
+
+  return { scheme: scheme === "https" ? "https" : "http", version: version || undefined };
 }
 
 // The client address: the peer, unless the peer is a trusted proxy. Then the

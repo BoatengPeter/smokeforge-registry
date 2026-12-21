@@ -22,6 +22,10 @@ locally and in your platform's secret manager in production.
 | `LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, or `error`; anything else stops the server. |
 | `LOG_REQUESTS` | optional | `true` (default) or `false`; one `http request` line per API request. |
 | `TRUSTED_PROXIES` | behind a proxy | IPs or CIDRs of the load balancer or proxy in front of the app, so `client.address` is the visitor. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | observability overlay | Collector base URL, such as `http://localhost:4318`. Nothing is exported while it is empty. |
+| `OTEL_SERVICE_NAME` | optional | `service.name` of spans and metrics; defaults to `SERVICE_NAME`. |
+| `OTEL_TRACES_SAMPLER_ARG` | optional | Share of new traces to record, 0 to 1. About `0.1` suits busy production. |
+| `OTEL_SDK_DISABLED` | optional | `true` turns telemetry off completely. |
 
 Never commit `.env`. Confirm `.env` is gitignored.
 

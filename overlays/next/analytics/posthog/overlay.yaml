@@ -23,6 +23,11 @@ ops:
       marker: analytics:posthog-import
       content: |
         import { PostHogBootstrap } from "@/components/posthog-bootstrap";
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: analytics:posthog-feature
+      content: '"analytics:posthog",'
   - env:
       key: NEXT_PUBLIC_POSTHOG_KEY
       example: ""

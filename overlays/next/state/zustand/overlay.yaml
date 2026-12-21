@@ -37,3 +37,8 @@ ops:
       marker: state:zustand-end
       content: |
         </AppStoreProvider>
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: state:zustand-feature
+      content: '"state:zustand",'

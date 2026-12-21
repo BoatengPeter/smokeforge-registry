@@ -161,6 +161,7 @@ diff -u "$TMP/go.logs.json" "$TMP/rust.logs.json"
 diff -u "$TMP/go.logs.json" "$TMP/next.logs.json"
 echo "Go, Rust, and Next.js share the log baseline."
 
-# Observability of Go and Rust, with a fake OTLP/HTTP receiver, until Next.js
-# gains the feature. It needs no database.
+# Observability of the three stacks, and one trace across web and API in a
+# workspace, with a fake OTLP/HTTP receiver. Neither needs a database.
 "$ROOT/tests/verify-telemetry.sh"
+"$ROOT/tests/verify-propagation.sh"
