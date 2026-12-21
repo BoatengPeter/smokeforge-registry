@@ -1,4 +1,4 @@
-use std::{error::Error, time::Duration};
+use std::{error::Error, process::ExitCode, time::Duration};
 
 use tokio::{net::TcpListener, signal};
 use tracing::info;
@@ -11,8 +11,15 @@ use {{.crate_name}}::{Features, app_with_features, config::Config, state::AppSta
 // smokeforge:anchor import-media
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    run().await
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // Configuration errors happen before logging exists; say them plainly.
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
@@ -38,7 +45,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let application = app_with_features(&config, state, features)?;
 
     let listener = TcpListener::bind(format!("0.0.0.0:{}", config.http_port)).await?;
-    info!(address = %listener.local_addr()?, "http server listening");
+    // The startup line names settings that are on, never their values.
+    info!(
+        address = %listener.local_addr()?,
+        features = config.enabled_features().join(","),
+        "server started"
+    );
 
     axum::serve(
         listener,
@@ -46,6 +58,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     )
     .with_graceful_shutdown(shutdown_signal(config.shutdown_timeout_seconds))
     .await?;
+
+    info!("server stopped");
 
     Ok(())
 }
@@ -73,6 +87,5 @@ async fn shutdown_signal(timeout_seconds: u64) {
         () = terminate => {},
     }
 
-    info!("shutdown signal received");
     tokio::time::sleep(Duration::from_secs(timeout_seconds.min(1))).await;
 }

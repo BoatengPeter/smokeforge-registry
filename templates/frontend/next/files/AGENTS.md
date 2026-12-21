@@ -15,7 +15,7 @@ product truth.
 - Tailwind CSS 4 with `@tailwindcss/turbopack`, shadcn/ui, Lucide
 - Jest + Testing Library; Playwright when the E2E overlay is selected
 - Zod; React Hook Form with auth; Zustand with the state overlay
-- Pino server logging
+- Pino server logging (the log baseline: JSON lines, request IDs; see CONTEXT.md)
 - Optional overlays: Postgres + Drizzle, Better Auth, Zustand, Playwright E2E,
   PostHog, Docker, CI
 

@@ -14,6 +14,22 @@ before changing code.
 - Propagate `tracing` spans and request-scoped context through async calls.
 - Never hold locks across `.await`; move CPU-heavy work to `spawn_blocking`.
 - Do not log secrets, passwords, tokens, or full request bodies.
+
+## Log baseline
+
+- `src/telemetry.rs` writes one JSON object per line on stdout with `time`
+  (RFC 3339, UTC), `level`, `msg`, `service`, `env`, and `version`, plus the
+  event's fields and the fields of every span it happens in.
+  `APP_ENV=development` prints the compact console format instead.
+- `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
+  stops startup with a config error.
+- `main.rs` writes one `server started` line (`address`, `features`, never
+  setting values) and one `server stopped` line.
+- `src/request_id.rs` keeps a valid incoming `X-Request-ID` (at most 128
+  characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`) and replaces anything else
+  with a UUIDv7. It is echoed in the response and recorded on the request span,
+  so every `tracing` event of the request carries `request_id`. Do not add
+  `request_id` fields by hand; log inside the request's future.
 - Use parameterized SQL only; never concatenate user input into queries.
 - Return RFC 9457 `application/problem+json` errors through `AppError` and
   `src/response.rs`. Never hand-build an error JSON body.

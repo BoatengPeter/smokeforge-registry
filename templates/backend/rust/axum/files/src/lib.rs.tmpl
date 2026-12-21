@@ -6,6 +6,7 @@ pub mod error;
 pub mod health;
 pub mod json;
 pub mod ratelimit;
+pub mod request_id;
 pub mod response;
 pub mod state;
 pub mod telemetry;
@@ -25,7 +26,6 @@ use tower_http::{
     catch_panic::CatchPanicLayer,
     compression::CompressionLayer,
     cors::{AllowMethods, AllowOrigin, CorsLayer},
-    request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
@@ -105,7 +105,6 @@ pub fn app_with_features(
     state: AppState,
     features: Features,
 ) -> Result<Router, Box<dyn std::error::Error>> {
-    let request_id_header = header::HeaderName::from_static("x-request-id");
     let origins = config.cors_origins();
     let methods = parse_methods(&config.cors_allowed_methods)?;
     let headers = parse_headers(&config.cors_allowed_headers)?;
@@ -185,9 +184,9 @@ pub fn app_with_features(
             HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
         ))
-        .layer(PropagateRequestIdLayer::new(request_id_header.clone()))
-        .layer(SetRequestIdLayer::new(request_id_header, MakeRequestUuid))
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http().make_span_with(request_id::RequestSpan))
+        // Outermost, so every layer and the request span see the final ID.
+        .layer(from_fn(request_id::assign));
 
     if config.app_env == "production" {
         return Ok(router.layer(SetResponseHeaderLayer::overriding(

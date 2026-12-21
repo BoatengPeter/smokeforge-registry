@@ -112,6 +112,10 @@ func (c Config) validateCore() error {
 		return errors.New("service name must not be empty")
 	}
 
+	if !slices.Contains([]string{"debug", "info", "warn", "error"}, strings.ToLower(c.LogLevel)) {
+		return fmt.Errorf("LOG_LEVEL %q must be debug, info, warn, or error", c.LogLevel)
+	}
+
 	if c.HTTPPort < 1 || c.HTTPPort > 65535 {
 		return fmt.Errorf("http port %d must be between 1 and 65535", c.HTTPPort)
 	}
@@ -253,6 +257,30 @@ func (c Config) validateObservability() error {
 // Address returns the listen address for the HTTP server.
 func (c Config) Address() string {
 	return fmt.Sprintf(":%d", c.HTTPPort)
+}
+
+// Features lists the optional behaviours this configuration turns on. The
+// startup log line reports them; the list never holds setting values.
+func (c Config) Features() []string {
+	features := []string{}
+
+	if c.DocsEnabled() {
+		features = append(features, "api_docs")
+	}
+
+	if len(c.CORSAllowedOrigins) > 0 {
+		features = append(features, "cors")
+	}
+
+	if c.PprofAddr != "" {
+		features = append(features, "pprof")
+	}
+
+	if c.RateLimitRPS > 0 {
+		features = append(features, "rate_limit")
+	}
+
+	return features
 }
 
 // IsProduction reports whether the service is running with production defaults.

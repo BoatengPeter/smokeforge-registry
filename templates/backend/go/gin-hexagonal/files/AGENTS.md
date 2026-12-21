@@ -76,7 +76,10 @@ document into the Swagger UI contract.
 - Validate request bodies with `validator` at the transport boundary.
 - Success responses match the OpenAPI schema.
 - Errors use `application/problem+json` with RFC 9457 fields.
-- Every request gets a server-generated UUIDv7 request ID.
+- A valid incoming `X-Request-ID` is kept, anything else becomes a UUIDv7;
+  it is echoed in the response and on every log line of the request.
+- Logs are JSON lines on stdout (console when `APP_ENV=development`); see
+  "Configuration and logging" in [CONTEXT.md](CONTEXT.md).
 - Never expose internal errors to clients; log them with Zap.
 
 ## Security

@@ -1,36 +1,79 @@
-// Package logging builds the process-wide structured logger.
+// Package logging builds the process-wide structured logger and carries the
+// request-scoped logger through a request's context.
+//
+// Every line is one JSON object on stdout with the shared log baseline fields
+// time (RFC 3339, UTC), level, msg, service, env, and version. Development
+// (APP_ENV=development) uses a readable console format instead.
 package logging
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"strings"
+	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/version"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
-// New returns a JSON logger in production and a console logger in development.
+type contextKey struct{}
+
+// New returns the logger for cfg, writing to stdout.
 func New(cfg config.Config) (*zap.Logger, error) {
+	return build(cfg, zapcore.Lock(os.Stdout))
+}
+
+func build(cfg config.Config, sink zapcore.WriteSyncer) (*zap.Logger, error) {
 	level, err := zapcore.ParseLevel(strings.ToLower(cfg.LogLevel))
 	if err != nil {
-		return nil, fmt.Errorf("parse log level %q: %w", cfg.LogLevel, err)
+		return nil, fmt.Errorf("parse LOG_LEVEL %q: %w", cfg.LogLevel, err)
 	}
 
-	zapConfig := zap.NewProductionConfig()
+	encoderConfig := zap.NewProductionEncoderConfig()
+	encoderConfig.TimeKey = "time"
+	encoderConfig.EncodeTime = utcRFC3339
+	encoder := zapcore.NewJSONEncoder(encoderConfig)
+	stacktraceLevel := zapcore.ErrorLevel
+	options := []zap.Option{zap.ErrorOutput(zapcore.Lock(os.Stderr))}
+
 	if cfg.AppEnv == "development" {
-		zapConfig = zap.NewDevelopmentConfig()
+		encoder = zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig())
+		stacktraceLevel = zapcore.WarnLevel
+
+		options = append(options, zap.Development())
 	}
 
-	zapConfig.Level = zap.NewAtomicLevelAt(level)
-	zapConfig.EncoderConfig.TimeKey = "time"
-	zapConfig.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	zapConfig.DisableStacktrace = false
+	// Lines are never sampled: a dropped line would break a request's trail.
+	options = append(options, zap.AddCaller(), zap.AddStacktrace(stacktraceLevel))
+	core := zapcore.NewCore(encoder, sink, level)
 
-	logger, err := zapConfig.Build()
-	if err != nil {
-		return nil, fmt.Errorf("build logger: %w", err)
+	return zap.New(core, options...).With(
+		zap.String("service", cfg.ServiceName),
+		zap.String("env", cfg.AppEnv),
+		zap.String("version", version.Version()),
+	), nil
+}
+
+func utcRFC3339(moment time.Time, encoder zapcore.PrimitiveArrayEncoder) {
+	encoder.AppendString(moment.UTC().Format(time.RFC3339Nano))
+}
+
+// NewContext returns a copy of ctx that carries logger, usually one that
+// already holds the request's request_id.
+func NewContext(ctx context.Context, logger *zap.Logger) context.Context {
+	return context.WithValue(ctx, contextKey{}, logger)
+}
+
+// FromContext returns the logger stored by NewContext, or fallback when ctx
+// does not belong to a request. Log through it inside a request so the line
+// carries the request ID.
+func FromContext(ctx context.Context, fallback *zap.Logger) *zap.Logger {
+	if logger, ok := ctx.Value(contextKey{}).(*zap.Logger); ok {
+		return logger
 	}
 
-	return logger, nil
+	return fallback
 }

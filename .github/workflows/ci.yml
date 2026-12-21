@@ -143,7 +143,13 @@ jobs:
         working-directory: cli
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Go and Rust answer alike
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Go and Rust answer alike; Go, Rust, and Next.js share the log baseline
         env:
           SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
           DATABASE_SERVER: postgres://postgres:postgres@localhost:5432

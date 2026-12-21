@@ -31,7 +31,8 @@ src/
   error.rs         application error type and status mapping
   response.rs      success helpers and RFC 9457 problem responses
   state.rs         cheaply cloneable AppState and readiness seam
-  telemetry.rs     tracing subscriber setup
+  telemetry.rs     log baseline: JSON lines on stdout, console in development
+  request_id.rs    keeps a valid X-Request-ID or creates a UUIDv7
   health/          liveness and readiness routes
   db/              SQLx adapter (database overlay)
   auth/            JWT auth service and routes (auth overlay)

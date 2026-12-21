@@ -8,6 +8,7 @@ import (
 
 	"{{.module_path}}/internal/config"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestServerGracefulShutdown(t *testing.T) {
@@ -25,7 +26,8 @@ func TestServerGracefulShutdown(t *testing.T) {
 		APIDocsEnabled:    "false",
 	}
 
-	server := New(cfg, zap.NewNop(), http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	core, logs := observer.New(zap.InfoLevel)
+	server := New(cfg, zap.New(core), http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 	}))
 
@@ -52,5 +54,19 @@ func TestServerGracefulShutdown(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not shut down")
+	}
+
+	started := logs.FilterMessage("server started").All()
+	if len(started) != 1 {
+		t.Fatalf("want one startup line, got %d", len(started))
+	}
+
+	fields := started[0].ContextMap()
+	if fields["address"] == "" || fields["features"] == nil {
+		t.Fatalf("startup line fields = %v, want address and features", fields)
+	}
+
+	if stopped := logs.FilterMessage("server stopped").Len(); stopped != 1 {
+		t.Fatalf("want one shutdown line, got %d", stopped)
 	}
 }

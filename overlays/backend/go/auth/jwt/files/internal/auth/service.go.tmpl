@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -79,7 +80,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (Account
 
 	if s.requireEmailVerification() {
 		if err := s.sendVerification(ctx, user); err != nil {
-			s.logger.Error("send verification email", zap.Error(err), zap.String("user_id", user.ID.String()))
+			logging.FromContext(ctx, s.logger).Error("send verification email", zap.Error(err), zap.String("user_id", user.ID.String()))
 		}
 	}
 

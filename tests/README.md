@@ -39,7 +39,27 @@ leaves Go and egui projects without it. It needs a CLI that understands
 `verify-contract.sh` starts a generated Go API and a generated Rust API, runs
 the scenarios in `contract/run.py` against both, and fails on any difference a
 client could see. It needs `DATABASE_SERVER`, a PostgreSQL URL without a
-database name.
+database name, and `psql` (or `PSQL` set to a command that runs it).
+
+It then checks the **log baseline** of the Go API, the Rust API, and a
+generated Next.js app (`frontend` preset, built with pnpm and started from
+`.next/standalone/server.js`) with `contract/logs.py`. Each target has its own
+scenario set: Next.js does not answer the API error-contract scenarios.
+`logs.py` starts the app itself, reads its stdout as JSON lines, and checks:
+
+- every line has `time` (RFC 3339, UTC), `level`, `msg`, `service`, `env`, and
+  `version`, and `APP_ENV=development` prints console lines instead;
+- `LOG_LEVEL=loud` stops startup with an error that names `LOG_LEVEL`;
+- exactly one `server started` line (with `address` and `features`) and one
+  `server stopped` line after SIGTERM;
+- a valid `X-Request-ID` (including 128 characters) is kept, and a 129-character,
+  malformed, or missing one is replaced by a UUIDv7, in the response and on
+  every line logged during the request;
+- no value of a secret-looking environment variable appears in stdout.
+
+It prints a summary that must be identical for all three stacks, and the script
+diffs them. Next.js prints its own startup banner, so only its target allows
+lines that are not JSON objects. It needs `node` and `pnpm` too.
 
 `verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
 just before the drop by executing the `drill` blocks of the generated runbook.

@@ -27,7 +27,7 @@ flowchart LR
 | `internal/service` | Transport-neutral application behavior. |
 | `internal/server` | HTTP and pprof listeners, graceful shutdown. |
 | `internal/config` | Typed environment configuration and validation. |
-| `internal/logging` | Zap configuration. |
+| `internal/logging` | Zap configuration (log baseline) and the request logger in the context. |
 | `internal/version` | Build metadata. |
 
 Feature overlays add self-contained packages. They must not depend on
@@ -101,8 +101,9 @@ RequestID
   → generated and feature routes
 ```
 
-- `RequestID` creates a UUIDv7, stores it on the context, and sets
-  `X-Request-ID`.
+- `RequestID` keeps a valid incoming `X-Request-ID` or creates a UUIDv7, sets
+  the response header, and stores a logger carrying `request_id` in the
+  request context (`logging.FromContext`).
 - `RequestLogger` emits one structured line per request with the request ID.
 - `Recovery` uses `gin.CustomRecovery`, logs the panic and stack, and returns an
   RFC 9457 500 response.

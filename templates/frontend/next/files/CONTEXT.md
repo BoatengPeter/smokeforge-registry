@@ -170,6 +170,11 @@ code beside its route or component; do not create generic `utils/` dumps.
   - Never fetch user-controlled URLs server-side (SSRF).
 - Logging: use `logger` from `@/server/logger` (Pino). Log unexpected server
   failures; never log secrets, passwords, tokens, or production OTPs.
+- Log baseline: JSON lines on stdout with `time`, `level`, `msg`, `service`,
+  `env`, `version` (readable lines when `APP_ENV=development`). `src/proxy.ts`
+  sets `X-Request-ID`; `withApi` runs the handler inside it, so its lines carry
+  `request_id`. Never add `request_id` by hand. Invalid `LOG_LEVEL` or
+  `APP_ENV` stops startup (`src/instrumentation.ts`).
 
 ## Security
 
@@ -215,7 +220,7 @@ Rules:
 
 ## Environment variables
 
-- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup.
+- All environment access goes through `src/lib/env.ts` or `src/server/env.ts`; both validate with Zod at startup. Log settings (`APP_ENV`, `LOG_LEVEL`, `SERVICE_NAME`) are the exception: `src/server/log-settings.ts` validates them, because the logger starts before anything else.
 - Never read `process.env` directly in components, hooks, stores, or route handlers.
 - Only truly public values use `NEXT_PUBLIC_*`. Secrets and server credentials never use that prefix.
 - `.env` stays local; `.env.example` documents keys and safe placeholders. Do not commit `.env` or log values.

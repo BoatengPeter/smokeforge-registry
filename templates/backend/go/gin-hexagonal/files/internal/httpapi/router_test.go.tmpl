@@ -11,7 +11,9 @@ import (
 
 	"{{.module_path}}/internal/config"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type stubPinger struct {
@@ -121,6 +123,70 @@ func TestRouterPing(t *testing.T) {
 	if ping.Message != "pong" || ping.RequestId == "" {
 		t.Fatalf("ping = %+v", ping)
 	}
+}
+
+func TestRouterRequestID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		sent string
+		kept bool
+	}{
+		{name: "valid id is kept", sent: "client-id_1.2-ABC", kept: true},
+		{name: "128 characters are kept", sent: strings.Repeat("a", 128), kept: true},
+		{name: "129 characters are replaced", sent: strings.Repeat("a", 129)},
+		{name: "malformed id is replaced", sent: "bad id;<script>"},
+		{name: "missing id is generated"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			core, logs := observer.New(zap.DebugLevel)
+
+			gin.SetMode(gin.TestMode)
+
+			router, err := New(testConfig(), zap.New(core), WithPinger(stubPinger{message: "pong"}))
+			if err != nil {
+				t.Fatalf("build router: %v", err)
+			}
+
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/ping", nil)
+			if test.sent != "" {
+				request.Header.Set("X-Request-ID", test.sent)
+			}
+
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+
+			echoed := response.Header().Get("X-Request-ID")
+			if test.kept && echoed != test.sent {
+				t.Fatalf("X-Request-ID = %q, want %q", echoed, test.sent)
+			}
+
+			if !test.kept && !isUUIDv7(echoed) {
+				t.Fatalf("X-Request-ID = %q, want a UUIDv7", echoed)
+			}
+
+			if logs.Len() == 0 {
+				t.Fatal("request wrote no log lines")
+			}
+
+			for _, entry := range logs.All() {
+				if got := entry.ContextMap()["request_id"]; got != echoed {
+					t.Errorf("%q line has request_id %v, want %q", entry.Message, got, echoed)
+				}
+			}
+		})
+	}
+}
+
+func isUUIDv7(value string) bool {
+	parsed, err := uuid.Parse(value)
+
+	return err == nil && parsed.Version() == 7 && parsed.String() == value
 }
 
 func TestRouterSwagger(t *testing.T) {

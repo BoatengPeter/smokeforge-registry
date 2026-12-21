@@ -1,0 +1,100 @@
+package logging
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/config"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+func TestNew(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+
+	logger, err := build(config.Config{AppEnv: "staging", ServiceName: "orders", LogLevel: "info"}, zapcore.AddSync(&output))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	logger.Debug("hidden")
+	logger.Info("visible", zap.String("route", "/items"))
+
+	var line map[string]any
+	if err := json.Unmarshal(output.Bytes(), &line); err != nil {
+		t.Fatalf("want one JSON line, got %q: %v", output.String(), err)
+	}
+
+	expected := map[string]any{
+		"level":   "info",
+		"msg":     "visible",
+		"service": "orders",
+		"env":     "staging",
+		"version": "dev",
+		"route":   "/items",
+	}
+	for key, value := range expected {
+		if line[key] != value {
+			t.Errorf("%s = %v, want %v", key, line[key], value)
+		}
+	}
+
+	stamp, ok := line["time"].(string)
+	if !ok {
+		t.Fatalf("time = %v, want a string", line["time"])
+	}
+
+	parsed, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || parsed.Location() != time.UTC {
+		t.Errorf("time = %q, want RFC 3339 in UTC", stamp)
+	}
+}
+
+func TestNewDevelopmentConsole(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+
+	logger, err := build(config.Config{AppEnv: "development", ServiceName: "orders", LogLevel: "debug"}, zapcore.AddSync(&output))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	logger.Info("server started")
+
+	if json.Valid(bytes.TrimSpace(output.Bytes())) {
+		t.Fatalf("development output is JSON: %q", output.String())
+	}
+
+	if !bytes.Contains(output.Bytes(), []byte("server started")) {
+		t.Fatalf("development output lacks the message: %q", output.String())
+	}
+}
+
+func TestNewRejectsUnknownLevel(t *testing.T) {
+	t.Parallel()
+
+	if _, err := New(config.Config{AppEnv: "staging", LogLevel: "loud"}); err == nil {
+		t.Fatal("expected an error for LOG_LEVEL=loud")
+	}
+}
+
+func TestFromContext(t *testing.T) {
+	t.Parallel()
+
+	fallback := zap.NewNop()
+	request := zap.NewExample()
+
+	if got := FromContext(context.Background(), fallback); got != fallback {
+		t.Error("empty context: want the fallback logger")
+	}
+
+	if got := FromContext(NewContext(context.Background(), request), fallback); got != request {
+		t.Error("request context: want the stored logger")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin/binding"
 	"go.uber.org/zap"
@@ -62,20 +63,20 @@ func (b strictJSON) Bind(request *http.Request, target any) error {
 		return fmt.Errorf("read request body: %w", err)
 	}
 
-	return b.decode(body, target, request.Pattern)
+	return b.decode(logging.FromContext(request.Context(), b.logger), body, target, request.Pattern)
 }
 
 // BindBody implements binding.BindingBody.
 func (b strictJSON) BindBody(body []byte, target any) error {
-	return b.decode(body, target, "")
+	return b.decode(b.logger, body, target, "")
 }
 
-func (b strictJSON) decode(body []byte, target any, route string) error {
+func (b strictJSON) decode(logger *zap.Logger, body []byte, target any, route string) error {
 	err := decodeJSON(body, target, true)
 
 	field, unknown := unknownField(err)
 	if unknown {
-		b.logger.Warn(
+		logger.Warn(
 			"unknown json field",
 			zap.String("field", field),
 			zap.String("route", route),

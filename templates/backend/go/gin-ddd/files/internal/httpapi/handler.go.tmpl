@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"{{.module_path}}/internal/version"
 	"github.com/gin-gonic/gin"
@@ -56,10 +57,9 @@ func (h *handler) GetHealth(c *gin.Context) {
 func (h *handler) GetReady(c *gin.Context) {
 	if h.readiness != nil {
 		if err := h.readiness.Ready(c.Request.Context()); err != nil {
-			h.logger.Warn(
+			logging.FromContext(c.Request.Context(), h.logger).Warn(
 				"readiness check failed",
 				zap.Error(err),
-				zap.String("request_id", response.RequestID(c)),
 			)
 
 			response.WriteError(c, response.NewError(http.StatusServiceUnavailable, "not_ready", "Not ready", "A required dependency is unavailable."))

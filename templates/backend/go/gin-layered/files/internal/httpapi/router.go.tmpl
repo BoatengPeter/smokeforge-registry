@@ -95,7 +95,7 @@ func New(cfg config.Config, logger *zap.Logger, opts ...Option) (*gin.Engine, er
 
 	engine.HandleMethodNotAllowed = true
 	engine.Use(
-		RequestIDMiddleware(),
+		RequestIDMiddleware(logger),
 		RequestLogger(logger),
 		Recovery(logger),
 		SecurityHeaders(cfg.IsProduction()),

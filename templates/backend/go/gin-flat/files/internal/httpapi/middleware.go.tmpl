@@ -9,33 +9,75 @@ import (
 	"strings"
 	"time"
 
+	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
-// RequestID returns the server-generated request identifier.
+const (
+	requestIDHeader = "X-Request-ID"
+	// maxRequestIDLength bounds an incoming X-Request-ID; longer ones are
+	// replaced.
+	maxRequestIDLength = 128
+)
+
+// RequestID returns the request identifier set by RequestIDMiddleware.
 func RequestID(c *gin.Context) string {
 	return response.RequestID(c)
 }
 
-// RequestIDMiddleware adds a UUIDv7 request identifier to the response and
-// request context.
-func RequestIDMiddleware() gin.HandlerFunc {
+// RequestIDMiddleware keeps a valid incoming X-Request-ID (at most 128
+// characters of A-Z, a-z, 0-9, '.', '_', '-') and replaces anything else with
+// a UUIDv7. The ID is echoed in the response, and a logger that carries it as
+// request_id is stored in the request context for logging.FromContext.
+func RequestIDMiddleware(logger *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		requestID, err := uuid.NewV7()
-		if err != nil {
-			requestID = uuid.New()
+		// security: only validated IDs reach logs and headers, so a caller
+		// cannot inject line breaks or markup through this header.
+		requestID := c.GetHeader(requestIDHeader)
+		if !validRequestID(requestID) {
+			requestID = newRequestID()
 		}
 
-		response.SetRequestID(c, requestID.String())
-		c.Header("X-Request-ID", requestID.String())
+		response.SetRequestID(c, requestID)
+		c.Request.Header.Set(requestIDHeader, requestID)
+		c.Header(requestIDHeader, requestID)
+
+		requestLogger := logger.With(zap.String("request_id", requestID))
+		c.Request = c.Request.WithContext(logging.NewContext(c.Request.Context(), requestLogger))
 
 		// Code below the Gin layer logs the route pattern, not the raw path.
 		c.Request.Pattern = c.FullPath()
 		c.Next()
 	}
+}
+
+func validRequestID(requestID string) bool {
+	if requestID == "" || len(requestID) > maxRequestIDLength {
+		return false
+	}
+
+	for _, char := range []byte(requestID) {
+		isLetter := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
+		isDigit := char >= '0' && char <= '9'
+
+		if !isLetter && !isDigit && char != '.' && char != '_' && char != '-' {
+			return false
+		}
+	}
+
+	return true
+}
+
+func newRequestID() string {
+	requestID, err := uuid.NewV7()
+	if err != nil {
+		return uuid.NewString()
+	}
+
+	return requestID.String()
 }
 
 // RequestLogger records one structured line per request.
@@ -50,17 +92,17 @@ func RequestLogger(logger *zap.Logger) gin.HandlerFunc {
 			zap.String("path", c.Request.URL.Path),
 			zap.Int("status", c.Writer.Status()),
 			zap.Duration("latency", time.Since(started)),
-			zap.String("request_id", RequestID(c)),
 			zap.String("client_ip", c.ClientIP()),
 		}
 
+		requestLogger := logging.FromContext(c.Request.Context(), logger)
 		if c.Writer.Status() >= http.StatusInternalServerError {
-			logger.Error("http request", fields...)
+			requestLogger.Error("http request", fields...)
 
 			return
 		}
 
-		logger.Info("http request", fields...)
+		requestLogger.Info("http request", fields...)
 	}
 }
 
@@ -68,10 +110,9 @@ func RequestLogger(logger *zap.Logger) gin.HandlerFunc {
 // logging the panic stack.
 func Recovery(logger *zap.Logger) gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		logger.Error(
+		logging.FromContext(c.Request.Context(), logger).Error(
 			"panic recovered",
 			zap.Any("panic", recovered),
-			zap.String("request_id", RequestID(c)),
 			zap.String("method", c.Request.Method),
 			zap.String("path", c.Request.URL.Path),
 			zap.ByteString("stack", debug.Stack()),

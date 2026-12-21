@@ -18,6 +18,8 @@ locally and in your platform's secret manager in production.
 | `NEXT_PUBLIC_POSTHOG_KEY` | analytics overlay | Public key; analytics stays opt-in. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | optional | Defaults to US cloud. |
 | `PORT` | optional | Docker sets `3000`. |
+| `APP_ENV` | optional | `staging` or `production` (default under `next start`) print JSON log lines on stdout. |
+| `LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, or `error`; anything else stops the server. |
 
 Never commit `.env`. Confirm `.env` is gitignored.
 
