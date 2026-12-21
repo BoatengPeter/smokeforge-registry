@@ -4,3 +4,8 @@ files: files
 ops:
   - addFiles:
       - {path: docs/MEDIA_R2.md, dest: docs/MEDIA_R2.md}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: media-provider:r2-feature
+      content: '"media-provider:r2",'

@@ -24,3 +24,8 @@ ops:
       anchor: auth-openapi-extra
       marker: totp-openapi
       content: 'document.merge(super::totp::document());'
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: totp-feature
+      content: '"totp",'

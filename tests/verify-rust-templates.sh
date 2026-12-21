@@ -60,13 +60,21 @@ test -f "$TMP/base/src/response.rs"
 test -f "$TMP/base/tests/response_test.rs"
 test -d "$TMP/base/.sqlx"
 
+echo "== rust/axum observability only"
+generate "$TMP/observability" api-custom --feature observability
+test -f "$TMP/observability/docs/OBSERVABILITY.md"
+test -f "$TMP/observability/src/observability/mod.rs"
+# An empty endpoint keeps export off.
+grep -q '^OTEL_EXPORTER_OTLP_ENDPOINT=$' "$TMP/observability/.env.example"
+check "$TMP/observability"
+
 echo "== rust/axum api preset with database/auth/docker/ci"
-generate "$TMP/api" api --feature sync:library --feature backup:wal-g --feature cache:redis --feature pagination --feature totp --feature search:meilisearch --feature search-sync:rabbitmq --feature media --feature media-provider:minio --feature queue:rabbitmq --feature scheduler:leader --feature dedupe:redis --feature compression:gzip --feature docker --feature ci:github
+generate "$TMP/api" api --feature sync:library --feature backup:wal-g --feature cache:redis --feature pagination --feature totp --feature search:meilisearch --feature search-sync:rabbitmq --feature media --feature media-provider:minio --feature queue:rabbitmq --feature scheduler:leader --feature dedupe:redis --feature compression:gzip --feature observability --feature docker --feature ci:github
 check "$TMP/api"
 test -f "$TMP/api/tests/auth_db_test.rs"
 test -f "$TMP/api/tests/database_test.rs"
 test -d "$TMP/api/.sqlx"
-for file in migrations/0001_init.sql migrations/0002_auth.sql migrations/0003_totp.sql migrations/0004_media.sql Dockerfile compose.yaml compose.db.yaml compose.cache.yaml compose.queue.yaml .github/workflows/ci.yml docs/QUEUE.md docs/COMPRESSION.md docs/PAGINATION.md docs/CACHE.md docs/TOTP.md docs/SEARCH.md docs/SEARCH_SYNC.md docs/MEDIA.md docs/MEDIA_MINIO.md docs/DEDUPE.md docs/SCHEDULER.md; do
+for file in migrations/0001_init.sql migrations/0002_auth.sql migrations/0003_totp.sql migrations/0004_media.sql Dockerfile compose.yaml compose.db.yaml compose.cache.yaml compose.queue.yaml .github/workflows/ci.yml docs/QUEUE.md docs/COMPRESSION.md docs/PAGINATION.md docs/CACHE.md docs/TOTP.md docs/SEARCH.md docs/SEARCH_SYNC.md docs/MEDIA.md docs/MEDIA_MINIO.md docs/DEDUPE.md docs/SCHEDULER.md docs/OBSERVABILITY.md; do
   test -f "$TMP/api/$file"
 done
 if command -v docker >/dev/null 2>&1; then

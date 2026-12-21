@@ -33,6 +33,8 @@ src/
   state.rs         cheaply cloneable AppState and readiness seam
   telemetry.rs     log baseline: JSON lines on stdout, console in development
   request_id.rs    keeps a valid X-Request-ID or creates a UUIDv7
+  request_telemetry.rs  the request span and HTTP metrics (OpenTelemetry API)
+  metrics.rs       every metric instrument, created once
   request_log.rs   one "http request" line per request; LOG_REQUESTS=false turns it off
   health/          liveness and readiness routes
   db/              SQLx adapter (database overlay)
@@ -42,6 +44,7 @@ src/
   cache/           Redis adapter (cache overlay)
   queue/           RabbitMQ worker, retries, dedupe (queue/dedupe overlays)
   scheduler/       Redis scheduler leader election (scheduler overlay)
+  observability/   OpenTelemetry SDK and OTLP export (observability feature)
 docs/
   API.md           endpoint and error contract
   ARCHITECTURE.md  request flow, module boundaries, extension points
@@ -49,6 +52,7 @@ docs/
 tests/
   api_test.rs      base HTTP integration tests
   response_test.rs response/error integration tests
+  telemetry_test.rs spans, metrics, and trace IDs on log lines
   auth_db_test.rs  Postgres-backed auth flow (TEST_DATABASE_URL)
   database_test.rs Postgres migration/readiness (TEST_DATABASE_URL)
   common/          shared test helpers
@@ -57,6 +61,13 @@ tests/
 Read `docs/ARCHITECTURE.md` before changing module boundaries, and `CONTEXT.md`
 before changing engineering rules. Feature overlays add their own module under
 the closest domain and their own documentation.
+
+## Telemetry
+
+The API is instrumented with OpenTelemetry: a server span per request, HTTP and
+rate-limit metrics, and `trace_id` on log lines. It records nothing until the
+`observability` feature adds the SDK and exports over OTLP; that feature's guide
+is `docs/OBSERVABILITY.md`.
 
 ## Response contract
 

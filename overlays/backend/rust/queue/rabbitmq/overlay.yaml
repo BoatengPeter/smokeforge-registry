@@ -89,3 +89,8 @@ ops:
   - env: {key: RABBITMQ_PREFETCH, example: "10"}
   - env: {key: RABBITMQ_MAX_RETRIES, example: "3"}
   - env: {key: SCHEDULER_INTERVAL_SECONDS, example: "60"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: queue:rabbitmq-feature
+      content: '"queue:rabbitmq",'

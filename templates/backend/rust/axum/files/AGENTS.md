@@ -22,7 +22,9 @@ src/main.rs        process startup and graceful shutdown
 src/lib.rs         crate composition, router, OpenAPI
 src/config.rs      figment + dotenv configuration
 src/telemetry.rs   log baseline: JSON lines on stdout (see CONTEXT.md)
-src/request_id.rs  X-Request-ID validation and the request span
+src/request_id.rs  X-Request-ID validation
+src/request_telemetry.rs  the request span and HTTP metrics (OpenTelemetry API)
+src/metrics.rs     every metric instrument, created once
 src/request_log.rs one "http request" line per request (LOG_REQUESTS)
 src/error.rs       application error type and status mapping
 src/response.rs    success helpers and RFC 9457 problem responses
@@ -33,6 +35,7 @@ src/state.rs       cheaply cloneable AppState and readiness
 src/health/        liveness and readiness routes
 src/db/            sqlx pool and database adapters (overlay)
 src/auth/          JWT auth service and routes (overlay)
+src/observability/ OpenTelemetry SDK and OTLP export (observability feature)
 docs/              API contract and architecture map
 tests/             integration tests and shared helpers
 ```
@@ -40,6 +43,10 @@ tests/             integration tests and shared helpers
 Do not create `handlers/`, `services/`, or `models/` kind directories. Organize
 new modules by use case. Keep handlers thin; put application logic in services
 and infrastructure behind traits where a consumer needs substitution.
+
+Instrument with `tracing` spans and the OpenTelemetry API only; the
+`observability` feature adds the SDK and export. See "Telemetry" in
+[CONTEXT.md](CONTEXT.md).
 
 ## Project-scoped skills
 

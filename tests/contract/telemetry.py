@@ -1,7 +1,7 @@
 """Checks the observability contract of one generated app from the outside:
 what a fake OTLP/HTTP receiver inside this script receives, the app's stdout,
 and its HTTP responses. It prints a summary that must be identical for every
-stack.
+stack, except for the "runtime metrics" list.
 
 Usage: telemetry.py [OPTIONS] MODE PORT -- COMMAND...
 
@@ -20,6 +20,14 @@ Options:
                      a parameterised GET route answering 2xx; PATH holds "{id}",
                      and its span and metrics must carry PATTERN as http.route.
   --echo PATH        a POST route that binds a JSON object with a "name" field.
+  --failing PATH     a GET route that answers 500.
+  --runtime-metric NAME
+                     a runtime or process metric this stack must export;
+                     repeat it for each one.
+  --redis-outage     store-errors only: serve a Redis stand-in while the app
+                     starts, pass its address as REDIS_URL, and take it down
+                     once the app is ready. For apps that choose their
+                     rate-limit store at startup.
 
 The receiver is hermetic: it listens on 127.0.0.1 and decodes OTLP protobuf
 itself, so the run needs no network and no protobuf package.
@@ -32,6 +40,7 @@ import http.server
 import json
 import os
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -45,7 +54,8 @@ TRACEPARENT = f"00-{TRACE_ID}-{PARENT_SPAN_ID}-01"
 SPAN_KIND_SERVER = 2
 # Semantic-convention advisory buckets of http.server.request.duration.
 DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
-RUNTIME_METRICS = ["go.goroutine.count", "go.memory.used"]
+PROBES = ["/healthz", "/readyz"]
+SPAN_STATUS_ERROR = 2
 # Export fast so a run takes seconds; the shipped default is one minute.
 FAST_EXPORT = {"OTEL_METRIC_EXPORT_INTERVAL": "300", "OTEL_BSP_SCHEDULE_DELAY": "100"}
 WAIT = 15.0
@@ -57,6 +67,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--service", default=os.environ.get("SERVICE_NAME"))
 parser.add_argument("--route", nargs=2, metavar=("PATH", "PATTERN"), required=True)
 parser.add_argument("--echo", required=True)
+parser.add_argument("--failing", required=True)
+parser.add_argument("--runtime-metric", action="append", default=[], dest="runtime_metrics")
+parser.add_argument("--redis-outage", action="store_true")
 parser.add_argument("mode", choices=["exporting", "absent", "store-errors"])
 parser.add_argument("port", type=int)
 options = parser.parse_args(sys.argv[1:split])
@@ -268,6 +281,54 @@ class Receiver:
 receiver = Receiver()
 
 
+class RedisStandIn:
+    """Answers every Redis command with OK until close(), then refuses."""
+
+    def __init__(self):
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"redis://127.0.0.1:{self.listener.getsockname()[1]}/0"
+        self.lock = threading.Lock()
+        self.connections = []
+        self.closed = False
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with self.lock:
+                if self.closed:
+                    connection.close()
+                    return
+                self.connections.append(connection)
+            threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
+
+    @staticmethod
+    def _serve(connection):
+        try:
+            commands = connection.makefile("rb")
+            # A command is "*<count>" followed by <count> bulk strings.
+            while header := commands.readline():
+                for _ in range(int(header[1:])):
+                    commands.read(int(commands.readline()[1:]) + 2)
+                connection.sendall(b"+OK\r\n")
+        except (OSError, ValueError):
+            pass
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            # shutdown() also wakes a blocked accept(), which close() does not.
+            for endpoint in [self.listener, *self.connections]:
+                try:
+                    endpoint.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                endpoint.close()
+
+
 # --- The app -----------------------------------------------------------------
 
 
@@ -388,6 +449,8 @@ def traced_request(app):
     request_lines = [line for line in lines if line.get("msg") == "http request"]
     result = {
         "server span": True,
+        "name": span["name"],
+        "attributes": sorted(span["attributes"]),
         "parented from traceparent": span["trace_id"] == TRACE_ID and span["parent_span_id"] == PARENT_SPAN_ID,
         "http.route": span["attributes"].get("http.route"),
         "http.request.method": span["attributes"].get("http.request.method"),
@@ -397,7 +460,11 @@ def traced_request(app):
         and all(line.get("trace_id") == span["trace_id"] and line.get("span_id") == span["span_id"] for line in lines),
         "request line carries trace_id": len(request_lines) == 1 and request_lines[0].get("trace_id") == TRACE_ID,
     }
-    if status != 200 or not all(value for key, value in result.items() if key != "http.route"):
+    wanted = sorted(
+        ["client.address", "http.request.method", "http.response.status_code", "http.route",
+         "network.protocol.version", "url.path", "url.scheme"]
+    )
+    if status != 200 or not all(result.values()) or result["name"] != "GET /api/v1/ping" or result["attributes"] != wanted:
         problems.append(f"traced request: status {status}, {result}, span {span}, lines {lines}")
     return result
 
@@ -414,6 +481,70 @@ def route_span():
     if status // 100 != 2 or not span or result["raw path in http.route"]:
         problems.append(f"route span: status {status}, {result}")
     return result
+
+
+def failing_request():
+    """A 5xx sets error.type and status Error on the span and the metric."""
+    status, _ = call("GET", options.failing)
+    span = receiver.wait(lambda spans, _: server_span(spans, options.failing))
+    counted = receiver.wait(lambda _, metrics: duration_point(metrics, {"http.route": options.failing}))
+    result = {
+        "span status is error": bool(span) and span["status"] == SPAN_STATUS_ERROR,
+        "span error.type": span["attributes"].get("error.type") if span else None,
+        "metric error.type": counted[1]["attributes"].get("error.type") if counted else None,
+    }
+    if status != 500 or result != {"span status is error": True, "span error.type": "500", "metric error.type": "500"}:
+        problems.append(f"failing request: status {status}, {result}")
+    return result
+
+
+def unknown_method():
+    """A method outside the known set is recorded as _OTHER."""
+    status, _ = call("PURGE", "/api/v1/ping")
+    wanted = {"http.request.method": "_OTHER"}
+    span = receiver.wait(lambda spans, _: next((s for s in spans if wanted.items() <= s["attributes"].items()), None))
+    counted = receiver.wait(lambda _, metrics: duration_point(metrics, wanted))
+    result = {
+        "span method is _OTHER": bool(span),
+        "span keeps the original method": bool(span) and span["attributes"].get("http.request.method_original") == "PURGE",
+        "metric method is _OTHER": bool(counted),
+        "original method on a metric": any(
+            "PURGE" in point["attributes"].values() for entry in receiver.snapshot()[1] for point in entry["points"]
+        ),
+    }
+    if result.pop("original method on a metric") or not all(result.values()):
+        problems.append(f"unknown method: status {status}, {result}")
+    return result
+
+
+def probes():
+    """Probes are neither traced nor measured."""
+    for path in PROBES:
+        call("GET", path)
+    time.sleep(QUIET)
+    spans, metrics, _ = receiver.snapshot()
+    points = [point for entry in metrics for point in entry["points"]]
+    result = {
+        "traced": any(span["attributes"].get("url.path") in PROBES or "http.route" not in span["attributes"]
+                      for span in spans if span["kind"] == SPAN_KIND_SERVER
+                      and span["attributes"].get("http.request.method") != "_OTHER"),
+        "measured": any(point["attributes"].get("http.route") in PROBES for point in points),
+    }
+    if any(result.values()):
+        problems.append(f"probes: {result}")
+    return result
+
+
+def app_metrics():
+    """Every metric the app itself defines, with its type, unit, and keys."""
+    _, metrics, _ = receiver.snapshot()
+    found = {}
+    for entry in metrics:
+        if entry["name"].startswith(("http.server.", "app.")):
+            keys = {key for point in entry["points"] for key in point["attributes"]}
+            known = found.setdefault(entry["name"], {"type": entry["type"], "unit": entry["unit"], "attributes": []})
+            known["attributes"] = sorted(keys.union(known["attributes"]))
+    return found
 
 
 def metric(metrics, name):
@@ -433,19 +564,19 @@ def counter_value(metrics, name, wanted):
     )
 
 
-def duration_point(metrics):
+def duration_point(metrics, wanted):
     entry = metric(metrics, "http.server.request.duration")
     if not entry:
         return None
     for point in entry["points"]:
-        if point["attributes"].get("http.route") == "/api/v1/ping" and point["count"] >= 1:
+        if wanted.items() <= point["attributes"].items() and point["count"] >= 1:
             return entry, point
     return None
 
 
 def request_metrics():
     """http.server.request.duration, active requests, and runtime metrics."""
-    found = receiver.wait(lambda _, metrics: duration_point(metrics))
+    found = receiver.wait(lambda _, metrics: duration_point(metrics, {"http.route": "/api/v1/ping"}))
     _, metrics, _ = receiver.snapshot()
     if not found:
         problems.append(f"http.server.request.duration for /api/v1/ping never arrived: {[m['name'] for m in metrics]}")
@@ -464,7 +595,7 @@ def request_metrics():
             },
         },
         "http.server.active_requests": active["type"] if active else None,
-        "runtime metrics": [name for name in RUNTIME_METRICS if metric(metrics, name)],
+        "runtime metrics": [name for name in options.runtime_metrics if metric(metrics, name)],
         "app.ping.calls": counter_value(metrics, "app.ping.calls", {"outcome": "success"}) >= 1,
         "service.name": entry["resource"].get("service.name") == options.service,
     }
@@ -480,7 +611,7 @@ def request_metrics():
     if (
         result["http.server.request.duration"] != wanted
         or result["http.server.active_requests"] != "updowncounter"
-        or result["runtime metrics"] != RUNTIME_METRICS
+        or result["runtime metrics"] != options.runtime_metrics
         or not result["app.ping.calls"]
         or not result["service.name"]
     ):
@@ -542,9 +673,12 @@ def exporting():
             "OTEL_SDK_DISABLED": "false",
             "OTEL_TRACES_SAMPLER_ARG": "1.0",
             "JSON_UNKNOWN_FIELDS": "log",
+            # Go and Rust name these settings differently.
             "RATE_LIMIT_RPS": "0.5",
-            "RATE_LIMIT_BURST": "8",
+            "RATE_LIMIT_PER_SECOND": "0.5",
+            "RATE_LIMIT_BURST": "10",
             "RATE_LIMIT_WRITE_RPS": "0",
+            "RATE_LIMIT_WRITE_PER_SECOND": "0",
         },
     )
     if app is None:
@@ -555,7 +689,11 @@ def exporting():
     results["route"] = route_span()
     results["request metrics"] = request_metrics()
     results["unknown JSON fields"] = unknown_fields()
+    results["failing request"] = failing_request()
+    results["unknown method"] = unknown_method()
+    results["probes"] = probes()
     results["rate limits"] = rate_limits()
+    results["app metrics"] = app_metrics()
     app.stop()
     results["export routes"] = no_log_export()
     if not results["startup features include observability"] or results["export enabled lines"] != 1:
@@ -592,11 +730,15 @@ def absent():
 def store_errors():
     """A rate-limit store outage fails open and counts the error by policy."""
     receiver.reset()
-    app = started(
-        "store errors", {**FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false"}
-    )
+    env = {**FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false"}
+    redis = RedisStandIn() if options.redis_outage else None
+    if redis:
+        env["REDIS_URL"] = redis.url
+    app = started("store errors", env)
     if app is None:
         return {}
+    if redis:
+        redis.close()
     statuses = [call("GET", "/api/v1/ping")[0] for _ in range(3)]
     counted = receiver.wait(
         lambda _, metrics: counter_value(metrics, "http.server.rate_limit.store_errors", {"policy": "anonymous"})

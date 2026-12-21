@@ -110,3 +110,8 @@ ops:
   - env: {key: OAUTH_SUCCESS_REDIRECT, example: ""}
   - env: {key: RESEND_API_KEY, example: "", secret: true}
   - env: {key: EMAIL_FROM, example: "no-reply@example.com"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: auth:jwt-feature
+      content: '"auth:jwt",'

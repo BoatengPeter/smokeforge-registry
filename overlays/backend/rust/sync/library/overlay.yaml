@@ -33,3 +33,8 @@ ops:
             database.pool().clone(),
             auth_service.clone(),
         ));
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: sync:library-feature
+      content: '"sync:library",'

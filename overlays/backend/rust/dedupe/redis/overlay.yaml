@@ -39,3 +39,8 @@ ops:
         let deduplicator = queue::dedupe::RedisDeduplicator::connect(&config).await?;
         let rabbit = rabbit.with_deduplicator(std::sync::Arc::new(deduplicator));
   - env: {key: DEDUPE_TTL_SECONDS, example: "86400"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: dedupe:redis-feature
+      content: '"dedupe:redis",'

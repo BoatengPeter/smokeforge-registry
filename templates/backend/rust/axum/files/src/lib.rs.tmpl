@@ -5,9 +5,11 @@ pub mod config;
 pub mod error;
 pub mod health;
 pub mod json;
+pub mod metrics;
 pub mod ratelimit;
 pub mod request_id;
 pub mod request_log;
+pub mod request_telemetry;
 pub mod response;
 pub mod state;
 pub mod telemetry;
@@ -17,11 +19,11 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json, Router,
-    extract::State,
     http::{HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{from_fn, from_fn_with_state},
     routing::get,
 };
+use opentelemetry::{KeyValue, metrics::Meter, trace::Status};
 use serde::Serialize;
 use tower_http::{
     catch_panic::CatchPanicLayer,
@@ -30,6 +32,8 @@ use tower_http::{
     set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
+use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
@@ -39,6 +43,7 @@ use crate::{
     error::AppError,
     health::{health_check, ready_check},
     json::UnknownFields,
+    metrics::Metrics,
     ratelimit::{IdentityResolver, Limiter, Store},
     state::AppState,
 };
@@ -81,6 +86,8 @@ pub struct Features {
     pub login_routes: Vec<String>,
     /// Shares rate limits between instances.
     pub rate_limit_store: Option<Arc<dyn Store>>,
+    /// Records metrics here instead of on the global meter, mainly for tests.
+    pub meter: Option<Meter>,
 }
 
 impl Features {
@@ -142,12 +149,17 @@ pub fn app_with_features(
         cors
     };
 
+    let metrics = features
+        .meter
+        .as_ref()
+        .map_or_else(Metrics::default, Metrics::new);
     let budgets = Budgets::new(config);
     let limiter = Arc::new(Limiter::new(
         config,
         features.rate_limit_store,
         features.identity,
         features.login_routes,
+        metrics.clone(),
     )?);
     let unknown_fields: UnknownFields = config.json_unknown_fields.parse()?;
     let request_log = request_log::RequestLog::new(config)?;
@@ -163,6 +175,7 @@ pub fn app_with_features(
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(Extension(unknown_fields))
+        .layer(Extension(metrics.clone()))
         .layer(from_fn_with_state(budgets.clone(), budget::deadline))
         .layer(from_fn_with_state(limiter, ratelimit::limit))
         .layer(from_fn_with_state(budgets, budget::body_limit))
@@ -195,12 +208,13 @@ pub fn app_with_features(
         router
     };
     let router = router
+        .layer(from_fn_with_state(metrics, request_telemetry::measure))
         // The request line replaces tower-http's own request events.
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(request_id::RequestSpan)
+                .make_span_with(request_telemetry::RequestSpan::new(config)?)
                 .on_request(())
-                .on_response(())
+                .on_response(request_telemetry::RecordStatus)
                 .on_failure(()),
         )
         // Outermost, so every layer and the request span see the final ID.
@@ -217,10 +231,38 @@ pub fn app_with_features(
 }
 
 #[utoipa::path(get, path = "/api/v1/ping", responses((status = 200, body = PingResponse)))]
-async fn ping(State(_state): State<AppState>) -> Result<Json<PingResponse>, AppError> {
-    Ok(Json(PingResponse {
-        message: "pong".to_owned(),
-    }))
+async fn ping(Extension(metrics): Extension<Metrics>) -> Result<Json<PingResponse>, AppError> {
+    let message = observe_ping(&metrics, async { Ok("pong".to_owned()) }).await?;
+
+    Ok(Json(PingResponse { message }))
+}
+
+/// Runs the application call in its own span and counts it by outcome, as the
+/// worked example of custom telemetry. Attributes stay low-cardinality: a fixed
+/// outcome, never the message or an ID.
+async fn observe_ping(
+    metrics: &Metrics,
+    call: impl Future<Output = Result<String, AppError>>,
+) -> Result<String, AppError> {
+    let span = tracing::info_span!("ping");
+    let result = call.instrument(span.clone()).await;
+
+    let outcome = match &result {
+        Ok(_) => "success",
+        Err(error) => {
+            span.add_event(
+                "exception",
+                vec![KeyValue::new("exception.message", error.to_string())],
+            );
+            span.set_status(Status::error("ping failed"));
+            "failure"
+        }
+    };
+    metrics
+        .ping_calls
+        .add(1, &[KeyValue::new("outcome", outcome)]);
+
+    result
 }
 
 async fn not_found() -> AppError {
@@ -268,4 +310,34 @@ fn parse_headers(value: &str) -> Result<Vec<HeaderName>, Box<dyn std::error::Err
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use opentelemetry::trace::TracerProvider;
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_failed_ping_marks_its_span() {
+        let spans = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(spans.clone())
+            .build();
+        let subscriber =
+            tracing_subscriber::registry().with(telemetry::spans(provider.tracer("test")));
+        let _default = tracing::subscriber::set_default(subscriber);
+
+        let result = observe_ping(&Metrics::default(), async {
+            Err(AppError::not_found("missing"))
+        })
+        .await;
+
+        assert!(result.is_err());
+        let finished = spans.get_finished_spans().expect("finished spans");
+        assert_eq!(finished[0].name, "ping");
+        assert_eq!(finished[0].status, Status::error("ping failed"));
+    }
 }

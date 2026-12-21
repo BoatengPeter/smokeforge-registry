@@ -1,7 +1,7 @@
 //! Request IDs: a valid incoming `X-Request-ID` (at most 128 characters of
 //! `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`) is kept and anything else is replaced
-//! by a UUIDv7. The ID is echoed in the response and recorded on the request
-//! span, so every log line of the request carries it as `request_id`.
+//! by a UUIDv7. The ID is echoed in the response, and the request span puts it
+//! on every log line of the request as `request_id`.
 
 use axum::{
     extract::Request,
@@ -9,8 +9,6 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use tower_http::trace::MakeSpan;
-use tracing::Span;
 use uuid::Uuid;
 
 /// The request and response header that carries the ID.
@@ -49,24 +47,6 @@ pub async fn assign(mut request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response.headers_mut().insert(HEADER, value);
     response
-}
-
-/// Opens the request span with the request's ID for `TraceLayer`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RequestSpan;
-
-impl<B> MakeSpan<B> for RequestSpan {
-    fn make_span(&mut self, request: &axum::http::Request<B>) -> Span {
-        let request_id = request
-            .headers()
-            .get(&HEADER)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-
-        // ERROR keeps the span enabled at every LOG_LEVEL, so even warn and
-        // error lines carry request_id. Span levels only filter spans.
-        tracing::error_span!("request", request_id)
-    }
 }
 
 #[cfg(test)]

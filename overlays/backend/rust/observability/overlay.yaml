@@ -1,0 +1,96 @@
+id: observability
+name: Observability (OpenTelemetry)
+files: files
+# The base already instruments against the OpenTelemetry API and pins the SDK
+# and exporter crates in Cargo.toml, unused, so this overlay never edits
+# Cargo.toml and stays removable.
+ops:
+  - addFiles:
+      - {path: src/observability/mod.rs, dest: src/observability/mod.rs}
+      - {path: src/observability/export.rs, dest: src/observability/export.rs}
+      - {path: src/observability/process.rs, dest: src/observability/process.rs}
+      - {path: src/config/config_observability.rs, dest: src/config/config_observability.rs}
+      - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-modules
+      marker: observability-config-module
+      content: 'mod config_observability;'
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-fields
+      marker: observability-config
+      content: |-
+        #[serde(deserialize_with = "figment::util::bool_from_str_or_int")]
+        pub otel_sdk_disabled: bool,
+        pub otel_exporter_otlp_endpoint: String,
+        pub otel_exporter_otlp_protocol: String,
+        pub otel_service_name: String,
+        pub otel_traces_sampler: String,
+        pub otel_traces_sampler_arg: f64,
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-defaults
+      marker: observability-defaults
+      content: |-
+        otel_sdk_disabled: false,
+        otel_exporter_otlp_endpoint: String::new(),
+        otel_exporter_otlp_protocol: "http/protobuf".to_owned(),
+        otel_service_name: String::new(),
+        otel_traces_sampler: "parentbased_traceidratio".to_owned(),
+        otel_traces_sampler_arg: 1.0,
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-validation
+      marker: observability-validation
+      content: 'self.validate_observability()?;'
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: observability-feature
+      content: '"observability",'
+  - insertAfter:
+      file: src/lib.rs
+      anchor: lib-modules
+      marker: observability-module
+      content: 'pub mod observability;'
+  - insertAfter:
+      file: src/main.rs
+      anchor: import-observability
+      marker: observability-import
+      content: 'use {{.crate_name}}::observability::Observability;'
+  - insertAfter:
+      file: src/main.rs
+      anchor: main-telemetry-sdk
+      marker: observability-sdk
+      content: 'let observability = Observability::install(&config)?;'
+  - insertAfter:
+      file: src/main.rs
+      anchor: main-telemetry
+      marker: observability-main
+      content: 'observability.log_state();'
+  - insertAfter:
+      file: src/main.rs
+      anchor: main-telemetry-stop
+      marker: observability-stop
+      content: |-
+        // Last, so it flushes what every other component recorded.
+        observability.stop(Duration::from_secs(config.shutdown_timeout_seconds));
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: observability-env
+      content: |-
+        # --- Observability (OpenTelemetry) -----------------------------------------
+        # Traces and metrics are pushed over OTLP/HTTP; logs stay on stdout.
+        # Export is off until OTEL_EXPORTER_OTLP_ENDPOINT is set, for example
+        # http://localhost:4318. OTEL_SDK_DISABLED=true turns telemetry off
+        # completely. OTEL_SERVICE_NAME defaults to SERVICE_NAME. Keep
+        # OTEL_TRACES_SAMPLER_ARG at 1.0 locally; about 0.1 suits busy production.
+        # OTEL_METRIC_EXPORT_INTERVAL is in milliseconds. See docs/OBSERVABILITY.md.
+  - env: {key: OTEL_EXPORTER_OTLP_ENDPOINT, example: ""}
+  - env: {key: OTEL_SERVICE_NAME, example: ""}
+  - env: {key: OTEL_TRACES_SAMPLER, example: parentbased_traceidratio}
+  - env: {key: OTEL_TRACES_SAMPLER_ARG, example: "1.0"}
+  - env: {key: OTEL_METRIC_EXPORT_INTERVAL, example: "60000"}
+  - env: {key: OTEL_SDK_DISABLED, example: "false"}

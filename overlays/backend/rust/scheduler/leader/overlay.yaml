@@ -47,3 +47,8 @@ ops:
   - env: {key: SCHEDULER_LEASE_TTL_SECONDS, example: "30"}
   - env: {key: SCHEDULER_LEASE_RENEW_SECONDS, example: "10"}
   - env: {key: SCHEDULER_LEASE_RETRY_SECONDS, example: "5"}
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: scheduler:leader-feature
+      content: '"scheduler:leader",'
