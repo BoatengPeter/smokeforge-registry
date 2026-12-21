@@ -1,5 +1,10 @@
 # Registry verification
 
+CI (`.github/workflows/ci.yml`) runs only when started by hand, to save
+Actions minutes: use the Actions tab or `gh workflow run ci.yml --ref <branch>`.
+Pushes and pull requests do not trigger it. Run the scripts below locally for
+the templates a change touches.
+
 `verify-templates.sh` builds generated Go projects from this registry and
 validates them, including `golangci-lint run ./...` against each project's own
 `.golangci.yml` (requires golangci-lint v2.11.0, the version generated CI pins).

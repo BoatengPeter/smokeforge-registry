@@ -1,9 +1,8 @@
 name: ci
 
+# Manual only, to save Actions minutes: run it from the Actions tab or with
+# `gh workflow run ci.yml --ref <branch>` (for example before a release).
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
