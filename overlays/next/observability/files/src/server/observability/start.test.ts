@@ -3,7 +3,7 @@
 import { trace } from "@opentelemetry/api";
 import { createLogger } from "@/server/logger";
 import { loadTelemetrySettings } from "@/server/observability/settings";
-import { buildSampler, startTelemetry } from "@/server/observability/start";
+import { buildResource, buildSampler, startTelemetry } from "@/server/observability/start";
 
 function capture() {
   const lines: Record<string, unknown>[] = [];
@@ -30,6 +30,36 @@ describe("without export", () => {
 
     expect(lines).toEqual([expect.objectContaining({ level: "info", msg: "telemetry export disabled", reason })]);
     expect(trace.getTracer("test").startSpan("work").isRecording()).toBe(false);
+  });
+});
+
+describe("resource", () => {
+  const settings = { serviceName: "shop-web", version: "1.0.0", environment: "staging" };
+  const original = process.env.OTEL_RESOURCE_ATTRIBUTES;
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.OTEL_RESOURCE_ATTRIBUTES;
+    } else {
+      process.env.OTEL_RESOURCE_ATTRIBUTES = original;
+    }
+  });
+
+  it("names the process with a random UUID", () => {
+    delete process.env.OTEL_RESOURCE_ATTRIBUTES;
+
+    expect(buildResource(settings).attributes).toEqual({
+      "service.name": "shop-web",
+      "service.version": "1.0.0",
+      "deployment.environment.name": "staging",
+      "service.instance.id": expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    });
+  });
+
+  it("takes the instance ID from OTEL_RESOURCE_ATTRIBUTES", () => {
+    process.env.OTEL_RESOURCE_ATTRIBUTES = "service.instance.id=replica-7";
+
+    expect(buildResource(settings).attributes["service.instance.id"]).toBe("replica-7");
   });
 });
 

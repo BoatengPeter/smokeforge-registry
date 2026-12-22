@@ -81,7 +81,8 @@ DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.
 DB_DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]
 SPAN_STATUS_ERROR = 2
 # Export fast so a run takes seconds; the shipped default is one minute.
-FAST_EXPORT = {"OTEL_METRIC_EXPORT_INTERVAL": "300", "OTEL_BSP_SCHEDULE_DELAY": "100"}
+# The runner's own resource attributes must not reach the app.
+FAST_EXPORT = {"OTEL_METRIC_EXPORT_INTERVAL": "300", "OTEL_BSP_SCHEDULE_DELAY": "100", "OTEL_RESOURCE_ATTRIBUTES": ""}
 # Time without export after which an app that should send nothing is believed.
 QUIET = 2.0
 
@@ -535,6 +536,50 @@ def query_strings():
     return {"on a span": bool(leaks)}
 
 
+def instance_ids(spans, metrics):
+    """Every service.instance.id the exports carry; None for a missing one."""
+    return {entry["resource"].get("service.instance.id") for entry in [*spans, *metrics]}
+
+
+def is_random_uuid(value):
+    try:
+        return uuid.UUID(value).version == 4 and str(uuid.UUID(value)) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def replica_ids(name, attributes=""):
+    """The instance IDs of one more process, from its spans and its metrics."""
+    receiver.reset()
+    app = started(name, {
+        **FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false",
+        "OTEL_TRACES_SAMPLER_ARG": "1.0", "OTEL_RESOURCE_ATTRIBUTES": attributes,
+    })
+    if app is None:
+        return set()
+    call("GET", "/api/v1/ping")
+    receiver.wait(lambda spans, metrics: spans and metrics)
+    app.stop()
+    spans, metrics, _ = receiver.snapshot()
+    return instance_ids(spans, metrics) if spans and metrics else set()
+
+
+def service_instance(first):
+    """Each process names itself with one random service.instance.id, so the
+    metrics of replicas do not collide; OTEL_RESOURCE_ATTRIBUTES overrides it.
+    first holds the IDs the exporting app sent."""
+    second = replica_ids("second replica")
+    overridden = replica_ids("named replica", "service.instance.id=replica-7,contract.extra=kept")
+    result = {
+        "one random UUID per process": all(len(ids) == 1 and is_random_uuid(*ids) for ids in (first, second)),
+        "replicas differ": bool(first and second) and first.isdisjoint(second),
+        "OTEL_RESOURCE_ATTRIBUTES wins": overridden == {"replica-7"},
+    }
+    if not all(result.values()):
+        problems.append(f"service.instance.id: {result}, first {first}, second {second}, overridden {overridden}")
+    return result
+
+
 def no_log_export():
     _, _, requests = receiver.snapshot()
     paths = sorted({path for path, _ in requests})
@@ -588,6 +633,7 @@ def exporting():
     results["app metrics"] = app_metrics()
     app.stop()
     results["export routes"] = no_log_export()
+    results["service.instance.id"] = service_instance(instance_ids(*receiver.snapshot()[:2]))
     if not results["startup features include observability"] or results["export enabled lines"] != 1:
         problems.append(f"startup: features {startup_features(app)}, enabled lines {results['export enabled lines']}")
     return results
@@ -948,6 +994,9 @@ def jobs(app):
         return None
 
     found = receiver.wait(find, timeout=2 * WAIT)
+    # The API, the worker, and the scheduler share a service name here.
+    receiver.wait(lambda spans, metrics: len(instance_ids(spans, metrics)) >= 3)
+    instances = instance_ids(*receiver.snapshot()[:2])
     worker.stop()
     scheduler.stop()
     if not found:
@@ -975,6 +1024,7 @@ def jobs(app):
         "links on process": len(process["links"]),
         "worker log line carries the span": any(line.get("span_id") == process["span_id"] for line in lines),
         "enabled lines": [len(a.messages("telemetry export enabled")) for a in (worker, scheduler)],
+        "each process has its own instance ID": len(instances) == 3 and all(map(is_random_uuid, instances)),
     }
     messaging = [
         "app.job.type", "messaging.destination.name", "messaging.message.id", "messaging.operation.name",
@@ -998,6 +1048,7 @@ def jobs(app):
         "links on process": 1,
         "worker log line carries the span": True,
         "enabled lines": [1, 1],
+        "each process has its own instance ID": True,
     })
 
 

@@ -23,13 +23,14 @@ do nothing.
 | `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Follows the caller's sampling decision and samples new traces by ratio. Also accepted: `parentbased_always_on`, `parentbased_always_off`, `traceidratio`, `always_on`, `always_off`. |
 | `OTEL_TRACES_SAMPLER_ARG` | `1.0` | The ratio, from 0 to 1. Keep 1.0 locally; about 0.1 suits busy production. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
+| `OTEL_RESOURCE_ATTRIBUTES` | empty | More resource attributes for every span and metric, as `key=value,key=value`. A `service.instance.id` here replaces the default, a random UUID that each process generates when it starts. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | The only supported protocol. Startup fails on any other value. |
 
 The exporters also read the standard `OTEL_EXPORTER_OTLP_HEADERS`,
 `OTEL_EXPORTER_OTLP_TIMEOUT`, and per-signal `OTEL_EXPORTER_OTLP_TRACES_*` and
-`OTEL_EXPORTER_OTLP_METRICS_*` settings. `OTEL_RESOURCE_ATTRIBUTES` adds
-resource attributes. Put collector credentials in `OTEL_EXPORTER_OTLP_HEADERS`,
-never in the endpoint URL. Keep them in your secret store, not in `.env.example`.
+`OTEL_EXPORTER_OTLP_METRICS_*` settings. Put collector credentials in
+`OTEL_EXPORTER_OTLP_HEADERS`, never in the endpoint URL.
+Keep them in your secret store, not in `.env.example`.
 
 Startup logs exactly one line about export:
 
@@ -208,9 +209,12 @@ Open Grafana at http://localhost:3001 to explore traces and metrics. The image i
   name translation (`UnderscoreEscapingWithSuffixes`), which the shipped rules and
   dashboards expect, and set `storage.tsdb.out_of_order_time_window` (for example
   `10m`) so that late batches are kept.
-- **Several instances.** Give each one its own `service.instance.id`, for example
-  `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<pod or host name>`. Without it
-  their counters overwrite each other in Prometheus.
+- **Several instances.** Every process names itself with its own
+  `service.instance.id`, the `instance` label in Prometheus, so the metrics of
+  replicas do not overwrite each other. The default is random, so each restart
+  starts new series. To use a name you recognise, set
+  `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<pod name>`. Keep it unique: an
+  API and a worker with the same service name need different values too.
 - **Retention.** Keep metrics longer than the 30-day SLO window; Prometheus keeps
   15 days by default (`--storage.tsdb.retention.time`). Traces are larger and
   rarely read after a week or two.

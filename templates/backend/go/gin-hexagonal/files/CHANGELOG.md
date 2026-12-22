@@ -41,6 +41,9 @@ to the version and date, and start a new one.
   dashboards, and scrape targets under `deploy/observability`.
 - With the `backup:wal-g` feature: a PostgreSQL metrics exporter, alerts when WAL
   archiving fails or goes stale, and a backup dashboard.
+- With the `observability` feature: every process reports its own
+  `service.instance.id`, a random UUID by default, so the metrics of replicas do
+  not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 - With the `error-tracking:sentry` feature: panics and unexpected errors are

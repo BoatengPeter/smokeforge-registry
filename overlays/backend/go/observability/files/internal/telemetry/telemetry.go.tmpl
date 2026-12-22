@@ -42,16 +42,7 @@ func installSDK(ctx context.Context, cfg config.Config, logger *zap.Logger) (sto
 		return func() {}, nil
 	}
 
-	res, err := resource.New(
-		ctx,
-		resource.WithFromEnv(),
-		resource.WithAttributes(
-			semconv.ServiceName(cfg.TelemetryServiceName()),
-			semconv.ServiceVersion(version.Version()),
-			semconv.DeploymentEnvironmentNameKey.String(cfg.AppEnv),
-		),
-		resource.WithSchemaURL(semconv.SchemaURL),
-	)
+	res, err := newResource(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("build telemetry resource: %w", err)
 	}
@@ -111,6 +102,23 @@ func disabledReason(cfg config.Config) string {
 	default:
 		return ""
 	}
+}
+
+// newResource describes this process on every span and metric. Later options
+// win: WithService generates a random service.instance.id, so that the metrics of
+// replicas do not collide, and OTEL_RESOURCE_ATTRIBUTES can replace it.
+func newResource(ctx context.Context, cfg config.Config) (*resource.Resource, error) {
+	return resource.New(
+		ctx,
+		resource.WithService(),
+		resource.WithFromEnv(),
+		resource.WithAttributes(
+			semconv.ServiceName(cfg.TelemetryServiceName()),
+			semconv.ServiceVersion(version.Version()),
+			semconv.DeploymentEnvironmentNameKey.String(cfg.AppEnv),
+		),
+		resource.WithSchemaURL(semconv.SchemaURL),
+	)
 }
 
 // sampler builds OTEL_TRACES_SAMPLER with OTEL_TRACES_SAMPLER_ARG as the
