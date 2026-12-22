@@ -187,6 +187,11 @@ shape="$TMP/shape"
   --no-input --no-git
 check_root "$shape"
 check_jobs "$shape" api web electron
+# auth:bff completes the sign-in that totp interrupts, on the same API route.
+test -f "$shape/apps/web/src/app/api/auth/login/totp/route.ts"
+test -f "$shape/apps/web/src/components/auth/second-factor-form.tsx"
+grep -q '/api/v1/auth/login/totp' "$shape/apps/web/src/app/api/auth/login/totp/route.ts"
+grep -q '/api/v1/auth/login/totp' "$shape/apps/api/internal/auth/http/openapi.yaml"
 refute grep -q 'pnpm/action-setup' "$shape/.github/workflows/ci.yml"
 
 echo "== fullstack root: API + web + Android, CI"

@@ -275,6 +275,7 @@ Rules:
 ## Documentation
 
 - `README.md` — setup, commands, configuration, deployment.
+- `docs/ARCHITECTURE.md` — code map, request flow, and change guide.
 - `DEPLOYMENT.md` — deployment checklist and environment matrix.
 - `AGENTS.md` — agent mindmap and skill routing.
 - `CLAUDE.md` — Claude quick guide.

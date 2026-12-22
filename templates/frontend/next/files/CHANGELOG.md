@@ -44,9 +44,15 @@ to the version and date, and start a new one.
   environment, `request_id`, and route, and the trace ID when `observability` is
   on. Request headers, bodies, and query strings are never sent, and secrets are
   redacted as in the logs. See `docs/ERROR_TRACKING.md`.
+- With the `auth:bff` feature: accounts with two-factor authentication on can sign
+  in. The sign-in screen asks for a code or a recovery code after the password.
+- `docs/ARCHITECTURE.md`: code map, request flow, and change guide.
 
 ### Changed
 
+- With the `auth:bff` feature: when a second factor is needed, `/api/auth/login`
+  answers `202` with `{ "data": { "status": "second_factor_required" } }` instead of
+  a `401 mfa_required` error.
 - An invalid `LOG_LEVEL` or `APP_ENV` stops the server at startup.
   `LOG_LEVEL` accepts `debug`, `info`, `warn`, `error`, and `silent`.
 - `withApi` takes the route pattern first: `withApi("/api/health", handler)`.
