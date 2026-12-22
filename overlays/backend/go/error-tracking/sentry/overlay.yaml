@@ -1,0 +1,47 @@
+id: error-tracking:sentry
+name: Error tracking (Sentry)
+files: files
+# addDependency keeps the Sentry SDK out of projects without the feature. Taking
+# it back needs smokeforge newer than v0.3.13; older ones refuse to remove it.
+ops:
+  - addDependency: {file: go.mod, module: github.com/getsentry/sentry-go, version: v0.50.1}
+  - addFiles:
+      - {path: internal/errortracking/sentry.go.tmpl, dest: internal/errortracking/sentry.go}
+      - {path: internal/errortracking/sentry_test.go.tmpl, dest: internal/errortracking/sentry_test.go}
+      - {path: docs/ERROR_TRACKING.md, dest: docs/ERROR_TRACKING.md}
+  - insertAfter:
+      file: internal/config/config.go
+      anchor: config-fields
+      marker: sentry-config
+      content: 'SentryDSN string `env:"SENTRY_DSN"`'
+  - insertBefore:
+      file: internal/config/config.go
+      anchor: config-features
+      marker: sentry-feature
+      content: '"error-tracking:sentry",'
+  - insertAfter:
+      file: cmd/api/main.go
+      anchor: import-telemetry
+      marker: sentry-import
+      content: '"{{.module_path}}/internal/errortracking"'
+  - insertAfter:
+      file: cmd/api/main.go
+      anchor: main-telemetry
+      marker: sentry-main
+      content: |-
+        stopErrorTracking, err := errortracking.Start(cfg, logger)
+        if err != nil {
+        	return fmt.Errorf("start error tracking: %w", err)
+        }
+
+        // Deferred early, so it sends what is pending after the server has stopped.
+        defer stopErrorTracking()
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: sentry-env
+      content: |-
+        # --- Error tracking (Sentry) -------------------------------------------------
+        # Panics and unexpected errors are sent to this DSN. Nothing is sent while it
+        # is empty: keep it so for local work and tests. See docs/ERROR_TRACKING.md.
+  - env: {key: SENTRY_DSN, example: ""}

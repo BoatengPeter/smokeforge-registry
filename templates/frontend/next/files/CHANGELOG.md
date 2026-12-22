@@ -36,6 +36,11 @@ to the version and date, and start a new one.
   project was generated with.
 - Unexpected Route Handler errors are logged as `panic recovered` with their
   stack and `request_id`.
+- With the `error-tracking:sentry` feature: unhandled server and browser errors are
+  sent to Sentry once `SENTRY_DSN` is set, one event each, with the release,
+  environment, `request_id`, and route, and the trace ID when `observability` is
+  on. Request headers, bodies, and query strings are never sent, and secrets are
+  redacted as in the logs. See `docs/ERROR_TRACKING.md`.
 
 ### Changed
 

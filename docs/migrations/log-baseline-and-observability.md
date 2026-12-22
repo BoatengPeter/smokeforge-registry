@@ -160,13 +160,27 @@ Things that change for whoever reads the logs:
 
 ### Error tracking (Sentry)
 
-<!-- TODO(smokeforge-registry#42): fill in when error-tracking:sentry ships. -->
+Optional, and independent of `observability`: port it now, or later in the same way.
+To include it, generate the **new** reference of each app with
+`--feature error-tracking:sentry` as well. The diff then also brings the Sentry
+client, its dependency, and `docs/ERROR_TRACKING.md`. The hooks it uses are in every
+new project, so they arrive with the log baseline either way.
 
-**Not available yet.** The `error-tracking:sentry` feature is specified in
-[#33](https://github.com/BoatengPeter/smokeforge-registry/issues/33) and tracked in
-[#42](https://github.com/BoatengPeter/smokeforge-registry/issues/42), which will
-complete this section. Do not wait for it: it is independent of the steps above and
-can be ported later in the same way.
+- **Find the other ways out.** Only failures that pass the shared code are reported:
+  panics, `response.WriteInternalError` in Go, `AppError::internal` in Rust, and
+  `toErrorResponse` or an uncaught error in Next.js. Search for handlers that answer
+  500 themselves and let them use it.
+- **Error messages are sent as they are.** Redaction covers keys, not text. Search for
+  messages built from data (`fmt.Errorf` with a name or an email address, for
+  example) before you set a DSN, above all in a health or school app.
+- **Your redaction list applies.** The personal-data fields you added for the logs are
+  redacted in events too.
+- **Another Sentry setup.** If the app already has one, remove it first. Two clients
+  report everything twice, and `@sentry/nextjs` brings its own instrumentation.
+- **It is off until you set `SENTRY_DSN`**, and for the browser
+  `NEXT_PUBLIC_SENTRY_DSN` when the web app is built. Use a Sentry project per app.
+- **Source maps.** The web app's workflow uploads them once the repository has the
+  `SENTRY_AUTH_TOKEN` secret. If you wrote your own workflow, copy that step.
 
 ## 5. Prove it
 
@@ -183,6 +197,10 @@ Automate the first four as tests at the API's HTTP boundary.
       request that reads data is **one trace** across web, API, and database
       (**Explore > Tempo**), and its `trace_id` is in both apps' logs.
 - [ ] **Dashboards > App > Golden signals** shows data for both services.
+- [ ] With error tracking: a test-only route that panics gives one Sentry event with
+      the release, the environment, the `request_id`, and the trace ID, and without
+      a secret planted in its headers. Without `SENTRY_DSN`, each app logs one
+      `error tracking disabled` line.
 
 ## 6. Record the port
 

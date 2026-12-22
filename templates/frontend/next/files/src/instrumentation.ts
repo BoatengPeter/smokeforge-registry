@@ -13,3 +13,5 @@ export async function register() {
   const { startLifecycleLogging } = await import("@/server/lifecycle");
   await startLifecycleLogging();
 }
+
+// smokeforge:anchor instrumentation-hooks

@@ -1,0 +1,127 @@
+id: error-tracking:sentry
+name: Error tracking (Sentry)
+files: files
+# addDependency keeps the Sentry SDKs out of projects without the feature. Taking
+# them back needs smokeforge newer than v0.3.13; older ones refuse to remove it.
+# @sentry/node and @sentry/browser instead of @sentry/nextjs: its build plugin and
+# instrumentation would work against the app's own OpenTelemetry setup.
+ops:
+  - addDependency: {file: package.json, module: "@sentry/browser", version: 11.28.0}
+  - addDependency: {file: package.json, module: "@sentry/node", version: 11.28.0}
+  - addFiles:
+      - {path: src/instrumentation-client.ts, dest: src/instrumentation-client.ts}
+      - {path: src/lib/error-tracking/browser.ts, dest: src/lib/error-tracking/browser.ts}
+      - {path: src/lib/error-tracking/browser.test.ts, dest: src/lib/error-tracking/browser.test.ts}
+      - {path: src/server/error-tracking/report.ts, dest: src/server/error-tracking/report.ts}
+      - {path: src/server/error-tracking/scope.ts, dest: src/server/error-tracking/scope.ts}
+      - {path: src/server/error-tracking/settings.ts, dest: src/server/error-tracking/settings.ts}
+      - {path: src/server/error-tracking/settings.test.ts, dest: src/server/error-tracking/settings.test.ts}
+      - {path: src/server/error-tracking/start.ts, dest: src/server/error-tracking/start.ts}
+      - {path: src/server/error-tracking/start.test.ts, dest: src/server/error-tracking/start.test.ts}
+      - {path: docs/ERROR_TRACKING.md, dest: docs/ERROR_TRACKING.md}
+  - insertBefore:
+      file: src/server/lifecycle.ts
+      anchor: config-features
+      marker: sentry-feature
+      content: '"error-tracking:sentry",'
+  - insertAfter:
+      file: src/server/lifecycle.ts
+      anchor: startup-checks
+      marker: sentry-settings
+      content: |-
+        const { loadErrorTrackingSettings } = await import("@/server/error-tracking/settings");
+        loadErrorTrackingSettings(source);
+  - insertAfter:
+      file: src/server/lifecycle.ts
+      anchor: startup-telemetry
+      marker: sentry-start
+      content: |-
+        const { loadErrorTrackingSettings } = await import("@/server/error-tracking/settings");
+        const { startErrorTracking } = await import("@/server/error-tracking/start");
+        startErrorTracking(loadErrorTrackingSettings(source), logger);
+  - insertAfter:
+      file: src/instrumentation.ts
+      anchor: instrumentation-hooks
+      marker: sentry-request-errors
+      content: |-
+        // Next.js calls this for errors of pages and Server Actions, and of Route
+        // Handlers without withApi.
+        export const onRequestError: import("next").Instrumentation.onRequestError = async (...failure) => {
+          if (process.env.NEXT_RUNTIME === "nodejs") {
+            const { reportRequestError } = await import("@/server/error-tracking/report");
+            await reportRequestError(...failure);
+          }
+        };
+  - insertAfter:
+      file: src/server/request-context.ts
+      anchor: request-context-imports
+      marker: sentry-scope-import
+      content: 'import { isolate } from "@/server/error-tracking/scope";'
+  - insertAfter:
+      file: src/server/request-context.ts
+      anchor: request-scope
+      marker: sentry-scope
+      content: 'work = isolate(request, work);'
+  - insertAfter:
+      file: src/lib/api/error-response.ts
+      anchor: error-response-imports
+      marker: sentry-report-import
+      content: 'import { reportError } from "@/server/error-tracking/report";'
+  - insertAfter:
+      file: src/lib/api/error-response.ts
+      anchor: report-error
+      marker: sentry-report
+      content: 'reportError(error);'
+  - insertAfter:
+      file: next.config.ts
+      anchor: next-config-imports
+      marker: sentry-config-import
+      content: |-
+        import { glob, rm } from "node:fs/promises";
+        import { join } from "node:path";
+        import packageJson from "./package.json";
+  - insertAfter:
+      file: next.config.ts
+      anchor: next-config
+      marker: sentry-config
+      content: |-
+        // What the browser reports as its release and environment.
+        env: {
+          NEXT_PUBLIC_APP_VERSION: packageJson.version,
+          NEXT_PUBLIC_APP_ENV:
+            process.env.APP_ENV ?? (process.env.NODE_ENV === "production" ? "production" : "development"),
+        },
+        // Browser source maps are always built, so the deployed files are the ones
+        // whose maps were uploaded, and then removed: static files are public. Only
+        // the build for the upload keeps them. Never deploy that one.
+        productionBrowserSourceMaps: true,
+        compiler: {
+          runAfterProductionCompile: async ({ distDir }) => {
+            if (process.env.SENTRY_SOURCE_MAPS !== "true") {
+              for await (const map of glob("static/**/*.map", { cwd: distDir })) {
+                await rm(join(distDir, map));
+              }
+            }
+          },
+        },
+        experimental: { serverSourceMaps: process.env.SENTRY_SOURCE_MAPS === "true" },
+  - insertAfter:
+      file: next.config.ts
+      anchor: turbopack-config
+      marker: sentry-debug-ids
+      content: |-
+        // Sentry finds the source map of a file by this ID, which depends only on
+        // the file's contents.
+        debugIds: true,
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: sentry-env
+      content: |-
+        # --- Error tracking (Sentry) -------------------------------------------------
+        # Unhandled server errors are sent to SENTRY_DSN, and browser errors to
+        # NEXT_PUBLIC_SENTRY_DSN, which is fixed when the app is built. Nothing is sent
+        # while they are empty: keep them so for local work and tests. See
+        # docs/ERROR_TRACKING.md.
+  - env: {key: SENTRY_DSN, example: ""}
+  - env: {key: NEXT_PUBLIC_SENTRY_DSN, example: ""}

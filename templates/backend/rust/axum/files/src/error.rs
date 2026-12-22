@@ -1,7 +1,13 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use thiserror::Error;
 
-use crate::response::{self, FieldError};
+use crate::{
+    error_tracking::{self, Failure, Stack},
+    response::{self, FieldError},
+};
+
+/// The code of an unexpected error. Only errors with this code are reported.
+const INTERNAL_ERROR: &str = "internal_error";
 
 /// Application error that converts into an RFC 9457 response.
 #[derive(Debug, Error)]
@@ -14,6 +20,7 @@ pub struct AppError {
     detail: String,
     fields: Vec<FieldError>,
     retry_after: Option<u64>,
+    stack: Stack,
 }
 
 impl AppError {
@@ -31,6 +38,11 @@ impl AppError {
             detail: detail.into(),
             fields: Vec::new(),
             retry_after: None,
+            stack: if code == INTERNAL_ERROR {
+                Stack::capture()
+            } else {
+                Stack::default()
+            },
         }
     }
 
@@ -43,6 +55,7 @@ impl AppError {
             detail: "One or more fields are invalid.".to_owned(),
             fields,
             retry_after: None,
+            stack: Stack::default(),
         }
     }
 
@@ -130,7 +143,7 @@ impl AppError {
     pub fn internal(detail: impl Into<String>) -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "internal_error",
+            INTERNAL_ERROR,
             "Internal server error",
             detail,
         )
@@ -139,6 +152,13 @@ impl AppError {
 
 impl axum::response::IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
+        if self.code == INTERNAL_ERROR {
+            error_tracking::report(Failure::Error {
+                detail: &self.detail,
+                stack: self.stack.get(),
+            });
+        }
+
         let mut problem =
             response::ProblemDetails::new(self.status, self.code, self.title, self.detail);
 

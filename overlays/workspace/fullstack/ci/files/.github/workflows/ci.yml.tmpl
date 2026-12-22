@@ -66,6 +66,22 @@ jobs:
         working-directory: apps/web
 {{- end}}
       - run: make -C apps/web ci
+      # Only with the error-tracking feature. The build with source maps is made for
+      # the upload alone and never deployed. See docs/ERROR_TRACKING.md.
+      - name: Upload source maps to Sentry
+        if: github.event_name == 'push' && hashFiles('apps/web/docs/ERROR_TRACKING.md') != ''
+        working-directory: apps/web
+        env:
+          SENTRY_AUTH_TOKEN: ${{"{{"}} secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{"{{"}} vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{"{{"}} vars.SENTRY_PROJECT }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "SENTRY_AUTH_TOKEN is not set; source maps are not uploaded."
+            exit 0
+          fi
+          env -u SENTRY_AUTH_TOKEN SENTRY_SOURCE_MAPS=true make build
+          npx --yes @sentry/cli@4.9.0 sourcemaps upload .next
 {{- if eq .workspace_desktop "desktop/electron"}}
 
   desktop:

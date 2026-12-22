@@ -183,6 +183,35 @@ without an incoming `traceparent`, and that the third party receives no
 pending spans and metrics. `verify-contract.sh` runs it last;
 `PROPAGATION_WORKDIR` keeps the workspace for a rerun.
 
+`verify-error-tracking.sh` checks **`error-tracking:sentry`** with a fake Sentry
+ingest endpoint (`contract/ingest.py`), driven by `contract/error_tracking.py`. It
+needs no Sentry account and no network beyond 127.0.0.1. It adds test-only routes (one
+that panics after putting its body into the event's context, one that fails
+unexpectedly, and one that answers 500 on purpose) to generated copies and checks, per
+stack:
+
+- **`remove`:** adding the feature and removing it again restores the project.
+  `Cargo.toml` and `package.json` are compared by content, because the CLI writes
+  them in its own layout. It needs a CLI newer than v0.3.13;
+- **`alone`:**
+  - without `SENTRY_DSN` nothing is sent, not even through a proxy, and one
+    `error tracking disabled` line says why; an invalid DSN stops the app without
+    printing the value;
+  - with a DSN, a panic and an unexpected error give one event each, with the
+    release, `APP_ENV`, a stack, and the `request_id`, method, and route tags; a 404
+    and the deliberate 500 give none;
+  - a secret planted in the headers, the query, and the body is in no byte sent, nor
+    is the client's address; secret keys in the context are censored;
+  - there is no trace ID, only events are sent (no transactions or sessions), and a
+    panic right before SIGTERM still arrives;
+- **`traces`:** the same with `observability` on. Events and log lines carry the trace
+  ID of the incoming `traceparent`, and Sentry's own requests are not traced.
+
+The summaries of the stacks are diffed. `ERROR_TRACKING_STACK` picks the stacks
+(default `"go/gin-flat rust/axum next"`), `ERROR_TRACKING_STEPS` the steps, and
+`ERROR_TRACKING_WORKDIR` keeps the projects for a rerun. `verify-contract.sh` runs
+all three.
+
 `verify-alert-rules.sh` checks the **monitoring files** without generating a
 project or needing `SMOKEFORGE_BIN`: `promtool` accepts every rule file, the unit
 tests in `observability/*.test.yaml` pass (burn rates that must and must not fire,

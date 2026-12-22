@@ -20,6 +20,7 @@ Feature overlays add their own documents when selected:
 - `SCHEDULER.md` — optional Redis scheduler leadership and failover.
 - `DEDUPE.md` — optional Redis job deduplication and its delivery guarantees.
 - `COMPRESSION.md` — optional gzip job compression and safety limits.
+- `ERROR_TRACKING.md` — Sentry setup, what is reported, and what an event holds.
 - `DOCKER.md` — full-stack Compose and the local-API/Docker-database workflow.
 - `CI.md` — GitHub Actions checks and integration-test notes.
 

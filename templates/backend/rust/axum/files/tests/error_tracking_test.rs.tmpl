@@ -1,0 +1,116 @@
+//! Which failures the application hands to error tracking. The reporter is
+//! process-wide, so everything is in one test.
+
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    Extension, Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Request, StatusCode},
+    routing::get,
+};
+use tower::ServiceExt;
+#[rustfmt::skip]
+use {{.crate_name}}::{
+    Features, app_with_features,
+    config::Config,
+    error::AppError,
+    error_tracking::{self, Failure, Reporter, RequestInfo},
+    state::AppState,
+    telemetry,
+};
+
+type Reports = Arc<Mutex<Vec<(String, Option<RequestInfo>)>>>;
+
+struct Recorder(Reports);
+
+impl Reporter for Recorder {
+    fn report(&self, failure: Failure<'_>) {
+        let text = match failure {
+            Failure::Panic(message) => format!("panic: {message}"),
+            Failure::Error { detail, stack } => {
+                assert!(stack.is_some(), "an error is reported with its stack");
+                format!("error: {detail}")
+            }
+        };
+        self.0
+            .lock()
+            .expect("reports lock")
+            .push((text, error_tracking::current_request()));
+    }
+}
+
+async fn fails() -> AppError {
+    AppError::internal("could not load the order")
+}
+
+async fn panics() {
+    panic!("no order");
+}
+
+async fn unavailable() -> AppError {
+    AppError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "not_ready",
+        "Not ready",
+        "Try again later.",
+    )
+}
+
+#[tokio::test]
+async fn only_unhandled_failures_are_reported() {
+    let config = Config::default();
+    telemetry::init(&config).expect("start logging");
+    let reports = Reports::default();
+    error_tracking::install(Recorder(reports.clone()));
+
+    let features = Features {
+        routes: Router::new()
+            .route("/fails/{id}", get(fails))
+            .route("/panics", get(panics))
+            .route("/unavailable", get(unavailable))
+            .route(
+                "/deliberate",
+                get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+            ),
+        ..Features::default()
+    };
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], 12345));
+    let app = app_with_features(&config, AppState::new("test"), features)
+        .expect("build router")
+        .layer(Extension(ConnectInfo(address)));
+
+    for (path, status) in [
+        ("/missing", 404),
+        ("/unavailable", 503),
+        ("/deliberate", 500),
+        ("/fails/7?token=planted", 500),
+        ("/panics", 500),
+    ] {
+        let request = Request::get(path)
+            .header("x-request-id", "request-1")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status().as_u16(), status, "{path}");
+    }
+
+    let request = |route: &str| {
+        Some(RequestInfo {
+            id: "request-1".to_owned(),
+            method: "GET",
+            route: Some(route.to_owned()),
+        })
+    };
+    assert_eq!(
+        *reports.lock().expect("reports lock"),
+        [
+            (
+                "error: could not load the order".to_owned(),
+                request("/fails/{id}")
+            ),
+            ("panic: no order".to_owned(), request("/panics")),
+        ]
+    );
+}

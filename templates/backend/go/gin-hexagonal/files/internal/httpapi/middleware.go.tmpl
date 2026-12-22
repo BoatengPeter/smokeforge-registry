@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/response"
 	"github.com/gin-gonic/gin"
@@ -50,7 +51,12 @@ func RequestIDMiddleware(logger *zap.Logger) gin.HandlerFunc {
 		c.Header(requestIDHeader, requestID)
 
 		requestLogger := logger.With(requestFields(c, requestID)...)
-		c.Request = c.Request.WithContext(logging.NewContext(c.Request.Context(), requestLogger))
+		ctx := logging.NewContext(c.Request.Context(), requestLogger)
+		c.Request = c.Request.WithContext(errortracking.NewContext(ctx, errortracking.Request{
+			ID:     requestID,
+			Method: c.Request.Method,
+			Route:  routePattern(c.FullPath()),
+		}))
 
 		// Code below the Gin layer logs the route pattern, not the raw path.
 		c.Request.Pattern = c.FullPath()
@@ -157,7 +163,8 @@ func routePattern(fullPath string) string {
 }
 
 // Recovery uses Gin's recovery wrapper and returns an RFC 9457 response while
-// logging the panic, its stack, and the route pattern at error level.
+// logging the panic, its stack, and the route pattern at error level. The
+// error-tracking feature also reports it.
 func Recovery(logger *zap.Logger) gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
 		fields := []zap.Field{
@@ -174,6 +181,7 @@ func Recovery(logger *zap.Logger) gin.HandlerFunc {
 		logging.FromContext(c.Request.Context(), logger).
 			WithOptions(zap.AddStacktrace(zapcore.FatalLevel)).
 			Error("panic recovered", fields...)
+		errortracking.ReportPanic(c.Request.Context(), recovered)
 
 		if !c.Writer.Written() {
 			response.WriteError(c, response.NewError(http.StatusInternalServerError, "internal_error", "Internal server error", "The request could not be completed."))

@@ -4,6 +4,7 @@ import { ZodError } from "zod";
 import { AppError } from "@/lib/api/app-error";
 import { failure } from "@/lib/api/envelope";
 import { logger } from "@/server/logger";
+// smokeforge:anchor error-response-imports
 
 export function toErrorResponse(error: unknown): NextResponse {
   if (error instanceof AppError) {
@@ -36,6 +37,7 @@ export function toErrorResponse(error: unknown): NextResponse {
     },
     "panic recovered",
   );
+  // smokeforge:anchor report-error
 
   return NextResponse.json(
     failure("internal_error", "An unexpected error occurred."),

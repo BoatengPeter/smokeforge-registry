@@ -71,6 +71,11 @@ client span per call to a dependency, HTTP and rate-limit metrics, and
 `trace_id` on log lines. It records nothing until the `observability` feature
 adds the SDK and exports over OTLP. The guide is `docs/OBSERVABILITY.md`.
 
+## Error tracking
+
+The `error-tracking:sentry` feature sends panics and unexpected errors to Sentry
+once `SENTRY_DSN` is set. Its guide is `docs/ERROR_TRACKING.md`.
+
 ## Response contract
 
 Use `crate::response` for HTTP response construction:

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+// smokeforge:anchor next-config-imports
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -15,7 +16,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   cacheComponents: true,
   partialPrefetching: true,
+  // smokeforge:anchor next-config
   turbopack: {
+    // smokeforge:anchor turbopack-config
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

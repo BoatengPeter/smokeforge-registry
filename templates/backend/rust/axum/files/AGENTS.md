@@ -37,6 +37,8 @@ src/health/        liveness and readiness routes
 src/db/            sqlx pool and database adapters (overlay)
 src/auth/          JWT auth service and routes (overlay)
 src/observability/ OpenTelemetry SDK and OTLP export (observability feature)
+src/error_tracking.rs  hands over panics and internal errors; the
+                   error-tracking feature adds the Sentry client
 docs/              API contract and architecture map
 tests/             integration tests and shared helpers
 ```
@@ -48,6 +50,10 @@ and infrastructure behind traits where a consumer needs substitution.
 Instrument with `tracing` spans and the OpenTelemetry API only; the
 `observability` feature adds the SDK and export. See "Telemetry" in
 [CONTEXT.md](CONTEXT.md).
+
+End an unexpected failure with `AppError::internal`: it is reported when the
+`error-tracking` feature is present. Say what failed, and never put a secret or
+personal data in the text.
 
 ## Project-scoped skills
 

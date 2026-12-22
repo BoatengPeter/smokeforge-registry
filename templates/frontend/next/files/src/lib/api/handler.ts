@@ -1,9 +1,10 @@
 import "server-only";
 import { toErrorResponse } from "@/lib/api/error-response";
+import { routePattern } from "@/lib/api/route-pattern";
 import { REQUEST_ID_HEADER, resolveRequestId } from "@/lib/request-id";
 import { clientAddress } from "@/server/client-address";
 import { logger, logSettings } from "@/server/logger";
-import { withRequestId } from "@/server/request-context";
+import { withRequest } from "@/server/request-context";
 import { traceRequest } from "@/server/telemetry";
 
 export type ApiHandler = (request: Request) => Response | Promise<Response>;
@@ -44,15 +45,12 @@ export function withApi(route: string, handler: ApiHandler, options: ApiOptions 
       return response;
     };
 
-    return withRequestId(requestId, () =>
+    const context = { requestId, method: request.method, route: pattern, signal: request.signal };
+
+    return withRequest(context, () =>
       options.probe ? serve() : traceRequest(request, pattern, logSettings.trustedProxies, serve),
     );
   };
-}
-
-// "[id]", "[...path]", and "[[...slug]]" become "{id}", "{path}", and "{slug}".
-function routePattern(route: string): string {
-  return route.replace(/\[{1,2}(?:\.\.\.)?([^\]]+)\]{1,2}/g, "{$1}");
 }
 
 // The request line has the same fields in every stack. The level follows the

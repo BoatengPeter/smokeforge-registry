@@ -52,6 +52,10 @@ before changing code.
   error level with `panic`, `location`, and `stack`. Inside a request it is
   `panic recovered` and carries `request_id`, and `CatchPanicLayer` answers
   with the RFC 9457 500; anywhere else it is `panic`.
+- `src/error_tracking.rs` receives every panic (from that hook) and every
+  `AppError` with the code `internal_error` (when it becomes a response). It does
+  nothing until the `error-tracking` feature installs a reporter. Other errors,
+  also a 5xx answered on purpose, are not reported.
 
 ## Telemetry (OpenTelemetry)
 

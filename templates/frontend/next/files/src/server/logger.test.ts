@@ -1,7 +1,7 @@
 /** @jest-environment node */
 
 import { createLogger, formatConsoleLine } from "@/server/logger";
-import { withRequestId } from "@/server/request-context";
+import { withRequest } from "@/server/request-context";
 
 function capture() {
   const lines: Record<string, unknown>[] = [];
@@ -35,7 +35,7 @@ describe("logger", () => {
   it("adds the request id inside a request", () => {
     const { lines, logger } = capture();
 
-    withRequestId("client-id", () => logger.info("inside"));
+    withRequest({ requestId: "client-id" }, () => logger.info("inside"));
     logger.info("outside");
 
     expect(lines[0].request_id).toBe("client-id");

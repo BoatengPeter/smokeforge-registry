@@ -3,6 +3,7 @@
 pub mod budget;
 pub mod config;
 pub mod error;
+pub mod error_tracking;
 pub mod health;
 pub mod json;
 pub mod metrics;
@@ -207,6 +208,7 @@ pub fn app_with_features(
     } else {
         router
     };
+    // smokeforge:anchor router-layers
     let router = router
         .layer(from_fn_with_state(metrics, request_telemetry::measure))
         // The request line replaces tower-http's own request events.

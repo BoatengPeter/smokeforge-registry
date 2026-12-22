@@ -22,13 +22,11 @@ import {
 } from "@opentelemetry/sdk-trace";
 import type { Logger } from "pino";
 import { PROBE_ROUTES } from "@/lib/api/probes";
+import { flushBeforeExit } from "@/server/flush-before-exit";
 import { observeEventLoop } from "@/server/observability/event-loop";
 import { ProbeFilter, QueryStringRemover } from "@/server/observability/next-spans";
 import { propagateTraceTo } from "@/server/observability/propagation";
 import type { TelemetrySettings } from "@/server/observability/settings";
-
-// Stays under the 10 seconds Docker waits between SIGTERM and SIGKILL.
-const FLUSH_TIMEOUT = 5_000;
 
 // Installs the OpenTelemetry SDK behind the API the rest of the app uses, and
 // pushes traces and metrics over OTLP/HTTP; logs stay on stdout. While export
@@ -104,32 +102,6 @@ export function startTelemetry(settings: TelemetrySettings, logger: Logger): () 
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-// On SIGTERM or SIGINT, Next.js finishes the open requests and then calls
-// process.exit, which would drop what has not been exported yet, and it offers
-// no hook in between. So once a signal arrives, the first process.exit waits
-// for the flush, for at most FLUSH_TIMEOUT.
-function flushBeforeExit(flush: () => Promise<void>): void {
-  let armed = false;
-
-  const arm = () => {
-    if (armed) {
-      return;
-    }
-
-    armed = true;
-    const exit = process.exit;
-
-    process.exit = ((code?: number) => {
-      process.exit = exit;
-      const timeout = new Promise((resolve) => setTimeout(resolve, FLUSH_TIMEOUT));
-      void Promise.race([flush(), timeout]).finally(() => exit(code));
-    }) as typeof process.exit;
-  };
-
-  process.on("SIGTERM", arm);
-  process.on("SIGINT", arm);
 }
 
 export function buildSampler({ sampler, samplerArg }: Pick<TelemetrySettings, "sampler" | "samplerArg">): Sampler {
