@@ -16,7 +16,10 @@ x-walg: &walg
 
 services:
   db:
-    build: .
+    build:
+      context: .
+      args:
+        POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:17-bookworm}
     image: ${DB_IMAGE:-postgres-walg:17}
     restart: unless-stopped
     environment:
@@ -24,6 +27,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+      # Read by postgres-exporter-role.sql.
+      POSTGRES_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD}
     command:
       - postgres
       - -c
@@ -39,6 +44,8 @@ services:
       - archive_timeout=60
     volumes:
       - data:/var/lib/postgresql/data
+      # Runs once, when the volume is empty.
+      - ./postgres-exporter-role.sql:/docker-entrypoint-initdb.d/postgres-exporter-role.sql:ro
     networks: [app]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
@@ -78,15 +85,16 @@ services:
       db:
         condition: service_healthy
 
-  # WAL archiving metrics on port 9187 of the application network, for the alerts
-  # in deploy/observability. The port is not published: metrics need no login.
+  # Database and WAL archiving metrics on port 9187 of the application network, for the
+  # alerts in deploy/observability. The port is not published: metrics need no login.
+  # It logs in as a pg_monitor role, never as the superuser.
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.21.1
     restart: unless-stopped
     environment:
       DATA_SOURCE_URI: db:5432/${POSTGRES_DB}?sslmode=disable
-      DATA_SOURCE_USER: ${POSTGRES_USER}
-      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+      DATA_SOURCE_USER: postgres_exporter
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD}
     networks: [app]
     depends_on:
       db:

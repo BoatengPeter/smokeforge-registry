@@ -32,3 +32,49 @@ tests:
     alert_rule_test:
       - {eval_time: 60m, alertname: PostgresWALArchiveStale, exp_alerts: []}
       - {eval_time: 62m, alertname: PostgresWALArchiveStale, exp_alerts: [{exp_labels: {job: postgres, instance: a, severity: warning}, exp_annotations: {summary: "PostgreSQL last archived WAL 1h 2m 0s ago", description: "A database that takes writes archives within a minute (archive_timeout). An idle one may not. See docs/runbooks/postgres-backup-and-restore.md."}}]}
+
+  - name: an exporter that cannot be scraped for five minutes pages, and stops once it answers
+    interval: 1m
+    input_series:
+      - series: 'up{job="postgres", instance="a"}'
+        values: 1x9 0x9 1x20
+    alert_rule_test:
+      - {eval_time: 9m, alertname: PostgresExporterDown, exp_alerts: []}
+      # Down since minute 10, but not yet for five minutes.
+      - {eval_time: 14m, alertname: PostgresExporterDown, exp_alerts: []}
+      - {eval_time: 16m, alertname: PostgresExporterDown, exp_alerts: [{exp_labels: {job: postgres, instance: a, severity: page}, exp_annotations: {summary: "The PostgreSQL metrics exporter cannot be scraped", description: "Nothing watches the database or its WAL archive until it answers again, so no other PostgreSQL alert can fire. See docs/runbooks/postgres-backup-and-restore.md."}}]}
+      - {eval_time: 25m, alertname: PostgresExporterDown, exp_alerts: []}
+
+  - name: a short exporter restart and the outage of another job do not page
+    interval: 1m
+    input_series:
+      - series: 'up{job="postgres", instance="a"}'
+        values: 1x9 0x2 1x20
+      - series: 'up{job="redis", instance="b"}'
+        values: 0x30
+    alert_rule_test:
+      - {eval_time: 12m, alertname: PostgresExporterDown, exp_alerts: []}
+      - {eval_time: 30m, alertname: PostgresExporterDown, exp_alerts: []}
+
+  - name: a database the exporter cannot query for five minutes pages, and only as that
+    interval: 1m
+    input_series:
+      - series: 'up{job="postgres", instance="a"}'
+        values: 1x40
+      - series: 'pg_up{job="postgres", instance="a"}'
+        values: 1x9 0x9 1x20
+    alert_rule_test:
+      - {eval_time: 9m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 14m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 16m, alertname: PostgresDown, exp_alerts: [{exp_labels: {job: postgres, instance: a, severity: page}, exp_annotations: {summary: "PostgreSQL does not answer its metrics exporter", description: "The database is down, or it refuses the exporter's login. See docs/runbooks/postgres-backup-and-restore.md."}}]}
+      - {eval_time: 16m, alertname: PostgresExporterDown, exp_alerts: []}
+      - {eval_time: 25m, alertname: PostgresDown, exp_alerts: []}
+
+  - name: a short database restart does not page
+    interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres", instance="a"}'
+        values: 1x9 0x2 1x20
+    alert_rule_test:
+      - {eval_time: 12m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 20m, alertname: PostgresDown, exp_alerts: []}

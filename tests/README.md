@@ -227,7 +227,9 @@ tests in `observability/*.test.yaml` pass (burn rates that must and must not fir
 saturation, backups), the Go, Rust, and Next.js overlays hold identical copies,
 `grafana/otel-lgtm` is pinned to one version everywhere, and the image's own
 configuration is still what `prometheus.yaml` and `otelcol.yaml` restate. It uses
-the `promtool` in the `grafana/otel-lgtm` image. The Go overlay's copies are the
+the `promtool` in the `grafana/otel-lgtm` image. Where that image does not fit on the
+disk, `PROMTOOL=/path/to/promtool` runs a local one, from the Prometheus release the image
+bundles, without docker; the comparison with the image's configuration is then skipped. The Go overlay's copies are the
 ones to edit; copy them to the other two.
 
 `verify-local-stack.sh` is the **real-collector** run, and the live demo. For each
@@ -254,7 +256,17 @@ only when started by hand.
 
 `verify-postgres-backup.sh` archives to MinIO, checks the archiver metrics that the
 backup alerts read, drops a table, and restores to just before the drop by
-executing the `drill` blocks of the generated runbook.
+executing the `drill` blocks of the generated runbook. It also checks that:
+
+- `POSTGRES_IMAGE` in `.env` reaches the build, and an Alpine base stops it with a
+  message that names the glibc requirement;
+- the exporter gets no superuser credentials, its role has `pg_monitor` and nothing
+  else, and rotating its password as the runbook says works;
+- `pg_up` is 1 after the restore, and 0 while the database is stopped.
+
+The generated project's files are mounted into containers. Docker Desktop mounts only the
+folders it shares, which may not include `/tmp`: set `TMPDIR` to a folder in your home
+directory there.
 
 `verify-templates.sh` also runs the Go database tests when `TEST_DATABASE_URL`
 is set. The Rust tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` the same way.

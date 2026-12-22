@@ -42,7 +42,10 @@ to the version and date, and start a new one.
   saturation warnings, and a golden-signals dashboard. Add your own rules,
   dashboards, and scrape targets under `deploy/observability`.
 - With the `backup:wal-g` feature: a PostgreSQL metrics exporter, alerts when WAL
-  archiving fails or goes stale, and a backup dashboard.
+  archiving fails or goes stale, and a backup dashboard. Two more alerts page when the
+  database or the exporter is down for five minutes. The exporter logs in as a
+  `pg_monitor` role with its own password (`POSTGRES_EXPORTER_PASSWORD`), and
+  `POSTGRES_IMAGE` picks the glibc-based PostgreSQL image to build on.
 - With the `observability` feature: every process reports its own
   `service.instance.id`, a random UUID by default, so the metrics of replicas do
   not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.

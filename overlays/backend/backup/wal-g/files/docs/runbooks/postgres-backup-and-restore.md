@@ -58,7 +58,8 @@ segment up to it. Both are compressed and encrypted with `WALG_LIBSODIUM_KEY`.
 ## First deployment
 
 1. `cp .env.example .env` and fill it in. Create and **save the encryption key**
-   as described above.
+   as described above. To build on another image than Debian bookworm, decide now:
+   see [The PostgreSQL image](#the-postgresql-image).
 2. Create the application network if it does not exist: `docker network create app`.
 3. `docker compose up -d --build --wait`.
 4. Run the health checks below.
@@ -84,7 +85,7 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
 
 `postgres-exporter` serves PostgreSQL's archiver statistics on port 9187 of
 `APP_NETWORK`. The port is not published, and must not be: metrics need no login.
-Three files in `deploy/observability` use them: a scrape target, two alert rules,
+Three files in `deploy/observability` use them: a scrape target, four alert rules,
 and a dashboard. They do nothing until something loads them:
 
 - **In production,** have your collector or Prometheus join `APP_NETWORK`, scrape
@@ -96,6 +97,8 @@ and a dashboard. They do nothing until something loads them:
 
 | Alert | What to do |
 | --- | --- |
+| `PostgresDown` (page) | The exporter runs but cannot query PostgreSQL. `docker compose ps db` and `docker compose logs --tail 50 db`: the database is stopped, starting, out of connections, or its disk is full. If the application works, the exporter's login fails: `docker compose logs --tail 50 postgres-exporter` says so, and [its role](#the-exporters-database-role) needs its password set again. |
+| `PostgresExporterDown` (page) | Nothing answers on port 9187, so no other alert here can fire. Check the database first, with `docker compose ps`, then `docker compose up -d postgres-exporter`. If it runs, the scraper cannot reach it: both must be on `APP_NETWORK`. |
 | `PostgresWALArchiveFailing` (critical) | `docker compose logs --tail 50 db` shows the error from `wal-g`: usually expired credentials, a missing bucket, or no route to the storage. PostgreSQL keeps every segment and retries, so nothing is lost yet, but the disk is filling: check `df -h`. Never delete files from `pg_wal`. |
 | `PostgresWALArchiveStale` (warning) | A database that takes writes archives every minute. If this one has been idle, run `SELECT pg_switch_wal()` after a write and see the age drop. If it does not, treat it as failing. |
 
@@ -104,8 +107,70 @@ status above 125, for example out of memory), only the stale alert notices, an h
 later. A database that has never archived a segment reports no age at all, so check
 the first deployment by hand.
 
-These alerts cover the WAL archive, not the nightly base backup or a stopped
-exporter: keep the weekly checks above.
+A restart shorter than five minutes pages nobody. Silence `PostgresDown` and
+`PostgresExporterDown` before a restore, which stops both services.
+
+`PostgresExporterDown` needs a scraper that runs and has the target. Neither alert
+notices a stopped collector, and none covers the nightly base backup: keep the weekly
+checks above.
+
+### The exporter's database role
+
+The exporter logs in as `postgres_exporter`, never as the superuser. The role has
+`pg_monitor`: it reads statistics and settings, and no application table. Its password
+is `POSTGRES_EXPORTER_PASSWORD` in `.env`. `postgres-exporter-role.sql` creates the role
+when PostgreSQL first starts on an empty volume, apart from the application's
+migrations.
+
+Run the file again:
+
+- **to change the password:** put a new one in `.env` first (`openssl rand -hex 32`);
+- **on a database that was created before this file existed;**
+- **after restoring a backup older than the last change:** the restored role has the
+  password of that time.
+
+<!-- drill:exporter-role -->
+```bash
+docker compose exec -T -e POSTGRES_EXPORTER_PASSWORD="$(sed -n 's/^POSTGRES_EXPORTER_PASSWORD=//p' .env)" db \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < postgres-exporter-role.sql
+docker compose up -d --no-deps postgres-exporter
+```
+
+The database keeps running. Its container still holds the old value, which nothing
+reads, so the next plain `docker compose up -d` recreates it: a restart of a few seconds.
+Run that at a quiet moment.
+
+## The PostgreSQL image
+
+`POSTGRES_IMAGE` in `.env` is the image `docker compose up -d --build` adds WAL-G to. The
+default is `postgres:17-bookworm`. Two rules limit the choice:
+
+1. **It must be a glibc-based PostgreSQL 17 image**: Debian bookworm or trixie, Ubuntu, or
+   a hardened image of your own built on them. WAL-G ships glibc binaries only, so on
+   Alpine (musl) the build stops at `wal-g --version` and says so. A backup variant for
+   Alpine, `backup:pgbackrest`, is planned:
+   [smokeforge-registry#55](https://github.com/BoatengPeter/smokeforge-registry/issues/55).
+2. **A database stays with the C library it was created under.** PostgreSQL sorts text by
+   the library's collation. Under another one, existing text indexes are silently wrong:
+   queries miss rows, and unique indexes accept duplicates. Never point an image of the
+   other family at an existing volume.
+
+To move an existing database between Alpine and glibc, dump and restore it, as
+[below](#move-an-existing-database-here). Rebuilding its indexes with `REINDEX` before
+anything uses the database is the only alternative, and it fails where duplicates already
+got in.
+
+A newer Debian or Ubuntu release (bookworm to trixie) is a smaller step of the same kind:
+its glibc may sort differently. PostgreSQL then warns about a collation version mismatch.
+Take a base backup, stop writes, switch, and in every database run:
+
+```sql
+REINDEX DATABASE app;
+ALTER DATABASE app REFRESH COLLATION VERSION;
+```
+
+Rebuild with `docker compose up -d --build`; a restore needs an image of the same family as
+the backup it reads.
 
 ## Restore to a point in time
 
@@ -240,7 +305,7 @@ ago in a temporary project, using the **saved copy** of the key, then record:
 ## Move an existing database here
 
 Never reuse an Alpine data directory: its text indexes are silently wrong under
-glibc. Start this stack with an empty volume, stop writes, `pg_dump -Fc` from
+glibc ([why](#the-postgresql-image)). Start this stack with an empty volume, stop writes, `pg_dump -Fc` from
 the old database, `pg_restore` into the new one, compare row counts, then switch
 `DATABASE_URL`. Keep the old database stopped for a week.
 

@@ -158,6 +158,28 @@ Things that change for whoever reads the logs:
   `OTEL_SERVICE_NAME` values, and read the production checklist in
   `docs/OBSERVABILITY.md` before you do.
 
+### PostgreSQL backups (`backup:wal-g`)
+
+Only for a project that has this feature. The port brings a metrics exporter to
+`deploy/postgres`. What the merge cannot do is change the running database:
+
+- **Set `POSTGRES_EXPORTER_PASSWORD`** in `deploy/postgres/.env`. Compose refuses every
+  command until you do.
+- **Create the exporter's role.** The file that creates it runs only on an empty volume.
+  On your existing database, start the new version with `docker compose up -d --build`,
+  which restarts PostgreSQL, then run the commands under "The exporter's database role" in
+  `docs/runbooks/postgres-backup-and-restore.md`. Until then `PostgresDown` fires.
+- **`POSTGRES_IMAGE` must stay in the family of the image your data was created under.**
+  It must be glibc-based (Debian or Ubuntu); WAL-G does not run on Alpine. If you changed
+  the base image in the `Dockerfile`, put that image in `.env` instead. Never switch an
+  existing cluster between Alpine (musl) and glibc without a dump and restore, or at least
+  a `REINDEX` before use: text sorts differently, and its indexes are silently wrong.
+- **Your database runs on Alpine?** Keep it there. A backup variant for Alpine,
+  `backup:pgbackrest`, is planned in
+  [#55](https://github.com/BoatengPeter/smokeforge-registry/issues/55).
+- **Route the two new pages.** `PostgresDown` and `PostgresExporterDown` have severity
+  `page`, like the SLO alerts.
+
 ### Error tracking (Sentry)
 
 Optional, and independent of `observability`: port it now, or later in the same way.
