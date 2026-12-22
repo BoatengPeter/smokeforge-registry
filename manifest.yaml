@@ -165,7 +165,7 @@ features:
       workspace/mobile: overlays/workspace/mobile/docker
   - id: observability
     name: Observability (OpenTelemetry traces and metrics over OTLP)
-    kinds: [backend, frontend]
+    kinds: [backend, frontend, fullstack]
     stacks:
       - go/gin-flat
       - go/gin-layered
@@ -173,6 +173,7 @@ features:
       - go/gin-ddd
       - rust/axum
       - next
+      - workspace/fullstack
     overlays:
       go/gin-flat: overlays/backend/go/observability
       go/gin-layered: overlays/backend/go/observability
@@ -180,6 +181,7 @@ features:
       go/gin-ddd: overlays/backend/go/observability
       rust/axum: overlays/backend/rust/observability
       next: overlays/next/observability
+      workspace/fullstack: overlays/workspace/fullstack/observability
   - id: ci
     name: CI
     kinds: [backend, frontend, fullstack, workspace, desktop]

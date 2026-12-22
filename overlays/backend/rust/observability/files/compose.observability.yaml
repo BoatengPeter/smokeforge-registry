@@ -1,0 +1,30 @@
+# Local observability backend: Grafana, Tempo, Prometheus, and an OpenTelemetry
+# Collector in one container. For DEVELOPMENT ONLY: Grafana needs no login and
+# nothing is replicated. The ports are published on this machine only; keep it so.
+# See docs/OBSERVABILITY.md.
+services:
+  otel-lgtm:
+    # deploy/observability/prometheus.yaml and otelcol.yaml restate parts of this
+    # version's configuration. Compare them when you change the tag.
+    image: grafana/otel-lgtm:0.44.0
+    # Merged over the collector configuration built into the image.
+    command: ["--otelcol-config=file:/etc/observability/otelcol.yaml"]
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+      - "127.0.0.1:${OTLP_PORT:-4318}:4318"
+    volumes:
+      - ./deploy/observability:/etc/observability:ro
+      - ./deploy/observability/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
+      - ./deploy/observability/grafana-dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/app.yaml:ro
+      - otel-lgtm-data:/data
+    # Grafana migrates its database on the first start, which takes minutes on a busy
+    # machine.
+    healthcheck:
+      start_period: 5m
+      start_interval: 5s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  otel-lgtm-data:

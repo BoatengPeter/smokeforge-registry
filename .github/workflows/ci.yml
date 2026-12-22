@@ -155,6 +155,53 @@ jobs:
         run: ./tests/verify-contract.sh
         working-directory: registry
 
+  # The real-collector run: generated apps against the grafana/otel-lgtm their own
+  # Compose files start. The fake-receiver checks are in verify-contract.
+  verify-local-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [go/gin-flat, rust/axum, next]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.3.13
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - if: matrix.stack == 'rust/axum'
+        uses: dtolnay/rust-toolchain@stable
+      - if: matrix.stack == 'next'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - if: matrix.stack == 'next'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Alert rules pass promtool's checks and unit tests
+        if: matrix.stack == 'go/gin-flat'
+        run: ./tests/verify-alert-rules.sh
+        working-directory: registry
+      - name: Telemetry arrives in a real collector
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+          LOCAL_STACK: ${{ matrix.stack }}
+        run: ./tests/verify-local-stack.sh
+        working-directory: registry
+
   verify-postgres-backup:
     runs-on: ubuntu-latest
     timeout-minutes: 20

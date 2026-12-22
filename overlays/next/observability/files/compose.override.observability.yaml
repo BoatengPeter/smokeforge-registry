@@ -1,0 +1,14 @@
+# Merged by `make docker-up`: starts the local backend and sends it the telemetry
+# of the containers. For development only.
+services:
+  otel-lgtm:
+    extends:
+      file: compose.observability.yaml
+      service: otel-lgtm
+
+  web:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4318
+
+volumes:
+  otel-lgtm-data:

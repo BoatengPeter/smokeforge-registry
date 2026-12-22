@@ -44,7 +44,7 @@ overlays/
   workspace/mobile/                    # API + mobile workspace wiring and root CI
   desktop/electron/                    # data, state, storage:sqlite, testing, CI
   desktop/egui/                         # egui base CI overlay
-  workspace/fullstack/                 # root compose and CI aggregation
+  workspace/fullstack/                 # root compose, local observability stack, and CI aggregation
   workspace/monorepo/                  # composable root skills, docs, Make, CI
 tests/                                 # contract/build matrix
 ```
@@ -78,6 +78,11 @@ tests/                                 # contract/build matrix
   scheduler, Meilisearch, object storage, Google sign-in) trace it themselves,
   through the OpenTelemetry API, and add a section to the generated
   `docs/OBSERVABILITY.md` at the `observability-dependencies` anchor.
+- With `observability`, each app also ships `deploy/observability` and a pinned
+  `grafana/otel-lgtm` Compose service, for development only: SLO burn-rate and
+  saturation alert rules, a golden-signals dashboard, and drop-in folders for
+  rules, dashboards, and scrape targets. `backup:wal-g` contributes to the same
+  folders. The files are identical in the Go, Rust, and Next.js overlays.
 - In a workspace, server-side fetches from the web app send `traceparent` to the
   configured API and to no other origin, so one trace spans web and API.
   `tests/verify-propagation.sh` checks it. The browser is not traced.
@@ -184,6 +189,7 @@ outside template content.
 
 ## Documentation
 
+- [Adopt the log baseline and observability in an older project](docs/migrations/log-baseline-and-observability.md)
 - [Agent guide](AGENTS.md)
 - [Claude guide](CLAUDE.md)
 - [smokeforge architecture](https://github.com/BoatengPeter/smokeforge/blob/main/docs/architecture.md)

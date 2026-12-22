@@ -1,0 +1,10 @@
+# Loads every dashboard in deploy/observability/dashboards into the App folder.
+apiVersion: 1
+
+providers:
+  - name: app
+    folder: App
+    type: file
+    updateIntervalSeconds: 10
+    options:
+      path: /etc/observability/dashboards

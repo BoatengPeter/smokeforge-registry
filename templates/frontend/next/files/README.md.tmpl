@@ -233,7 +233,9 @@ The `docker` overlay adds:
 - `Dockerfile` — package-manager-aware multi-stage build; non-root runtime.
 - `.dockerignore`
 - `compose.yaml` — app service using `.env` and a health check.
-- `make docker-build`, `make docker-up`, `make docker-down`.
+- `make docker-build`, `make docker-up`, `make docker-down`. They merge every
+  `compose.override.*.yaml`; with the `observability` feature that adds a local
+  Grafana on port 3001, for development only.
 
 The database overlay adds `compose.override.yaml`, so `make docker-up`
 automatically starts Postgres alongside the app. Run migrations explicitly; the

@@ -178,6 +178,27 @@ for stack in "${stacks[@]}"; do
   fi
 done
 
+echo "== monitoring files"
+for stack in "${stacks[@]}"; do
+  for features in "observability" "backup" "observability docker" "observability backup docker"; do
+    target="$TMP/monitoring-${stack//\//-}-${features// /-}"
+    arguments=()
+    for feature in $features; do
+      if [[ "$feature" == backup ]]; then
+        arguments+=(--feature database:postgres --feature backup:wal-g)
+      else
+        arguments+=(--feature "$feature")
+      fi
+    done
+    "$CLI_BIN" new "$target" --registry "$ROOT" --kind backend --stack "$stack" \
+      --name "Verify monitoring" --preset api-custom "${arguments[@]}" \
+      --var module_path=example.com/verify/monitoring --var http_port=8080 \
+      --no-input --no-git >/dev/null
+    # shellcheck disable=SC2086 # one argument per feature
+    "$ROOT/tests/check-monitoring-files.sh" "$target" $features
+  done
+done
+
 echo "== default backend preset"
 target="$TMP/go-gin-layered-default"
 "$CLI_BIN" new "$target" \

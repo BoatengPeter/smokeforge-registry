@@ -1,0 +1,30 @@
+# The three-day window of the ticket alert. Apart from slo.test.yaml because three
+# days need a coarse step to stay fast, and the short windows need a fine one.
+rule_files:
+  - ../../overlays/backend/go/observability/files/deploy/observability/rules/slo.yaml
+
+evaluation_interval: 30m
+
+tests:
+  - name: errors above the budget for three days open a ticket
+    interval: 30m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+9980x150
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0+20x150
+    alert_rule_test:
+      - {eval_time: 74h, alertname: ErrorBudgetSlowBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: ticket}, exp_annotations: {summary: "api will use up its availability error budget", description: "0.2% of requests missed the SLO in the last 3 days, which is more than the budget allows."}}]}
+
+  - name: the same errors for eight hours after three good days do not
+    interval: 30m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+10000x144 1449980+9980x15
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0x144 20+20x15
+    alert_rule_test:
+      - {eval_time: 80h, alertname: ErrorBudgetSlowBurn, exp_alerts: []}
+    promql_expr_test:
+      # The short window alone would open one.
+      - {expr: 'slo:error_ratio:rate6h{slo="availability"} > bool 0.001', eval_time: 80h, exp_samples: [{labels: '{job="api", slo="availability"}', value: 1}]}

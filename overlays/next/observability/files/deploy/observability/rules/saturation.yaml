@@ -1,0 +1,40 @@
+# Saturation warnings: a resource is nearly used up, before users notice. A rule
+# whose metric the stack does not emit never fires: the event-loop rules are for
+# Node.js, the memory rule for Go with GOMEMLIMIT set, the pool rule for services
+# with PostgreSQL.
+groups:
+  - name: saturation
+    rules:
+      - alert: DatabasePoolNearlyFull
+        expr: |-
+          sum by (job, db_client_connection_pool_name) (db_client_connection_count{db_client_connection_state="used"})
+          / sum by (job, db_client_connection_pool_name) (db_client_connection_limit) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} uses {{ $value | humanizePercentage }} of its database connections"
+          description: "Requests will soon wait for a connection. Look for slow queries or long transactions before raising the pool size."
+
+      - alert: EventLoopBusy
+        expr: max by (job) (nodejs_eventloop_utilization_ratio) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }}'s event loop is busy {{ $value | humanizePercentage }} of the time"
+          description: "Move CPU-bound work off the event loop or add instances."
+
+      - alert: EventLoopDelayed
+        expr: max by (job) (nodejs_eventloop_delay_p99_seconds) > 0.1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }}'s event loop runs {{ $value | humanizeDuration }} late (p99)"
+          description: "Something blocks the event loop, and every request waits for it."
+
+      - alert: GoMemoryNearLimit
+        expr: sum by (job, instance) (go_memory_used_bytes) / sum by (job, instance) (go_memory_limit_bytes) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} uses {{ $value | humanizePercentage }} of GOMEMLIMIT"
+          description: "The garbage collector will take more and more CPU. Look for a leak, or raise the limit."

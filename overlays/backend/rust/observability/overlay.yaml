@@ -10,6 +10,16 @@ ops:
       - {path: src/observability/export.rs, dest: src/observability/export.rs}
       - {path: src/observability/process.rs, dest: src/observability/process.rs}
       - {path: src/config/config_observability.rs, dest: src/config/config_observability.rs}
+      - {path: compose.observability.yaml, dest: compose.observability.yaml}
+      - {path: compose.override.observability.yaml, dest: compose.override.observability.yaml}
+      - {path: deploy/observability/otelcol.yaml, dest: deploy/observability/otelcol.yaml}
+      - {path: deploy/observability/otlp.env, dest: deploy/observability/otlp.env}
+      - {path: deploy/observability/prometheus.yaml, dest: deploy/observability/prometheus.yaml}
+      - {path: deploy/observability/grafana-dashboards.yaml, dest: deploy/observability/grafana-dashboards.yaml}
+      - {path: deploy/observability/rules/slo.yaml, dest: deploy/observability/rules/slo.yaml}
+      - {path: deploy/observability/rules/saturation.yaml, dest: deploy/observability/rules/saturation.yaml}
+      - {path: deploy/observability/dashboards/golden-signals.json, dest: deploy/observability/dashboards/golden-signals.json}
+      - {path: deploy/observability/scrape-targets/README.md, dest: deploy/observability/scrape-targets/README.md}
   - insertAfter:
       file: src/config.rs
       anchor: config-modules
@@ -82,6 +92,71 @@ ops:
       anchor: telemetry-stop
       marker: observability-stop
       content: 'self.observability.stop(self.shutdown_timeout);'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-local-stack
+      marker: observability-stack-docs
+      content: |-
+        ### The local stack
+
+        This project has its own setup of that image, with alert rules and dashboards:
+
+        - With the `docker` feature, `make docker-up` starts it beside the API, which
+          exports to it.
+        - To run the API on your machine instead:
+
+          ```bash
+          docker compose -f compose.observability.yaml up -d
+          OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
+          ```
+
+        Open http://localhost:3001 (`GRAFANA_PORT` changes the port, `OTLP_PORT` the one
+        for telemetry) and pick **Dashboards > App > Golden signals**. Metrics arrive
+        once per `OTEL_METRIC_EXPORT_INTERVAL`; set it to `5000` to see them sooner.
+        Alert states are under **Alerting**. Nothing is sent to anyone: there is no
+        Alertmanager. Logs stay on stdout, so Loki is empty; read them with
+        `docker compose logs`.
+
+        In a workspace, start one local stack for all apps: a second one would want the
+        same ports. A fullstack project with `docker` does this for you from the root.
+
+        `deploy/observability` holds everything the stack loads. Three of its folders are
+        drop-ins: a file you add there is picked up without changing any other file.
+
+        | Path | Holds | After a change |
+        | --- | --- | --- |
+        | `rules/*.yaml` | Prometheus alert and recording rules | Restart `otel-lgtm` |
+        | `dashboards/*.json` | Grafana dashboards. Export one from Grafana to change it; edits in the browser are not saved to the file. | Loaded within seconds |
+        | `scrape-targets/*.yaml` | Infrastructure exporters for the collector to scrape | Loaded within 30 seconds |
+        | `otelcol.yaml`, `prometheus.yaml`, `grafana-dashboards.yaml` | How the image finds the folders above | Recreate `otel-lgtm` |
+
+        ### SLO alerts
+
+        `rules/slo.yaml` watches two objectives for every service: **99.9%** of requests
+        do not answer 5xx, and **99%** finish within **500 ms**, both over 30 days. Change
+        all three numbers at the top of that file, and nowhere else.
+
+        What is left over (0.1% and 1%) is the error budget. The alerts fire on how fast
+        it is used up, not on single errors:
+
+        | Alert | Fires when the budget burns | Severity |
+        | --- | --- | --- |
+        | `ErrorBudgetFastBurn` | 14.4 times too fast over 1 hour, and over the last 5 minutes | `page` |
+        | `ErrorBudgetBurn` | 6 times too fast over 6 hours, and over the last 30 minutes | `page` |
+        | `ErrorBudgetSlowBurn` | faster than allowed over 3 days, and over the last 6 hours | `ticket` |
+
+        With little traffic, one failed request can be a large share of all of them. If
+        that pages you at night, lower the objective or alert on the ticket only.
+
+        `rules/saturation.yaml` warns before a resource runs out: the
+        PostgreSQL pool over 90% in use. The event-loop and Go memory rules in it are for
+        other stacks and never fire here.
+
+        After you edit a rule, check it:
+
+        ```bash
+        docker compose -f compose.observability.yaml run --rm --no-deps --entrypoint /otel-lgtm/prometheus/promtool otel-lgtm check rules /etc/observability/rules/slo.yaml
+        ```
   - insertAfter:
       file: .env.example
       anchor: env-observability

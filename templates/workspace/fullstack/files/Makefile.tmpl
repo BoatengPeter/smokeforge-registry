@@ -2,6 +2,9 @@
 # smokeforge:anchor desktop-phony
 # smokeforge:anchor mobile-phony
 
+# compose.yaml and the overrides that features add.
+COMPOSE_FILES := -f compose.yaml $(addprefix -f ,$(wildcard compose.override.yaml) $(wildcard compose.override.*.yaml))
+
 # Keeps feature markers in the recipe out of the output.
 .SILENT: help
 help:
@@ -48,10 +51,10 @@ ci:
 	# smokeforge:anchor mobile-ci
 
 docker-up:
-	docker compose up --build -d
+	docker compose $(COMPOSE_FILES) up --build -d
 
 docker-down:
-	docker compose down
+	docker compose $(COMPOSE_FILES) down
 
 clean:
 	$(MAKE) -C apps/api clean

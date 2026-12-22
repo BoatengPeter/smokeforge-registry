@@ -28,6 +28,12 @@ references. It also covers the `workspace/fullstack` and `workspace/mobile`
 roots, asserts that root CI renders exactly the selected targets' jobs, and
 runs `check-workflows.sh` on the generated workflows.
 
+`check-monitoring-files.sh` checks the files of the local observability stack in a
+generated project: exactly those of its features, identical across stacks, documented,
+and with dashboards that show a service that just started. It builds nothing.
+`verify-templates.sh`, `verify-rust-templates.sh`, and `verify-workspace.sh` run it
+for every base with `observability`, `backup`, and `docker` in combination.
+
 `check-workflows.sh` rejects job-level `if:` conditions that call
 `hashFiles()` in any workflow template (GitHub refuses the whole workflow).
 Given project directories, it also runs actionlint on their rendered
@@ -177,8 +183,40 @@ without an incoming `traceparent`, and that the third party receives no
 pending spans and metrics. `verify-contract.sh` runs it last;
 `PROPAGATION_WORKDIR` keeps the workspace for a rerun.
 
-`verify-postgres-backup.sh` archives to MinIO, drops a table, and restores to
-just before the drop by executing the `drill` blocks of the generated runbook.
+`verify-alert-rules.sh` checks the **monitoring files** without generating a
+project or needing `SMOKEFORGE_BIN`: `promtool` accepts every rule file, the unit
+tests in `observability/*.test.yaml` pass (burn rates that must and must not fire,
+saturation, backups), the Go, Rust, and Next.js overlays hold identical copies,
+`grafana/otel-lgtm` is pinned to one version everywhere, and the image's own
+configuration is still what `prometheus.yaml` and `otelcol.yaml` restate. It uses
+the `promtool` in the `grafana/otel-lgtm` image. The Go overlay's copies are the
+ones to edit; copy them to the other two.
+
+`verify-local-stack.sh` is the **real-collector** run, and the live demo. For each
+stack in turn it generates a project with `observability` and `docker`, checks its
+merged Compose file (and a fullstack project's), starts the `otel-lgtm` service
+from it, runs the app as a process, and queries through Grafana
+(`contract/local_stack.py`):
+
+- a request's trace is in Tempo under the incoming trace ID, which is also on the
+  request's log line;
+- `http.server.request.duration` is in Prometheus with the route pattern, and the
+  SLO rules derive error ratios from it;
+- every rule file is loaded and healthy, every dashboard is provisioned, every
+  dashboard query is valid, and the panels the stack must fill have data;
+- for Go, with `backup:wal-g`: the exporter is scraped through the drop-in target,
+  and `PostgresWALArchiveFailing` fires for a database that cannot archive.
+
+`LOCAL_STACK` picks the stacks (default `"go/gin-flat rust/axum next"`),
+`LOCAL_STACK_WORKDIR` keeps the generated projects for a rerun, and
+`LOCAL_STACK_KEEP=1` leaves Grafana running on port 13001 (`GRAFANA_PORT`) to look
+at. The image needs about 4 GB of free disk. In CI it is the
+`verify-local-stack` job, one runner per stack; like the whole workflow, it runs
+only when started by hand.
+
+`verify-postgres-backup.sh` archives to MinIO, checks the archiver metrics that the
+backup alerts read, drops a table, and restores to just before the drop by
+executing the `drill` blocks of the generated runbook.
 
 `verify-templates.sh` also runs the Go database tests when `TEST_DATABASE_URL`
 is set. The Rust tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` the same way.

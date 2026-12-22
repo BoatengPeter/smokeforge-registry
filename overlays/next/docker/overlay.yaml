@@ -14,9 +14,12 @@ ops:
       anchor: docker-targets
       marker: docker
       content: |
+        COMPOSE_OVERRIDES := $(wildcard compose.override.yaml) $(wildcard compose.override.*.yaml)
+        COMPOSE_FILES := -f compose.yaml $(addprefix -f ,$(COMPOSE_OVERRIDES))
+
         docker-build:
         	docker build -t {{quote .project_slug}} .
         docker-up:
-        	docker compose up --build
+        	docker compose $(COMPOSE_FILES) up --build
         docker-down:
-        	docker compose down
+        	docker compose $(COMPOSE_FILES) down

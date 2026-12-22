@@ -20,6 +20,9 @@ services:
       context: .
     env_file:
       - .env
+      # From the observability feature: sends telemetry to the local backend.
+      - path: deploy/observability/otlp.env
+        required: false
     environment:
       RABBITMQ_URL: amqp://smokeforge:smokeforge@rabbitmq:5672/
     entrypoint: ["/usr/local/bin/worker"]
@@ -33,6 +36,9 @@ services:
       context: .
     env_file:
       - .env
+      # From the observability feature: sends telemetry to the local backend.
+      - path: deploy/observability/otlp.env
+        required: false
     environment:
       RABBITMQ_URL: amqp://smokeforge:smokeforge@rabbitmq:5672/
     entrypoint: ["/usr/local/bin/scheduler"]

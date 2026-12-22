@@ -28,6 +28,10 @@ to the version and date, and start a new one.
   `span_id` on log lines, `http.server.request.duration`, and
   `http.server.active_requests`. Nothing is recorded or exported without the
   `observability` feature.
+- With the `observability` feature: a local Grafana stack for development, started
+  by `make docker-up` with the `docker` feature, with SLO burn-rate alerts,
+  saturation warnings, and a golden-signals dashboard. Add your own rules,
+  dashboards, and scrape targets under `deploy/observability`.
 - The `server started` line's `features` also lists the smokeforge features the
   project was generated with.
 - Unexpected Route Handler errors are logged as `panic recovered` with their

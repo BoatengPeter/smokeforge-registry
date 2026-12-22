@@ -28,6 +28,9 @@ receives it, and clients are not traced. Give both apps the same
 `OTEL_EXPORTER_OTLP_ENDPOINT` and different `OTEL_SERVICE_NAME` values; each
 app's `docs/OBSERVABILITY.md` lists its settings.
 
+Run one local Grafana stack for both, from either app's directory:
+`docker compose -f compose.observability.yaml up -d`. It is for development only.
+
 ## Cross-client changes
 
 Update every affected app guide and the root `CONTEXT-MAP.md` when a change

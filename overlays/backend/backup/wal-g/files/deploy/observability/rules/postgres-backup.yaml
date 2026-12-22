@@ -1,0 +1,20 @@
+# Alerts on WAL archiving, from the postgres-exporter service of
+# deploy/postgres/compose.db.yml. A counter scraped by an OpenTelemetry Collector
+# gains the suffix _total; one Prometheus scrapes itself does not. The rules accept
+# both names.
+groups:
+  - name: postgres-backup
+    rules:
+      - alert: PostgresWALArchiveFailing
+        expr: increase({__name__=~"pg_stat_archiver_failed_count(_total)?"}[15m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "PostgreSQL cannot archive WAL"
+          description: "Changes since the last archived segment exist only on the database host, and its disk fills until archiving works again. See docs/runbooks/postgres-backup-and-restore.md."
+
+      - alert: PostgresWALArchiveStale
+        expr: pg_stat_archiver_last_archive_age > 3600
+        labels: {severity: warning}
+        annotations:
+          summary: "PostgreSQL last archived WAL {{ $value | humanizeDuration }} ago"
+          description: "A database that takes writes archives within a minute (archive_timeout). An idle one may not. See docs/runbooks/postgres-backup-and-restore.md."
