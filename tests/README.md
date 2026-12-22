@@ -45,7 +45,16 @@ leaves Go and egui projects without it. It needs a CLI that understands
 `stackRequires` (0.3.11+).
 
 `verify-agent-docs.sh` checks that every stack ships `CHANGELOG.md` and
-`FEATURES.md` and that its agent files link both. It is static and needs no CLI.
+`FEATURES.md` and that its agent files link both. That part is static and needs no
+CLI. With `SMOKEFORGE_BIN` set it also runs the **link check**: it generates Next.js,
+`rust/axum`, every Go base, the fullstack workspace, and the monorepo, each backend
+with few and with many features, and fails when a relative `.md` link in any of them
+points at no file. It builds nothing. Without `SMOKEFORGE_BIN` it says that this part
+was skipped.
+
+`check-doc-links.py PROJECT...` is the checker, and works on any project directory. It
+ignores code blocks and the agent skills, which are pinned copies. Each run of
+`verify-agent-docs.sh` first proves that the checker fails on a broken link.
 
 `verify-contract.sh` starts a generated Go API and a generated Rust API, runs
 the scenarios in `contract/run.py` against both, and fails on any difference a

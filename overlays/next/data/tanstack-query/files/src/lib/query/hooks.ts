@@ -24,6 +24,14 @@ export type LoginInput = {
   password: string;
 };
 
+/** The password was right; `useCompleteLogin` finishes the sign-in. */
+export type SecondFactorRequired = {
+  status: "second_factor_required";
+  expires_in: number;
+};
+
+export type LoginResult = AuthUser | SecondFactorRequired;
+
 export type RegisterInput = LoginInput;
 
 export function useApiQuery<T>(
@@ -65,7 +73,23 @@ export function useAuthSession() {
 export function useLogin() {
   const queryClient = useQueryClient();
 
-  return useApiMutation<LoginInput, AuthUser>("/api/auth/login", "POST", {
+  return useApiMutation<LoginInput, LoginResult>("/api/auth/login", "POST", {
+    onSuccess: (result) => {
+      if (!needsSecondFactor(result)) {
+        queryClient.setQueryData(queryKeys.auth.me, result);
+      }
+    },
+  });
+}
+
+export function needsSecondFactor(result: LoginResult): result is SecondFactorRequired {
+  return "status" in result && result.status === "second_factor_required";
+}
+
+export function useCompleteLogin() {
+  const queryClient = useQueryClient();
+
+  return useApiMutation<{ code: string }, AuthUser>("/api/auth/login/totp", "POST", {
     onSuccess: (user) => {
       queryClient.setQueryData(queryKeys.auth.me, user);
     },

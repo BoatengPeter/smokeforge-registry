@@ -10,6 +10,7 @@ import {
   readBody,
   setSession,
 } from "@/lib/auth/bff";
+import { parseChallenge, setChallenge } from "@/lib/auth/second-factor";
 
 const schema = z.object({
   email: z.string().email(),
@@ -34,7 +35,18 @@ export async function POST(request: Request) {
 
   const tokens = parseTokens(body);
   if (!tokens) {
-    return authError(401, "mfa_required", "Complete the second-factor challenge.");
+    const challenge = parseChallenge(body);
+    if (!challenge) {
+      return authError(502, "auth_unavailable", "The API did not return a session.");
+    }
+
+    const pending = NextResponse.json(
+      { data: { status: "second_factor_required", expires_in: challenge.expires_in } },
+      { status: 202 },
+    );
+    setChallenge(pending, challenge);
+
+    return pending;
   }
 
   const user = await currentUser(tokens.access_token);

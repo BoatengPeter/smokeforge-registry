@@ -8,12 +8,18 @@ ops:
       - {path: src/lib/auth/forwarded.test.ts, dest: src/lib/auth/forwarded.test.ts}
       - {path: src/lib/auth/tokens.ts, dest: src/lib/auth/tokens.ts}
       - {path: src/lib/auth/tokens.test.ts, dest: src/lib/auth/tokens.test.ts}
+      - {path: src/lib/auth/second-factor.ts, dest: src/lib/auth/second-factor.ts}
       - {path: src/app/api/auth/login/route.ts, dest: src/app/api/auth/login/route.ts}
+      - {path: src/app/api/auth/login/route.test.ts, dest: src/app/api/auth/login/route.test.ts}
+      - {path: src/app/api/auth/login/totp/route.ts, dest: src/app/api/auth/login/totp/route.ts}
+      - {path: src/app/api/auth/login/totp/route.test.ts, dest: src/app/api/auth/login/totp/route.test.ts}
       - {path: src/app/api/auth/register/route.ts, dest: src/app/api/auth/register/route.ts}
       - {path: src/app/api/auth/refresh/route.ts, dest: src/app/api/auth/refresh/route.ts}
       - {path: src/app/api/auth/logout/route.ts, dest: src/app/api/auth/logout/route.ts}
       - {path: src/app/api/auth/me/route.ts, dest: src/app/api/auth/me/route.ts}
       - {path: src/components/auth/login-form.tsx, dest: src/components/auth/login-form.tsx}
+      - {path: src/components/auth/login-form.test.tsx, dest: src/components/auth/login-form.test.tsx}
+      - {path: src/components/auth/second-factor-form.tsx, dest: src/components/auth/second-factor-form.tsx}
       - {path: src/components/auth/signup-form.tsx, dest: src/components/auth/signup-form.tsx}
       - {path: src/components/auth/sign-out-button.tsx, dest: src/components/auth/sign-out-button.tsx}
       - {path: src/app/(auth)/login/page.tsx, dest: src/app/(auth)/login/page.tsx}

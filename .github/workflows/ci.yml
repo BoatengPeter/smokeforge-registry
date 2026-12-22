@@ -477,6 +477,8 @@ jobs:
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Agent document contract
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
         run: ./tests/verify-agent-docs.sh
         working-directory: registry
       - name: Workflow template contract

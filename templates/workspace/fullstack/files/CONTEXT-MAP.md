@@ -24,7 +24,8 @@ flowchart LR
 
 - API layout: [`apps/api/README.md`](apps/api/README.md) and
   [`apps/api/docs/ARCHITECTURE.md`](apps/api/docs/ARCHITECTURE.md).
-- Web layout: [`apps/web/README.md`](apps/web/README.md).
+- Web layout: [`apps/web/README.md`](apps/web/README.md) and
+  [`apps/web/docs/ARCHITECTURE.md`](apps/web/docs/ARCHITECTURE.md).
 - Workspace layout: [`README.md`](README.md).
 
 ## Boundaries
@@ -33,7 +34,7 @@ flowchart LR
 - The web app owns presentation and the BFF. It must not implement a second
   authoritative auth database for fullstack projects.
 - Only the BFF sees raw access and refresh tokens. Browser code uses
-  `useAuthSession`, `useLogin`, `useRegister`, and `useLogout` from
+  `useAuthSession`, `useLogin`, `useCompleteLogin`, `useRegister`, and `useLogout` from
   `apps/web/src/lib/query/hooks.ts`.
 - TanStack Query owns client-side server state. Zustand is only for local UI
   state.
