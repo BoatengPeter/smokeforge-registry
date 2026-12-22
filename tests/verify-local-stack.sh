@@ -97,6 +97,7 @@ start_database() {
   cat >"$TMP/db.env" <<ENV
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=local-stack
+POSTGRES_EXPORTER_PASSWORD=local-stack-exporter
 POSTGRES_DB=app
 POSTGRES_VOLUME=$ID-db
 APP_NETWORK=$ID-db

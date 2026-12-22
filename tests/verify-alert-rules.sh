@@ -4,6 +4,10 @@
 # (observability/*.test.yaml), the copies in the Go, Rust, and Next.js overlays are
 # identical, and the image's own configuration is still what they restate. Needs
 # docker, but no smokeforge binary.
+#
+# PROMTOOL=/path/to/promtool runs that binary instead of the one in the image, and
+# skips the comparison with the image's configuration. It needs no docker. Use the
+# Prometheus version the pinned image bundles.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,15 +29,30 @@ if [[ -z "$pinned" || -n "$(grep -v -x -e "$pinned" -e grafana/otel-lgtm <<<"$im
   exit 1
 fi
 
+# check_rules REGISTRY, with promtool on PATH.
+check_rules='
+  cd "$1/tests/observability"
+  promtool check rules --lint=all --lint-fatal \
+    "$1"/overlays/backend/{go/observability,backup/wal-g}/files/deploy/observability/rules/*.yaml
+  promtool test rules ./*.test.yaml'
+
+if [[ -n "${PROMTOOL:-}" ]]; then
+  promtool() { "$PROMTOOL" "$@"; }
+  PROMTOOL="$(realpath "$PROMTOOL")"
+  export PROMTOOL
+  export -f promtool
+  bash -euc "$check_rules" check_rules "$ROOT"
+  echo "Alert rules pass promtool's checks and unit tests."
+  echo "Skipped, because PROMTOOL is set: the comparison with the configuration in $pinned."
+  exit 0
+fi
+
 # promtool ships in the image. The rules are checked while the image's own
 # configuration is read.
 promtool_log="$(mktemp)"
 trap 'rm -f "$promtool_log"' EXIT
-docker run --rm -v "$ROOT:/registry:ro" -w /registry/tests/observability --entrypoint bash "$pinned" -euc '
-  export PATH="/otel-lgtm/prometheus:$PATH"
-  promtool check rules --lint=all --lint-fatal \
-    /registry/overlays/backend/{go/observability,backup/wal-g}/files/deploy/observability/rules/*.yaml
-  promtool test rules ./*.test.yaml' >"$promtool_log" 2>&1 &
+docker run --rm -v "$ROOT:/registry:ro" --entrypoint bash "$pinned" \
+  -euc "PATH=/otel-lgtm/prometheus:\$PATH$check_rules" check_rules /registry >"$promtool_log" 2>&1 &
 promtool=$!
 
 # prometheus.yaml and otelcol.yaml restate what the image defines. This fails when a

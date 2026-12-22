@@ -1,4 +1,4 @@
-# Alerts on WAL archiving, from the postgres-exporter service of
+# Alerts on the database and its WAL archiving, from the postgres-exporter service of
 # deploy/postgres/compose.db.yml. A counter scraped by an OpenTelemetry Collector
 # gains the suffix _total; one Prometheus scrapes itself does not. The rules accept
 # both names.
@@ -18,3 +18,22 @@ groups:
         annotations:
           summary: "PostgreSQL last archived WAL {{ $value | humanizeDuration }} ago"
           description: "A database that takes writes archives within a minute (archive_timeout). An idle one may not. See docs/runbooks/postgres-backup-and-restore.md."
+
+      # `up` comes from the scraper: 0 when the exporter does not answer. The job is the
+      # one in scrape-targets/postgres.yaml.
+      - alert: PostgresExporterDown
+        expr: up{job="postgres"} == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "The PostgreSQL metrics exporter cannot be scraped"
+          description: "Nothing watches the database or its WAL archive until it answers again, so no other PostgreSQL alert can fire. See docs/runbooks/postgres-backup-and-restore.md."
+
+      # `pg_up` comes from the exporter: 0 when it cannot query the database.
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "PostgreSQL does not answer its metrics exporter"
+          description: "The database is down, or it refuses the exporter's login. See docs/runbooks/postgres-backup-and-restore.md."
