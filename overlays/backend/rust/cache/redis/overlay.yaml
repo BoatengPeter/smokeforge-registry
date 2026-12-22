@@ -6,6 +6,7 @@ ops:
       - {path: src/cache/mod.rs, dest: src/cache/mod.rs}
       - {path: src/cache/redis/mod.rs, dest: src/cache/redis/mod.rs}
       - {path: src/cache/redis/ratelimit.rs, dest: src/cache/redis/ratelimit.rs}
+      - {path: src/cache/redis/telemetry.rs, dest: src/cache/redis/telemetry.rs}
       - {path: tests/redis_ratelimit_test.rs.tmpl, dest: tests/redis_ratelimit_test.rs}
       - {path: src/config/config_cache.rs, dest: src/config/config_cache.rs}
       - {path: compose.cache.yaml, dest: compose.cache.yaml}
@@ -106,3 +107,28 @@ ops:
       anchor: config-features
       marker: cache:redis-feature
       content: '"cache:redis",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: cache:redis-observability
+      content: |-
+        ### Redis
+
+        Each command is a client span named after it (`GET`, `EVALSHA`). A pipeline or
+        transaction is one span: `PIPELINE SET` or `MULTI SET` when its commands are the
+        same, `PIPELINE` or `MULTI` when they differ.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `db.system.name` | `redis` |
+        | `db.namespace` | The database index from `REDIS_URL`, such as `0`. |
+        | `db.operation.name` | The span name. |
+        | `db.operation.batch.size` | Pipelines and transactions only. |
+        | `db.response.status_code` | On an error reply: its prefix, such as `WRONGTYPE`. |
+        | `error.type` | On failure: the prefix, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `REDIS_URL`. |
+
+        Keys and values are never recorded. A missing key is not an error. After Redis
+        restarts, the rate limiter's first `EVALSHA` fails with `NOSCRIPT`, and a
+        `SCRIPT` and a second `EVALSHA` follow it; that is expected. Use
+        `cache::redis::Connection` for any further Redis client you create.

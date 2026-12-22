@@ -1,5 +1,4 @@
 use serde::Serialize;
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
@@ -8,10 +7,10 @@ use super::{
     repository::{self, Media},
     s3::S3,
 };
-use crate::{config::Config, error::AppError};
+use crate::{config::Config, db::Pool, error::AppError};
 
 pub struct MediaService {
-    pool: PgPool,
+    pool: Pool,
     s3: S3,
     imgproxy: Option<Imgproxy>,
     config: Config,
@@ -47,9 +46,9 @@ impl From<Media> for MediaResponse {
 }
 
 impl MediaService {
-    pub fn new(pool: PgPool, config: &Config) -> Result<Self, AppError> {
+    pub fn new(pool: impl Into<Pool>, config: &Config) -> Result<Self, AppError> {
         Ok(Self {
-            pool,
+            pool: pool.into(),
             s3: S3::new(config)?,
             imgproxy: Imgproxy::new(config)?,
             config: config.clone(),

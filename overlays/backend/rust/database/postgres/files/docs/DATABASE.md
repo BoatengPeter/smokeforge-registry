@@ -43,3 +43,8 @@ lower-numbered migration; it is applied too.
 
 The database in `compose.db.yaml` is for development and has no backups. To host
 PostgreSQL yourself, add them with `smokeforge add backup:wal-g`.
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "PostgreSQL".

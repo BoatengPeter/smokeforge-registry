@@ -23,3 +23,8 @@ sequenceDiagram
     API->>DB: mark ready
     API-->>C: media metadata
 ```
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Object storage".

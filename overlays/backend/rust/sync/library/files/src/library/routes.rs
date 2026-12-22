@@ -45,7 +45,7 @@ struct UpdateRequest {
 }
 
 /// Builds the Library router.
-pub fn router(pool: sqlx::PgPool, auth: Arc<AuthService>) -> Router {
+pub fn router(pool: crate::db::Pool, auth: Arc<AuthService>) -> Router {
     Router::new()
         .route("/api/v1/library/snapshot", get(snapshot))
         .route("/api/v1/library/changes", get(changes))

@@ -2,37 +2,41 @@ use std::{error::Error, future::Future, sync::Arc, time::Duration};
 
 use {{.crate_name}}::{
     config::Config,
-    queue::{self, rabbitmq::Rabbit},
+    queue::{self, rabbitmq::Rabbit, schedule::run_scheduled},
     telemetry,
 };
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let config = Config::load()?;
-    telemetry::init(&config)?;
+    let telemetry = telemetry::start(&config)?;
 
     let rabbit = Rabbit::connect(&config).await?;
     // smokeforge:anchor scheduler-codec
     let rabbit = Arc::new(rabbit);
     let interval = Duration::from_secs(config.scheduler_interval_seconds);
+    let schedule = format!("@every {}s", config.scheduler_interval_seconds);
     let _leader = AlwaysLeader;
     // smokeforge:anchor scheduler-leader
-    _leader
-        .run(shutdown_signal(), move || {
+    let result = _leader
+        .run(queue::shutdown_signal(), move || {
             let rabbit = Arc::clone(&rabbit);
+            let schedule = schedule.clone();
 
             async move {
                 let mut ticker = tokio::time::interval(interval);
 
                 loop {
                     ticker.tick().await;
-                    rabbit
-                        .publish(&queue::Job::new("system.heartbeat", serde_json::json!({})))
-                        .await?;
+                    let job = queue::Job::new("system.heartbeat", serde_json::json!({}));
+                    run_scheduled(&job.kind, &schedule, rabbit.publish(&job)).await?;
                 }
             }
         })
-        .await?;
+        .await;
+    telemetry.stop();
+
+    result?;
 
     Ok(())
 }
@@ -51,11 +55,5 @@ impl AlwaysLeader {
             result = leader() => result,
             () = shutdown => Ok(()),
         }
-    }
-}
-
-async fn shutdown_signal() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::warn!(error = %error, "scheduler shutdown signal failed");
     }
 }

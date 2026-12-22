@@ -2,6 +2,7 @@
 
 pub mod codec;
 pub mod rabbitmq;
+pub mod schedule;
 // smokeforge:anchor queue-modules
 
 use async_trait::async_trait;
@@ -78,6 +79,38 @@ impl Registry {
 
     pub fn lookup(&self, kind: &str) -> Option<std::sync::Arc<dyn Handler>> {
         self.handlers.get(kind).cloned()
+    }
+}
+
+/// Completes when the process is asked to stop, by Ctrl+C or SIGTERM. The worker
+/// and the scheduler wait for it.
+pub async fn shutdown_signal() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::warn!(%error, "cannot listen for Ctrl+C");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = interrupt => {},
+        () = terminate => {},
     }
 }
 

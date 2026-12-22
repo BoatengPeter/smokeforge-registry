@@ -4,7 +4,6 @@ use tokio::{net::TcpListener, signal};
 use tracing::info;
 
 use {{.crate_name}}::{Features, app_with_features, config::Config, state::AppState, telemetry};
-// smokeforge:anchor import-observability
 // smokeforge:anchor import-database
 // smokeforge:anchor import-auth
 // smokeforge:anchor import-cache
@@ -25,9 +24,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let config = Config::load()?;
-    // smokeforge:anchor main-telemetry-sdk
-    telemetry::init(&config)?;
-    // smokeforge:anchor main-telemetry
+    let telemetry = telemetry::start(&config)?;
 
     // smokeforge:anchor main-database
     // smokeforge:anchor main-auth
@@ -63,7 +60,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     .await?;
 
     info!("server stopped");
-    // smokeforge:anchor main-telemetry-stop
+    telemetry.stop();
 
     Ok(())
 }

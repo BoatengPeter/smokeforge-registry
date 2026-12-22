@@ -56,8 +56,9 @@ impl Observability {
     /// The exporters read the other `OTEL_EXPORTER_OTLP_*` settings (headers,
     /// timeouts, per-signal endpoints) from the environment themselves.
     ///
-    /// Call it before `telemetry::init` and before the router is built: both
-    /// take what they need from the global providers once.
+    /// `telemetry::start` calls it before it installs the subscriber and before
+    /// any client or the router is built: they take what they need from the
+    /// global providers once.
     ///
     /// # Errors
     ///

@@ -16,6 +16,7 @@ modules instead of a shared technical-layer directory.
 | `src/response.rs` | Success helpers, RFC 9457 `ProblemDetails`, field errors, and response finalization. |
 | `src/state.rs` | Cheaply cloneable `AppState` and the readiness trait. |
 | `src/telemetry.rs` | Log baseline: JSON lines on stdout with shared field names; console format in development. |
+| `src/telemetry/` | Spans of calls to dependencies (`TracedCall`, `send`), through the OpenTelemetry API, and the in-memory recorder of the unit tests. |
 | `src/request_id.rs` | Keeps a valid incoming `X-Request-ID` or creates a UUIDv7. |
 | `src/request_telemetry.rs` | Opens the request span (continuing an incoming `traceparent`), which carries `request_id`, `trace_id`, and `span_id` onto every log line, and records `http.server.request.duration` and `http.server.active_requests`. |
 | `src/metrics.rs` | Creates every metric instrument once, through the OpenTelemetry API. |
@@ -49,8 +50,10 @@ the span covers every other layer. Inside it, `request_telemetry::measure`
 records the request metrics and `request_log::log` writes the request line. The
 span and the metrics go through the OpenTelemetry API, which is a no-op without
 the `observability` feature; probes are neither traced nor measured. With the
-feature, `main` installs the SDK before `telemetry::init` and before the router,
-because both read the global providers once, and flushes it last.
+feature, `telemetry::start` installs the SDK before the subscriber, and `main`
+calls it before it connects to anything or builds the router, because they read
+the global providers once. `Telemetry::stop` flushes it last. The worker and the
+scheduler do the same.
 
 ## Error response flow
 

@@ -1,16 +1,23 @@
+mod telemetry;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use lapin::{
     BasicProperties, Connection, ConnectionProperties,
+    message::Delivery,
     options::{
         BasicAckOptions, BasicConsumeOptions, BasicNackOptions, BasicPublishOptions,
         BasicQosOptions, QueueDeclareOptions,
     },
     types::{AMQPValue, FieldTable},
+    uri::AMQPUri,
 };
+use opentelemetry::KeyValue;
+use tracing::Instrument;
 
+use self::telemetry::Messaging;
 use crate::{
     config::Config,
     error::AppError,
@@ -18,13 +25,15 @@ use crate::{
         Deduplicator, Handler, Job, QueueError, Registry,
         codec::{Codec, JsonCodec},
     },
+    telemetry::{TracedCall, error_type, log_trace_ids},
 };
 
+/// How to settle a delivery. Each failure carries the `error.type` of its span.
 enum Processing {
     Complete,
-    Requeue,
-    Retry(Job),
-    Failed(QueueError),
+    Requeue(&'static str),
+    Retry(Job, &'static str),
+    Failed(QueueError, &'static str),
 }
 
 const RETRY_DELAYS_MILLIS: [u64; 3] = [1_000, 5_000, 30_000];
@@ -37,13 +46,17 @@ pub struct Rabbit {
     max_retries: u32,
     codec: Arc<dyn Codec>,
     deduplicator: Option<Arc<dyn Deduplicator>>,
+    messaging: Messaging,
 }
 
 impl Rabbit {
     pub async fn connect(config: &Config) -> Result<Self, AppError> {
-        let connection = Connection::connect(&config.rabbitmq_url, ConnectionProperties::default())
-            .await
-            .map_err(|_| AppError::internal("could not connect to RabbitMQ"))?;
+        let connection = Connection::connect_uri(
+            server_uri(&config.rabbitmq_url)?,
+            ConnectionProperties::default(),
+        )
+        .await
+        .map_err(|_| AppError::internal("could not connect to RabbitMQ"))?;
         let channel = connection
             .create_channel()
             .await
@@ -110,6 +123,7 @@ impl Rabbit {
             max_retries: config.rabbitmq_max_retries,
             codec: Arc::new(JsonCodec),
             deduplicator: None,
+            messaging: Messaging::new(&config.rabbitmq_url),
         })
     }
 
@@ -125,23 +139,48 @@ impl Rabbit {
 
     pub async fn publish(&self, job: &Job) -> Result<(), QueueError> {
         let body = self.codec.encode(job)?;
-        self.channel
-            .basic_publish(
-                "".into(),
-                self.queue.as_str().into(),
-                BasicPublishOptions::default(),
-                &body,
-                BasicProperties::default().with_delivery_mode(2),
-            )
-            .await
-            .map_err(|error| QueueError::Message(error.to_string()))?
+
+        self.send(&self.queue, &body, Some(job)).await
+    }
+
+    /// Publishes to a queue through the default exchange, in a producer span
+    /// whose trace context travels in the headers.
+    async fn send(&self, queue: &str, body: &[u8], job: Option<&Job>) -> Result<(), QueueError> {
+        let (call, headers) = self.messaging.publish(queue, job);
+        let mut properties = BasicProperties::default()
+            .with_delivery_mode(2)
+            .with_headers(headers);
+        if let Some(job) = job {
+            properties = properties.with_message_id(job.id.to_string().into());
+        }
+
+        let publish = async {
+            self.channel
+                .basic_publish(
+                    "".into(),
+                    queue.into(),
+                    BasicPublishOptions::default(),
+                    body,
+                    properties,
+                )
+                .await?
+                .await
+        };
+        call.run(publish, |error| error_type(error))
             .await
             .map_err(|error| QueueError::Message(error.to_string()))?;
 
         Ok(())
     }
 
-    pub async fn run(&self, registry: Arc<Registry>, prefetch: u16) -> Result<(), AppError> {
+    /// Processes jobs one after another until `shutdown` completes. A job that
+    /// has started is finished first; prefetched ones go back to the queue.
+    pub async fn run(
+        &self,
+        registry: Arc<Registry>,
+        prefetch: u16,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<(), AppError> {
         self.channel
             .basic_qos(prefetch, BasicQosOptions::default())
             .await
@@ -158,58 +197,89 @@ impl Rabbit {
             .await
             .map_err(|_| AppError::internal("could not consume RabbitMQ queue"))?;
 
-        while let Some(delivery) = consumer.next().await {
+        tokio::pin!(shutdown);
+        loop {
+            let delivery = tokio::select! {
+                biased;
+                () = &mut shutdown => return Ok(()),
+                delivery = consumer.next() => delivery,
+            };
+            let Some(delivery) = delivery else {
+                return Ok(());
+            };
             let delivery = delivery.map_err(|_| AppError::internal("RabbitMQ delivery failed"))?;
+
+            self.handle(&registry, &delivery).await;
+        }
+    }
+
+    /// Processes and settles one delivery in a consumer span. Retries and dead
+    /// letters are published inside it, so the next attempt links back to it.
+    async fn handle(&self, registry: &Registry, delivery: &Delivery) {
+        let call = self.messaging.process(&self.queue, delivery);
+        log_trace_ids(call.span());
+
+        let work = async {
             let outcome = match self.codec.decode(&delivery.data) {
-                Ok(job) => self.process(&registry, job).await,
-                Err(error) => Processing::Failed(error),
+                Ok(job) => self.process(registry, job, &call).await,
+                Err(error) => Processing::Failed(error, "invalid_message"),
             };
 
-            match outcome {
-                Processing::Complete => {
-                    let _ = delivery.ack(BasicAckOptions::default()).await;
-                }
-                Processing::Requeue => {
-                    let _ = delivery
-                        .nack(BasicNackOptions {
-                            requeue: true,
-                            multiple: false,
-                        })
-                        .await;
-                }
-                Processing::Retry(job) => match self.publish_retry(&job).await {
+            self.settle(delivery, outcome).await
+        };
+
+        match work.instrument(call.span().clone()).await {
+            None => call.succeed(),
+            Some(error_type) => call.fail(error_type),
+        }
+    }
+
+    /// Settles a delivery and returns the `error.type` of a job that failed.
+    async fn settle(&self, delivery: &Delivery, outcome: Processing) -> Option<&'static str> {
+        match outcome {
+            Processing::Complete => {
+                let _ = delivery.ack(BasicAckOptions::default()).await;
+
+                None
+            }
+            Processing::Requeue(error_type) => {
+                nack(delivery, true).await;
+
+                Some(error_type)
+            }
+            Processing::Retry(job, error_type) => {
+                match self.publish_retry(&job).await {
                     Ok(()) => {
                         let _ = delivery.ack(BasicAckOptions::default()).await;
                     }
                     Err(error) => {
                         tracing::warn!(error = %error, "job retry publish failed; requeueing");
-                        let _ = delivery
-                            .nack(BasicNackOptions {
-                                requeue: true,
-                                multiple: false,
-                            })
-                            .await;
+                        nack(delivery, true).await;
                     }
-                },
-                Processing::Failed(error) => {
-                    tracing::warn!(error = %error, "job failed; dead-lettering");
-                    let _ = delivery
-                        .nack(BasicNackOptions {
-                            requeue: false,
-                            multiple: false,
-                        })
-                        .await;
-                    let _ = self.publish_to_dlq(&delivery.data).await;
                 }
+
+                Some(error_type)
+            }
+            Processing::Failed(error, error_type) => {
+                tracing::warn!(error = %error, "job failed; dead-lettering");
+                nack(delivery, false).await;
+                let job = self.codec.decode(&delivery.data).ok();
+                let _ = self.send(&self.dlq, &delivery.data, job.as_ref()).await;
+
+                Some(error_type)
             }
         }
-
-        Ok(())
     }
 
-    async fn process(&self, registry: &Registry, job: Job) -> Processing {
+    async fn process(&self, registry: &Registry, job: Job, call: &TracedCall) -> Processing {
+        call.set_attribute(KeyValue::new("app.job.type", job.kind.clone()));
+        call.set_attribute(KeyValue::new("app.job.attempt", i64::from(job.attempt)));
+
         let Some(handler) = registry.lookup(&job.kind) else {
-            return Processing::Failed(QueueError::Message("unknown job type".to_owned()));
+            return Processing::Failed(
+                QueueError::Message("unknown job type".to_owned()),
+                "unknown_job_type",
+            );
         };
 
         if let Some(deduplicator) = &self.deduplicator {
@@ -227,7 +297,7 @@ impl Rabbit {
                         "dedupe check failed; requeueing"
                     );
 
-                    return Processing::Requeue;
+                    return Processing::Requeue(error_type(&error));
                 }
             }
         }
@@ -255,9 +325,13 @@ impl Rabbit {
                     error = %error,
                     "job failed; scheduling retry"
                 );
-                Processing::Retry(job)
+                Processing::Retry(job, error_type(&error))
             }
-            Err(error) => Processing::Failed(error),
+            Err(error) => {
+                let error_type = error_type(&error);
+
+                Processing::Failed(error, error_type)
+            }
         }
     }
 
@@ -272,38 +346,31 @@ impl Rabbit {
         retry.attempt = attempt;
 
         let body = self.codec.encode(&retry)?;
-        self.channel
-            .basic_publish(
-                "".into(),
-                queue.as_str().into(),
-                BasicPublishOptions::default(),
-                &body,
-                BasicProperties::default().with_delivery_mode(2),
-            )
-            .await
-            .map_err(|error| QueueError::Message(error.to_string()))?
-            .await
-            .map_err(|error| QueueError::Message(error.to_string()))?;
 
-        Ok(())
+        self.send(queue, &body, Some(&retry)).await
+    }
+}
+
+/// Parses `RABBITMQ_URL`. A bare `/` after the host is the default vhost, as in
+/// other AMQP clients; lapin reads it as a vhost with an empty name.
+fn server_uri(url: &str) -> Result<AMQPUri, AppError> {
+    let mut uri: AMQPUri = url
+        .parse()
+        .map_err(|_| AppError::internal("RABBITMQ_URL is invalid"))?;
+    if uri.vhost.is_empty() {
+        "/".clone_into(&mut uri.vhost);
     }
 
-    async fn publish_to_dlq(&self, body: &[u8]) -> Result<(), QueueError> {
-        self.channel
-            .basic_publish(
-                "".into(),
-                self.dlq.as_str().into(),
-                BasicPublishOptions::default(),
-                body,
-                BasicProperties::default().with_delivery_mode(2),
-            )
-            .await
-            .map_err(|error| QueueError::Message(error.to_string()))?
-            .await
-            .map_err(|error| QueueError::Message(error.to_string()))?;
+    Ok(uri)
+}
 
-        Ok(())
-    }
+async fn nack(delivery: &Delivery, requeue: bool) {
+    let _ = delivery
+        .nack(BasicNackOptions {
+            requeue,
+            multiple: false,
+        })
+        .await;
 }
 
 pub struct HeartbeatHandler;
@@ -314,5 +381,29 @@ impl Handler for HeartbeatHandler {
         tracing::info!(job_id = %job.id, "queue heartbeat received");
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_slash_is_the_default_vhost() {
+        for (url, vhost) in [
+            ("amqp://user:pass@localhost:5672/", "/"),
+            ("amqp://user:pass@localhost:5672", "/"),
+            ("amqp://user:pass@localhost:5672/%2f", "/"),
+            ("amqps://user:pass@localhost/orders", "orders"),
+        ] {
+            assert_eq!(server_uri(url).expect("URL").vhost, vhost, "{url}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_url_is_refused_without_repeating_it() {
+        let error = server_uri("http://user:planted@localhost").expect_err("not AMQP");
+
+        assert!(!format!("{error:?}").contains("planted"));
     }
 }

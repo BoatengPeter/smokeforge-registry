@@ -9,8 +9,8 @@ This API emits three kinds of telemetry:
 
 The code instruments against the OpenTelemetry API everywhere. The
 `observability` feature adds `src/observability/`, which installs the SDK and
-the OTLP/HTTP exporters at startup. Without it the API is a no-op: nothing is
-recorded or exported.
+the OTLP/HTTP exporters at startup. Without the feature everything below is a
+no-op: nothing is recorded or exported, and the settings do nothing.
 
 ## Settings
 
@@ -70,6 +70,25 @@ Shutdown flushes pending spans and metrics within `SHUTDOWN_TIMEOUT_SECONDS`.
     Keep `JSON_UNKNOWN_FIELDS=log` until the logged count stays at zero, then
     switch to `reject`.
 
+## Dependencies
+
+Each call to a dependency during a request is a **client span**, a child of the
+request's server span (or of the job's span). The features that talk to a
+dependency add their section below. The rules are the same for all of them:
+
+- Names and attributes follow the OpenTelemetry semantic conventions.
+- Values never leave the process: no query parameters, cache keys, search terms,
+  object keys, message bodies, or query strings.
+- A failed call sets the span status to error, without a message, and
+  `error.type` to the dependency's own code, or `timeout`, `canceled`, or
+  `_OTHER`.
+- Work outside a request or job (startup checks, readiness probes, lease
+  renewals) has no span. Each one would be a trace of its own.
+
+<!-- smokeforge:anchor observability-dependencies -->
+
+## Prometheus names
+
 Rules and dashboards that query these through Prometheus see the default
 OTLP name translation: dots become underscores and units become suffixes, so
 `http.server.request.duration` becomes
@@ -124,6 +143,11 @@ exported, and `LOG_LEVEL` does not change which spans are. Fields of a span
 become attributes of the exported span and also appear on the log lines written
 inside it. Log events are never exported. Add attributes that only the exported
 span should carry with `OpenTelemetrySpanExt::set_attribute`.
+
+For a call to a dependency of your own, start the span with
+`telemetry::TracedCall::client` inside the request's future, and end it with
+`run`, `succeed`, or `fail`; a call dropped before that is recorded as
+`canceled`. `telemetry::send` does all of it for an outgoing HTTP request.
 
 Handlers take the instruments with `Extension(metrics): Extension<Metrics>`.
 Depend only on `opentelemetry` and `tracing-opentelemetry`, never on the SDK:

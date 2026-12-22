@@ -48,7 +48,7 @@ before changing code.
   and `/readyz` requests are skipped; failing ones are logged.
   `LOG_REQUESTS=false` removes the layer. `client.address` honours forwarding
   headers only from `TRUSTED_PROXIES`, like the rate limiter.
-- `telemetry::log_panics` (installed by `telemetry::init`) logs every panic at
+- `telemetry::log_panics` (installed by `telemetry::start`) logs every panic at
   error level with `panic`, `location`, and `stack`. Inside a request it is
   `panic recovered` and carries `request_id`, and `CatchPanicLayer` answers
   with the RFC 9457 500; anywhere else it is `panic`.
@@ -77,8 +77,13 @@ before changing code.
 - Logs leave only through stdout. Traces and metrics are pushed over OTLP only;
   there is no `/metrics` endpoint.
 - The ping handler is the worked example of a custom span and a business
-  metric (`app.ping.calls`). With the feature, `docs/OBSERVABILITY.md` covers
-  settings and naming.
+  metric (`app.ping.calls`). `docs/OBSERVABILITY.md` covers settings, naming,
+  and the spans of each dependency.
+- Trace every call to a new dependency: start the span with
+  `telemetry::TracedCall::client`, or send an HTTP request with
+  `telemetry::send`. Record names and outcomes, never values, keys, or messages.
+- Every binary calls `telemetry::start` before it connects to anything, and
+  `stop` last; without the feature they only set up logging.
 - `Cargo.toml` pins `opentelemetry_sdk` and `opentelemetry-otlp` even though the
   base never uses them, so adding or removing the feature never edits it. Keep
   them, whatever an unused-dependency check says; the linker leaves them out of

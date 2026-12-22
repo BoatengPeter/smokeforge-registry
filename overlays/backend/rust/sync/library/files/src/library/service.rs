@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, Postgres, Row, Transaction};
+use sqlx::{FromRow, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::error::AppError;
+use crate::{
+    db::{Pool, Transaction},
+    error::AppError,
+};
 
 const IDEMPOTENCY_TTL_HOURS: i32 = 24;
 
@@ -95,12 +98,12 @@ pub struct IdempotencyClaim {
 
 #[derive(Debug, Clone)]
 pub struct LibraryService {
-    pool: PgPool,
+    pool: Pool,
 }
 
 impl LibraryService {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<Pool>) -> Self {
+        Self { pool: pool.into() }
     }
 
     pub async fn snapshot(&self, user_id: Uuid) -> Result<Snapshot, AppError> {
@@ -112,14 +115,14 @@ impl LibraryService {
              ORDER BY updated_at DESC",
         )
         .bind(user_id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut tx)
         .await
         .map_err(internal)?;
         let cursor: i64 = sqlx::query_scalar::<_, i64>(
             "SELECT COALESCE(MAX(seq), 0)::bigint FROM library_changes WHERE user_id = $1",
         )
         .bind(user_id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut tx)
         .await
         .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -215,7 +218,7 @@ impl LibraryService {
                 .bind(fields.description)
                 .bind(fields.status)
                 .bind(tags)
-                .fetch_one(&mut **tx)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|error| {
                     if is_unique_violation(&error) { conflict("item_exists", "An item with that identifier already exists.") } else { internal(error) }
@@ -247,7 +250,7 @@ impl LibraryService {
                 )
                 .bind(fields.title).bind(fields.description).bind(fields.status).bind(tags)
                 .bind(item_id).bind(user_id).bind(version)
-                .fetch_optional(&mut **tx)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(internal)?
                 .ok_or_else(|| conflict("version_conflict", "The item was updated by another client."))?;
@@ -275,7 +278,7 @@ impl LibraryService {
                      RETURNING id, title, description, status, tags::text AS tags, version, created_at, updated_at, deleted_at",
                 )
                 .bind(item_id).bind(user_id).bind(version)
-                .fetch_optional(&mut **tx)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(internal)?
                 .ok_or_else(|| conflict("version_conflict", "The item was updated by another client."))?;
@@ -295,7 +298,7 @@ impl LibraryService {
     ) -> Result<(i32, String, bool), AppError>
     where
         F: for<'a> FnOnce(
-            &'a mut Transaction<'_, Postgres>,
+            &'a mut Transaction,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = Result<(i32, Mutation), AppError>> + Send + 'a>,
         >,
@@ -316,7 +319,7 @@ impl LibraryService {
         let claimed: bool =
             sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(format!("idempotency:{user_id}:{key}"))
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut tx)
                 .await
                 .map_err(internal)?;
         if !claimed {
@@ -332,7 +335,7 @@ impl LibraryService {
         )
         .bind(user_id)
         .bind(&key)
-        .execute(&mut *tx)
+        .execute(&mut tx)
         .await
         .map_err(internal)?;
 
@@ -342,7 +345,7 @@ impl LibraryService {
         )
         .bind(user_id)
         .bind(&key)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut tx)
         .await
         .map_err(internal)?;
         if let Some(row) = cached {
@@ -367,14 +370,14 @@ impl LibraryService {
              VALUES ($1, $2, $3, $4, $5::jsonb, now() + make_interval(hours => $6))",
         )
         .bind(user_id).bind(key).bind(hash).bind(status).bind(&body).bind(IDEMPOTENCY_TTL_HOURS)
-        .execute(&mut *tx).await.map_err(internal)?;
+        .execute(&mut tx).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok((status, body, false))
     }
 }
 
 async fn append_change(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction,
     user_id: Uuid,
     item: &Item,
     operation: &str,
@@ -389,7 +392,7 @@ async fn append_change(
     .bind(operation)
     .bind(item.version)
     .bind(payload)
-    .fetch_one(&mut **tx)
+    .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
     Ok(seq)

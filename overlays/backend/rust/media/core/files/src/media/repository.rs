@@ -1,8 +1,7 @@
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::error::AppError;
+use crate::{db::Pool, error::AppError};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct Media {
@@ -17,7 +16,7 @@ pub struct Media {
     pub updated_at: OffsetDateTime,
 }
 
-pub async fn create(pool: &PgPool, media: &Media) -> Result<(), AppError> {
+pub async fn create(pool: &Pool, media: &Media) -> Result<(), AppError> {
     sqlx::query!(
         "INSERT INTO media_objects
          (id, owner_id, object_key, content_type, byte_size, filename, status)
@@ -37,7 +36,7 @@ pub async fn create(pool: &PgPool, media: &Media) -> Result<(), AppError> {
     Ok(())
 }
 
-pub async fn get(pool: &PgPool, id: Uuid, owner_id: Uuid) -> Result<Media, AppError> {
+pub async fn get(pool: &Pool, id: Uuid, owner_id: Uuid) -> Result<Media, AppError> {
     sqlx::query_as!(
         Media,
         "SELECT id, owner_id, object_key, content_type, byte_size, filename, status,
@@ -52,7 +51,7 @@ pub async fn get(pool: &PgPool, id: Uuid, owner_id: Uuid) -> Result<Media, AppEr
     .ok_or_else(|| AppError::not_found("The image does not exist."))
 }
 
-pub async fn mark_ready(pool: &PgPool, id: Uuid, owner_id: Uuid) -> Result<Media, AppError> {
+pub async fn mark_ready(pool: &Pool, id: Uuid, owner_id: Uuid) -> Result<Media, AppError> {
     sqlx::query_as!(
         Media,
         "UPDATE media_objects SET status = 'ready', updated_at = now()
@@ -68,7 +67,7 @@ pub async fn mark_ready(pool: &PgPool, id: Uuid, owner_id: Uuid) -> Result<Media
     .ok_or_else(|| AppError::not_found("The image does not exist."))
 }
 
-pub async fn delete(pool: &PgPool, id: Uuid, owner_id: Uuid) -> Result<(), AppError> {
+pub async fn delete(pool: &Pool, id: Uuid, owner_id: Uuid) -> Result<(), AppError> {
     sqlx::query!(
         "DELETE FROM media_objects WHERE id = $1 AND owner_id = $2",
         id,

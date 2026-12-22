@@ -45,6 +45,11 @@ Options:
                      variables point at them.
   --worker COMMAND, --scheduler COMMAND
                      jobs only: the worker and scheduler processes.
+  --job-destination NAME
+                     jobs only: the messaging.destination.name of a scheduled
+                     job. It follows the stack's queue topology: Go publishes
+                     to an exchange, Rust to the queue itself. The summary
+                     shows it as {destination}.
 
 The receiver (otlp.py) listens on 127.0.0.1, so the run is hermetic.
 """
@@ -95,6 +100,7 @@ parser.add_argument("--dependency", action="append", default=[], dest="dependenc
                     choices=["postgres", "http", "storage", "redis", "jobs", "search"])
 parser.add_argument("--worker")
 parser.add_argument("--scheduler")
+parser.add_argument("--job-destination", default="smokeforge.jobs:smokeforge.jobs")
 parser.add_argument("mode", choices=["exporting", "absent", "store-errors", "dependencies"])
 parser.add_argument("port", type=int)
 options = parser.parse_args(sys.argv[1:split])
@@ -927,7 +933,8 @@ def search(_app):
 def jobs(app):
     """A scheduler run is a root span, its publish a child, and the worker's
     span starts its own trace with a link to the publish."""
-    env = {**app.env, "SCHEDULER_HEARTBEAT": "@every 1s"}
+    # Go and Rust name this setting differently.
+    env = {**app.env, "SCHEDULER_HEARTBEAT": "@every 1s", "SCHEDULER_INTERVAL_SECONDS": "1"}
     worker = App([options.worker], **env)
     scheduler = App([options.scheduler], **env)
 
@@ -950,13 +957,20 @@ def jobs(app):
             f"worker {worker.lines[-5:]}, scheduler {scheduler.lines[-5:]}")
         return {"linked worker span": False}
     run, publish, process = found
-    lines = [line for line in worker.messages("heartbeat received") if line.get("trace_id") == process["trace_id"]]
+    lines = [line for line in worker.lines
+             if str(line.get("msg")).endswith("heartbeat received") and line.get("trace_id") == process["trace_id"]]
+
+    def message(span):
+        named = span["attributes"].get("messaging.destination.name") == options.job_destination
+        return {**described(span), "name": span["name"].replace(options.job_destination, "{destination}"),
+                "destination": named}
+
     result = {
         "run": described(run),
         "run is a root span": not run["parent_span_id"] and not run["links"],
-        "publish": described(publish),
+        "publish": message(publish),
         "publish is a child of the run": publish["trace_id"] == run["trace_id"],
-        "process": described(process),
+        "process": message(process),
         "process is a root span": not process["parent_span_id"] and process["trace_id"] != run["trace_id"],
         "links on process": len(process["links"]),
         "worker log line carries the span": any(line.get("span_id") == process["span_id"] for line in lines),
@@ -971,15 +985,15 @@ def jobs(app):
     def healthy(name, kind, attributes):
         return {"name": name, "kind": kind, "attributes": sorted(attributes), "error": False, "events": 0, "leaks": 0}
 
-    destination = "smokeforge.jobs:smokeforge.jobs"
     return verdict("jobs", result, {
         "run": healthy("run system.heartbeat", SPAN_KIND_INTERNAL, ["app.job.schedule", "app.job.type"]),
         "run is a root span": True,
-        "publish": healthy(f"publish {destination}", SPAN_KIND_PRODUCER, messaging),
+        "publish": {**healthy("publish {destination}", SPAN_KIND_PRODUCER, messaging), "destination": True},
         "publish is a child of the run": True,
-        "process": healthy(
-            f"process {destination}", SPAN_KIND_CONSUMER,
-            [*messaging, "app.job.attempt", "rabbitmq.message.delivery_tag"]),
+        "process": {
+            **healthy("process {destination}", SPAN_KIND_CONSUMER,
+                      [*messaging, "app.job.attempt", "rabbitmq.message.delivery_tag"]),
+            "destination": True},
         "process is a root span": True,
         "links on process": 1,
         "worker log line carries the span": True,
@@ -1009,7 +1023,9 @@ def dependencies():
         "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint,
         "OTEL_SDK_DISABLED": "false",
         "OTEL_TRACES_SAMPLER_ARG": "1.0",
+        # Go and Rust name this setting differently.
         "DATABASE_MAX_CONNS": "7",
+        "DATABASE_MAX_CONNECTIONS": "7",
         "GOOGLE_CLIENT_ID": "contract",
         "GOOGLE_CLIENT_SECRET": "contract-secret",
         "HTTPS_PROXY": proxy.url,

@@ -6,6 +6,8 @@ ops:
       - {path: src/queue/mod.rs, dest: src/queue/mod.rs}
       - {path: src/queue/codec.rs, dest: src/queue/codec.rs}
       - {path: src/queue/rabbitmq.rs, dest: src/queue/rabbitmq.rs}
+      - {path: src/queue/rabbitmq/telemetry.rs, dest: src/queue/rabbitmq/telemetry.rs}
+      - {path: src/queue/schedule.rs, dest: src/queue/schedule.rs}
       - {path: src/config/config_queue.rs, dest: src/config/config_queue.rs}
       - {path: src/bin/worker.rs.tmpl, dest: src/bin/worker.rs}
       - {path: src/bin/scheduler.rs.tmpl, dest: src/bin/scheduler.rs}
@@ -13,7 +15,6 @@ ops:
       - {path: compose.override.queue.yaml, dest: compose.override.queue.yaml}
       - {path: docs/QUEUE.md, dest: docs/QUEUE.md}
   - addDependency: {file: Cargo.toml, module: lapin, version: "4.12.3"}
-  - addDependency: {file: Cargo.toml, module: futures-util, version: "0.3.34"}
   - insertAfter:
       file: src/config.rs
       anchor: config-modules
@@ -94,3 +95,44 @@ ops:
       anchor: config-features
       marker: queue:rabbitmq-feature
       content: '"queue:rabbitmq",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: queue:rabbitmq-observability
+      content: |-
+        ### RabbitMQ jobs and the scheduler
+
+        - **Publishing** is a producer span, `publish {destination}`, a child of the
+          request, job, or scheduler run that publishes. Its W3C `traceparent` travels in
+          the message headers.
+        - **Processing** is a consumer span, `process {destination}`. It is the root of a
+          new trace with a **link** to the publishing span, because a job can run long
+          after its request, and more than once. Spans of the job's own calls are its
+          children, and log lines written by the handler carry its
+          `trace_id` and `span_id`. A retry is published inside it, so the next attempt
+          links back to the failed one.
+        - **A scheduled run** is a root span, `run {job type}`, such as
+          `run system.heartbeat`, with the publish as its child.
+
+        `{destination}` is `{exchange}:{routing key}:{queue}` without empty parts and
+        without a queue that is named like its routing key. Jobs go through the
+        default exchange, so by default it is `smokeforge.jobs`.
+
+        | Attribute | On | Value |
+        | --- | --- | --- |
+        | `messaging.system.name` | publish, process | `rabbitmq` |
+        | `messaging.operation.name` | publish, process | `publish` or `process` |
+        | `messaging.operation.type` | publish, process | `send` or `process` |
+        | `messaging.destination.name` | publish, process | The destination above. |
+        | `rabbitmq.destination.routing_key` | publish, process | The routing key. |
+        | `messaging.message.id` | publish, process | The job ID. |
+        | `rabbitmq.message.delivery_tag` | process | The delivery tag. |
+        | `server.address`, `server.port` | publish, process | From `RABBITMQ_URL`. |
+        | `app.job.type` | all | The job type. |
+        | `app.job.attempt` | process | The attempt, from 0. |
+        | `app.job.schedule` | run | The interval, such as `@every 60s`. |
+        | `error.type` | all, on failure | `timeout`, `canceled`, or `_OTHER`; when processing also `invalid_message` or `unknown_job_type`. |
+
+        Message bodies are never recorded. The worker and the scheduler export their own
+        telemetry, with the same `OTEL_*` settings as the API. To tell the processes
+        apart, set `OTEL_SERVICE_NAME` for each one.

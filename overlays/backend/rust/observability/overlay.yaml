@@ -10,7 +10,6 @@ ops:
       - {path: src/observability/export.rs, dest: src/observability/export.rs}
       - {path: src/observability/process.rs, dest: src/observability/process.rs}
       - {path: src/config/config_observability.rs, dest: src/config/config_observability.rs}
-      - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
   - insertAfter:
       file: src/config.rs
       anchor: config-modules
@@ -55,27 +54,34 @@ ops:
       marker: observability-module
       content: 'pub mod observability;'
   - insertAfter:
-      file: src/main.rs
-      anchor: import-observability
-      marker: observability-import
-      content: 'use {{.crate_name}}::observability::Observability;'
+      file: src/telemetry.rs
+      anchor: telemetry-fields
+      marker: observability-fields
+      content: |-
+        observability: crate::observability::Observability,
+        shutdown_timeout: std::time::Duration,
   - insertAfter:
-      file: src/main.rs
-      anchor: main-telemetry-sdk
+      file: src/telemetry.rs
+      anchor: telemetry-sdk
       marker: observability-sdk
-      content: 'let observability = Observability::install(&config)?;'
+      content: 'let observability = crate::observability::Observability::install(config)?;'
   - insertAfter:
-      file: src/main.rs
-      anchor: main-telemetry
-      marker: observability-main
+      file: src/telemetry.rs
+      anchor: telemetry-started
+      marker: observability-started
       content: 'observability.log_state();'
   - insertAfter:
-      file: src/main.rs
-      anchor: main-telemetry-stop
-      marker: observability-stop
+      file: src/telemetry.rs
+      anchor: telemetry-values
+      marker: observability-values
       content: |-
-        // Last, so it flushes what every other component recorded.
-        observability.stop(Duration::from_secs(config.shutdown_timeout_seconds));
+        observability,
+        shutdown_timeout: std::time::Duration::from_secs(config.shutdown_timeout_seconds),
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-stop
+      marker: observability-stop
+      content: 'self.observability.stop(self.shutdown_timeout);'
   - insertAfter:
       file: .env.example
       anchor: env-observability

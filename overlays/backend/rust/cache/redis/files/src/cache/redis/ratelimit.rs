@@ -37,15 +37,14 @@ impl Store for RedisCache {
         let interval = u64::try_from(policy.interval().as_micros())
             .unwrap_or(u64::MAX)
             .max(1);
-        let mut connection = self.connection.clone();
+        let mut connection = self.connection.clone().within(TIMEOUT);
         let mut invocation = TAKE.key(self.key(&format!("ratelimit:{key}")));
         invocation.arg(interval).arg(policy.burst);
 
-        let (allowed, remaining, retry_after, reset_after): (u8, u32, u64, u64) =
-            tokio::time::timeout(TIMEOUT, invocation.invoke_async(&mut connection))
-                .await
-                .map_err(|_| StoreError::Failed("timed out".to_owned()))?
-                .map_err(|error| StoreError::Failed(error.to_string()))?;
+        let (allowed, remaining, retry_after, reset_after): (u8, u32, u64, u64) = invocation
+            .invoke_async(&mut connection)
+            .await
+            .map_err(|error| StoreError::Failed(error.to_string()))?;
 
         Ok(Decision {
             allowed: allowed == 1,

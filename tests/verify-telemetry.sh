@@ -8,9 +8,9 @@
 # database, no Redis, no collector, no network beyond 127.0.0.1. Needs python3,
 # SMOKEFORGE_BIN, and go, cargo, or node with pnpm for the stacks that run.
 #
-# The dependency scenarios (Go only until Rust gains the spans) also need
-# docker and curl. Each one starts only the throwaway containers it uses, on
-# random ports of 127.0.0.1, and removes them when it ends:
+# The dependency scenarios (Go and Rust) also need docker and curl. Each one
+# starts only the throwaway containers it uses, on random ports of 127.0.0.1, and
+# removes them when it ends:
 #   data    PostgreSQL and MinIO: SQL, outgoing HTTP, and object storage spans
 #   jobs    RabbitMQ and Redis: Redis, publish, worker, and scheduler spans
 #   search  Meilisearch: search spans
@@ -207,7 +207,14 @@ build_command() {
   local name="$1" command
   shift
   for command in "$@"; do
-    (cd "$TMP/$name" && GOWORK=off go build -o "$command" "./cmd/$command") >>"$TMP/$name.log" 2>&1
+    if [[ -x "$TMP/$name/$command" && -n "${TELEMETRY_WORKDIR:-}" ]]; then continue; fi
+    case "$LANGUAGE" in
+      go) (cd "$TMP/$name" && GOWORK=off go build -o "$command" "./cmd/$command") >>"$TMP/$name.log" 2>&1 ;;
+      rust)
+        (cd "$TMP/$name" && cargo build --bin "$command" && cp "$CARGO_TARGET_DIR/debug/$command" "$command") \
+          >>"$TMP/$name.log" 2>&1
+        ;;
+    esac
   done
 }
 
@@ -244,9 +251,11 @@ jobs_scenario() (
   build "$LANGUAGE-jobs" --feature queue:rabbitmq --feature cache:redis --feature scheduler:leader \
     --feature observability
   build_command "$LANGUAGE-jobs" worker scheduler
-  eventually docker exec "${containers[1]}" rabbitmq-diagnostics -q check_port_connectivity
+  # As the server's user: a check by root that comes first creates the Erlang
+  # cookie, and the server cannot read it.
+  eventually docker exec -u rabbitmq "${containers[1]}" rabbitmq-diagnostics -q check_port_connectivity
   telemetry "$LANGUAGE-jobs" dependencies --dependency redis --dependency jobs \
-    --worker ./worker --scheduler ./scheduler
+    --worker ./worker --scheduler ./scheduler "${destination[@]}"
 )
 
 search_scenario() (
@@ -265,6 +274,7 @@ for STACK in "${STACKS[@]}"; do
   LANGUAGE="${STACK%%/*}"
   prefix=""
   options=()
+  destination=()
   case "$LANGUAGE" in
     go)
       runtime=(--runtime-metric go.goroutine.count --runtime-metric go.memory.used)
@@ -273,11 +283,15 @@ for STACK in "${STACKS[@]}"; do
       export REDIS_URL=redis://127.0.0.1:1/0 REDIS_DIAL_TIMEOUT=200ms
       ;;
     rust)
+      # The scenarios' databases are empty when the queries are compiled.
+      export SQLX_OFFLINE=true
       runtime=(--runtime-metric process.cpu.time --runtime-metric process.memory.usage
         --runtime-metric process.unix.file_descriptor.count)
       # The Rust API falls back to in-process limits when Redis is down at
       # startup, so its store goes away once the API is ready.
       outage=(--redis-outage)
+      # Rust publishes to the queue through the default exchange.
+      destination=(--job-destination smokeforge.jobs)
       ;;
     next)
       prefix=/api
@@ -305,7 +319,8 @@ for STACK in "${STACKS[@]}"; do
     echo "$STACK meets the observability contract."
   fi
 
-  if [[ "$LANGUAGE" != go ]]; then continue; fi
+  # Next.js calls no dependency of its own.
+  if [[ "$LANGUAGE" == next ]]; then continue; fi
   for scenario in data jobs search; do
     if ! selected "$scenario"; then continue; fi
     if ! docker info >/dev/null 2>&1; then
@@ -335,17 +350,21 @@ print(json.dumps(summary, indent=2, sort_keys=True))' "$1" "$2"
 # Every stack is compared with the first one.
 first="${STACKS[0]%%/*}"
 for STACK in "${STACKS[@]:1}"; do
-  if ! selected contract; then break; fi
   other="${STACK%%/*}"
   exceptions=none
-  modes=(exporting absent store)
+  modes=()
+  if selected contract; then modes+=(exporting absent); fi
   if [[ "$first" == next || "$other" == next ]]; then
     exceptions=next
-    modes=(exporting absent)
+  else
+    if selected contract; then modes+=(store); fi
+    for scenario in data jobs search; do
+      if selected "$scenario"; then modes+=("$scenario"); fi
+    done
   fi
   for mode in "${modes[@]}"; do
     diff -u --label "$first $mode" --label "$other $mode" \
       <(comparable "$TMP/$first-$mode.json" "$exceptions") <(comparable "$TMP/$other-$mode.json" "$exceptions")
   done
-  echo "$first and $other emit identical telemetry."
+  echo "$first and $other emit identical telemetry: ${modes[*]}."
 done

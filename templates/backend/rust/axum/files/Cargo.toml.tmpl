@@ -11,6 +11,9 @@ async-trait = "0.1.92"
 base64 = "0.23.1"
 axum = "0.8.9"
 dotenvy = "0.15.7"
+# Used by the database and queue features. It is pinned here because two features
+# cannot both add it.
+futures-util = "0.3.34"
 figment = { version = "0.10.19", features = ["env", "toml"] }
 hmac = "0.13.0"
 http-body-util = "0.1.3"

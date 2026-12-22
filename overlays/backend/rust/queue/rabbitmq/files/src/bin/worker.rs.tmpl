@@ -10,7 +10,7 @@ use {{.crate_name}}::{
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
-    telemetry::init(&config)?;
+    let telemetry = telemetry::start(&config)?;
 
     let rabbit = Rabbit::connect(&config).await?;
     // smokeforge:anchor worker-codec
@@ -21,9 +21,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     // smokeforge:anchor worker-search
 
-    rabbit
-        .run(Arc::new(registry), config.rabbitmq_prefetch)
-        .await?;
+    let result = rabbit
+        .run(
+            Arc::new(registry),
+            config.rabbitmq_prefetch,
+            queue::shutdown_signal(),
+        )
+        .await;
+    telemetry.stop();
 
-    Ok(())
+    Ok(result?)
 }
