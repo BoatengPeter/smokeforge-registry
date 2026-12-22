@@ -18,6 +18,7 @@ use opentelemetry_sdk::{
     propagation::{BaggagePropagator, TraceContextPropagator},
     trace::{Sampler, SdkTracerProvider},
 };
+use uuid::Uuid;
 
 use crate::{
     config::Config, metrics::INSTRUMENTATION_SCOPE, observability::export::ReportFailures,
@@ -163,11 +164,14 @@ fn disabled_reason(config: &Config) -> Option<&'static str> {
     }
 }
 
-/// `OTEL_RESOURCE_ATTRIBUTES`, then the attributes every stack sets.
+/// Describes this process on every span and metric. Attributes passed with the
+/// schema URL rank below `OTEL_RESOURCE_ATTRIBUTES`, which can therefore replace
+/// the random `service.instance.id` that keeps the metrics of replicas apart.
 fn resource(config: &Config) -> Resource {
     Resource::builder()
         .with_schema_url(
             [
+                KeyValue::new("service.instance.id", Uuid::new_v4().to_string()),
                 KeyValue::new("service.version", VERSION),
                 KeyValue::new("deployment.environment.name", config.app_env.clone()),
             ],
@@ -194,6 +198,8 @@ fn sampler(config: &Config) -> Sampler {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, process::Command};
+
     use opentelemetry::Key;
 
     use super::*;
@@ -234,6 +240,43 @@ mod tests {
 
             assert_eq!(format!("{:?}", sampler(&config)), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn each_resource_has_its_own_random_instance_id() {
+        let instance_id = || {
+            let id = resource(&Config::default()).get(&Key::new("service.instance.id"));
+            Uuid::parse_str(&id.expect("service.instance.id is set").as_str())
+                .expect("service.instance.id is a UUID")
+        };
+        let first = instance_id();
+
+        assert_eq!(first.get_version_num(), 4);
+        assert_ne!(first, instance_id());
+    }
+
+    /// The SDK reads the process environment, which a test cannot change safely
+    /// while others run, so this test runs itself again in a child process.
+    #[test]
+    fn the_environment_replaces_the_instance_id() {
+        const ATTRIBUTES: (&str, &str) =
+            ("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=replica-7");
+        const NAME: &str = "observability::tests::the_environment_replaces_the_instance_id";
+
+        if env::var(ATTRIBUTES.0).is_ok_and(|value| value == ATTRIBUTES.1) {
+            let id = resource(&Config::default()).get(&Key::new("service.instance.id"));
+            assert_eq!(id, Some("replica-7".into()));
+            return;
+        }
+
+        let child = Command::new(env::current_exe().expect("the test binary has a path"))
+            .args(["--exact", NAME])
+            .env(ATTRIBUTES.0, ATTRIBUTES.1)
+            .output()
+            .expect("the test binary runs again");
+        let output = String::from_utf8_lossy(&child.stdout);
+
+        assert!(output.contains("1 passed"), "{output}");
     }
 
     #[test]

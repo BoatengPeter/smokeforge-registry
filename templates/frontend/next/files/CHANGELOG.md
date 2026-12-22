@@ -32,6 +32,9 @@ to the version and date, and start a new one.
   by `make docker-up` with the `docker` feature, with SLO burn-rate alerts,
   saturation warnings, and a golden-signals dashboard. Add your own rules,
   dashboards, and scrape targets under `deploy/observability`.
+- With the `observability` feature: every process reports its own
+  `service.instance.id`, a random UUID by default, so the metrics of replicas do
+  not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.
 - The `server started` line's `features` also lists the smokeforge features the
   project was generated with.
 - Unexpected Route Handler errors are logged as `panic recovered` with their
