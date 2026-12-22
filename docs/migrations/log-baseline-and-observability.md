@@ -1,0 +1,211 @@
+# Adopt the log baseline and observability in an older project
+
+For a project generated from registry **v0.12.0 or older** that should gain the
+log baseline and the `observability` feature. `smokeforge add` cannot do it: a
+project is pinned to the registry version it was generated from, and changes to a
+base template never reach existing projects. You port the change once, by merge.
+
+This guide uses a Go API and a Next.js web app in one workspace (`apps/api`,
+`apps/web`). It works the same for a Rust API or a single app. Desktop and mobile
+apps are not covered: they have no log baseline and no observability.
+
+## How it works
+
+Generate your project twice from the templates, once as it was and once as it
+would be today. The difference between the two is exactly what the templates
+gained, and Git merges it into your code.
+
+```text
+old reference ──► new reference     what the templates changed
+      │                 │
+      └► your project ──┴─► your project + that change
+```
+
+| From | You also get |
+| --- | --- |
+| v0.12.0 | Only the log baseline and observability |
+| v0.11.x or older | The v0.12.0 hardening too: request budgets, body limits, rate limits per policy, idempotency handling, and safe migrations. The telemetry counts rate-limit and unknown-field decisions, so port both together, and read the new `docs/API.md` and `docs/DEPLOYMENT.md` for changed answers and settings. |
+
+## 1. Prepare
+
+1. Start from a clean working tree with passing tests.
+2. Read `.smokeforge.json` for the registry `tag`, `name`, `variables`, and each
+   target's `stack` and `features`. The commands below must repeat them exactly.
+3. Pick the new release: the first registry tag after v0.12.0 that has the
+   `observability` feature.
+
+## 2. Generate the two references
+
+Generate both outside your project. Use the same name, stacks, features, and
+variables; only the tag and the added feature differ. This example is a
+hexagonal API with `database:postgres` and `auth:jwt` from the preset:
+
+```bash
+REFS="$(mktemp -d)"
+reference() {
+  smokeforge new "$REFS/$1" --tag "$2" --kind fullstack --preset fullstack-api \
+    --backend go/gin-hexagonal --frontend next --name "My Project" \
+    --feature totp --feature pagination --feature sync:library \
+    --var module_path=example.com/my-project/api --var package_manager=pnpm \
+    --no-input --no-git "${@:3}"
+}
+reference old v0.11.0
+reference new <new tag> --feature observability
+```
+
+Check the old reference against your project: `git diff --no-index --stat
+"$REFS/old" .` should list your own work and nothing you do not recognise. If
+whole template files differ, a variable or a feature is wrong.
+
+## 3. Merge the change
+
+Record both references as commits on an unrelated `template` branch, then apply
+the second one to your code. `.env` files are ignored by Git and stay out of it.
+
+```bash
+PROJECT="$PWD"
+git worktree add --detach "$REFS/template"
+cd "$REFS/template"
+git checkout --orphan template
+for version in old new; do
+  git rm -rfq .
+  cp -r "$REFS/$version/." .
+  rm -f .smokeforge.json .smokeforge.lock.json
+  git add -A
+  git commit -qm "smokeforge template: $version"
+done
+
+cd "$PROJECT"
+git switch -c adopt-observability
+git cherry-pick -n template
+```
+
+`git rm` runs inside the temporary worktree only. `git status` now shows the new
+files, the merged ones, and the conflicts. Resolve them with these rules:
+
+- **Your behaviour wins, the template's plumbing wins.** Keep your routes,
+  handlers, and rules; take the new middleware order, logger, and startup code.
+- `CHANGELOG.md`, `FEATURES.md`, `AGENTS.md`, `CLAUDE.md`: keep yours, and add the
+  template's new entries.
+- A file you deleted on purpose stays deleted.
+
+Then refresh the lockfiles and run what the project's CI runs:
+
+```bash
+(cd apps/api && go mod tidy && make ci)
+(cd apps/web && pnpm install && make ci)
+```
+
+When it is merged, clean up: `git worktree remove "$REFS/template"`,
+`git branch -D template`, and delete `$REFS`.
+
+## 4. Finish what a merge cannot know
+
+The merge changes template code. Code you wrote yourself still needs these steps.
+
+### Log baseline
+
+| Check in your own code | Go (`apps/api`) | Next.js (`apps/web`) |
+| --- | --- | --- |
+| Log through the shared logger, with the request's context | Take the logger from the request context | Import `src/server/logger.ts`; no `console.*` on the server |
+| Every route gets the request line | Register it on the shared router | Wrap it: `withApi("/api/orders/[id]", handler)`. The pattern comes first and must match the folder; a test checks it. |
+| No raw paths, query strings, or bodies in fields | Search your `zap` calls | Search your `logger` calls |
+| Secrets and personal data are redacted | `censoredKeys` in `internal/logging/redact.go` | `CENSORED_KEYS` in `src/server/redact.ts` |
+
+**Extend the redaction list** with every personal-data field your app has, in both
+apps, and add a test for each. A key matches on its exact last segment in any case
+(`patient.national_id` matches `national_id`, not `id`), so list real field names.
+In a health app that means names, dates of birth, clinical identifiers, and notes;
+in a school app, student and guardian details. Redaction covers log fields only,
+never the text of a message, so do not build messages from data.
+
+Things that change for whoever reads the logs:
+
+- Fields have new names: `http.request.method`, `http.route`,
+  `http.response.status_code`, `duration_ms`, and `client.address`. Update log
+  queries and alerts before you deploy.
+- An invalid `LOG_LEVEL` or `APP_ENV` now stops startup. Check the values in every
+  environment first.
+- Set `TRUSTED_PROXIES` in **both** apps. Until then `client.address` is the
+  proxy's address.
+- `LOG_REQUESTS=false` turns the request line off if your proxy already logs it.
+
+### Observability
+
+- **Dependencies.** PostgreSQL, Redis, RabbitMQ, Meilisearch, object storage, and
+  Google sign-in are traced by the ported overlay code. A client you added
+  yourself needs its own span: `docs/OBSERVABILITY.md` in the API shows how.
+- **SQL.** Pass values as parameters. Only the text of a statement with
+  placeholders is recorded.
+- **Messages.** Trace context travels in RabbitMQ message headers. Deploy the
+  worker with the API; a message without the header is still processed, as a trace
+  of its own. Each scheduler run is one trace.
+- **Web to API.** `traceparent` goes to `API_URL` and `NEXT_PUBLIC_API_URL` only.
+  Check that server-side calls use one of them.
+- **Personal data.** Redaction does not apply to telemetry. Keep personal data out
+  of span attributes, and identifiers of any kind out of metric labels.
+- **No `/metrics` endpoint.** Metrics are pushed over OTLP. If your plans ask for a
+  scrape endpoint, change them, or record why the app deviates.
+- **`otel-lgtm`, alert rules, and dashboards** arrive as `deploy/observability` and
+  the `compose*.observability.yaml` files. `apps/web` has its own copy; in a
+  fullstack project the root Compose file uses the one in `apps/api`. If you wrote
+  your own root `compose.yaml` or `Makefile`, make `docker-up` merge
+  `compose.override.*.yaml`, as the new root `Makefile` does.
+- **SLOs.** Review the objectives at the top of
+  `deploy/observability/rules/slo.yaml`.
+- **Export is off until you set `OTEL_EXPORTER_OTLP_ENDPOINT`**, so you can deploy
+  the port first and turn telemetry on later. Give the two apps different
+  `OTEL_SERVICE_NAME` values, and read the production checklist in
+  `docs/OBSERVABILITY.md` before you do.
+
+### Error tracking (Sentry)
+
+<!-- TODO(smokeforge-registry#42): fill in when error-tracking:sentry ships. -->
+
+**Not available yet.** The `error-tracking:sentry` feature is specified in
+[#33](https://github.com/BoatengPeter/smokeforge-registry/issues/33) and tracked in
+[#42](https://github.com/BoatengPeter/smokeforge-registry/issues/42), which will
+complete this section. Do not wait for it: it is independent of the steps above and
+can be ported later in the same way.
+
+## 5. Prove it
+
+Automate the first four as tests at the API's HTTP boundary.
+
+- [ ] A secret planted in an `Authorization` header and in a nested body key never
+      appears in the logs of either app.
+- [ ] A valid `X-Request-ID` comes back unchanged and is on every line of the
+      request; `bad id!` is replaced by a UUID.
+- [ ] `GET /unknown?token=x` logs neither the raw path nor the query.
+- [ ] Without `OTEL_EXPORTER_OTLP_ENDPOINT`, each app logs one
+      `telemetry export disabled` line and exports nothing.
+- [ ] With the local stack (`make docker-up`, then <http://localhost:3001>), one web
+      request that reads data is **one trace** across web, API, and database
+      (**Explore > Tempo**), and its `trace_id` is in both apps' logs.
+- [ ] **Dashboards > App > Golden signals** shows data for both services.
+
+## 6. Record the port
+
+The project's `.smokeforge.json` still names the old version and does not list
+`observability`. **Leave it alone**: it records what `smokeforge` generated, and
+editing it by hand makes later commands act on files they did not write. The
+consequences, which your team should know:
+
+- `smokeforge doctor` reports the ported files as drifted. That is correct.
+- `smokeforge add` and `smokeforge remove` refuse to run because of the drift. Do
+  not use `add --force` for `observability`: its files already exist.
+- Port later template changes the same way, with the new reference of this port as
+  the old one of the next.
+
+Add this to the project's `CONTEXT.md`, and an entry to each app's `CHANGELOG.md`
+and `FEATURES.md`:
+
+```markdown
+## Template version
+
+Generated by smokeforge from registry v0.11.0. The log baseline and
+`observability` were ported by hand from <new tag> on <date>, following
+smokeforge-registry `docs/migrations/log-baseline-and-observability.md`.
+`smokeforge doctor` therefore reports drift; that is expected. Do not run
+`smokeforge add --force`. Next port: diff from <new tag>.
+```

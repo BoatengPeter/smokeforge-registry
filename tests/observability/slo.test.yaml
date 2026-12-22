@@ -1,0 +1,106 @@
+# promtool unit tests of the SLO burn-rate rules every observability overlay
+# ships. Run by verify-alert-rules.sh. Each service gets 600 requests a minute;
+# the default objectives leave a budget of 0.1% (availability) and 1% (latency).
+rule_files:
+  - ../../overlays/backend/go/observability/files/deploy/observability/rules/slo.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: 2% errors page on both fast windows (over 14.4 times the budget)
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+588x480
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0+12x480
+    alert_rule_test:
+      - {eval_time: 2h, alertname: ErrorBudgetFastBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: page}, exp_annotations: {summary: "api is burning its availability error budget 14.4 times too fast", description: "2% of requests missed the SLO in the last hour, and it is still happening. At this rate a 30-day budget lasts two days."}}]}
+      - {eval_time: 7h, alertname: ErrorBudgetBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: page}, exp_annotations: {summary: "api is burning its availability error budget 6 times too fast", description: "2% of requests missed the SLO in the last 6 hours, and it is still happening. At this rate a 30-day budget lasts five days."}}]}
+
+  - name: 1% errors page on the 6 hour window only
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+594x480
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="503"}'
+        values: 0+6x480
+    alert_rule_test:
+      - {eval_time: 7h, alertname: ErrorBudgetFastBurn, exp_alerts: []}
+      - {eval_time: 7h, alertname: ErrorBudgetBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: page}, exp_annotations: {summary: "api is burning its availability error budget 6 times too fast", description: "1% of requests missed the SLO in the last 6 hours, and it is still happening. At this rate a 30-day budget lasts five days."}}]}
+
+  - name: 0.5% errors open a ticket and page nobody
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+597x500
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0+3x500
+    alert_rule_test:
+      - {eval_time: 8h, alertname: ErrorBudgetFastBurn, exp_alerts: []}
+      - {eval_time: 8h, alertname: ErrorBudgetBurn, exp_alerts: []}
+      - {eval_time: 8h, alertname: ErrorBudgetSlowBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: ticket}, exp_annotations: {summary: "api will use up its availability error budget", description: "0.5% of requests missed the SLO in the last 3 days, which is more than the budget allows."}}]}
+
+  - name: errors within the budget, and 4xx answers, alert nobody
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+4000x500
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="404"}'
+        values: 0+5997x500
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0+3x500
+    alert_rule_test:
+      - {eval_time: 8h, alertname: ErrorBudgetFastBurn, exp_alerts: []}
+      - {eval_time: 8h, alertname: ErrorBudgetBurn, exp_alerts: []}
+      - {eval_time: 8h, alertname: ErrorBudgetSlowBurn, exp_alerts: []}
+
+  - name: the short window ends the page soon after an outage does
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="200"}'
+        values: 0+540x60 32400+600x60
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 0+60x60 3600+0x60
+    alert_rule_test:
+      - {eval_time: 60m, alertname: ErrorBudgetFastBurn, exp_alerts: [{exp_labels: {job: api, slo: availability, severity: page}, exp_annotations: {summary: "api is burning its availability error budget 14.4 times too fast", description: "10% of requests missed the SLO in the last hour, and it is still happening. At this rate a 30-day budget lasts two days."}}]}
+      - {eval_time: 70m, alertname: ErrorBudgetFastBurn, exp_alerts: []}
+    promql_expr_test:
+      # The long window alone would still page.
+      - {expr: 'slo:error_ratio:rate1h{slo="availability"} > bool 0.0144', eval_time: 70m, exp_samples: [{labels: '{job="api", slo="availability"}', value: 1}]}
+
+  - name: 20% of requests over 500 ms page for latency, per service
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="slow", http_response_status_code="200"}'
+        values: 0+600x480
+      - series: 'http_server_request_duration_seconds_bucket{job="slow", http_response_status_code="200", le="0.25"}'
+        values: 0+100x480
+      - series: 'http_server_request_duration_seconds_bucket{job="slow", http_response_status_code="200", le="0.5"}'
+        values: 0+480x480
+      - series: 'http_server_request_duration_seconds_count{job="quick", http_response_status_code="200"}'
+        values: 0+600x480
+      - series: 'http_server_request_duration_seconds_bucket{job="quick", http_response_status_code="200", le="0.5"}'
+        values: 0+600x480
+    alert_rule_test:
+      - {eval_time: 2h, alertname: ErrorBudgetFastBurn, exp_alerts: [{exp_labels: {job: slow, slo: latency, severity: page}, exp_annotations: {summary: "slow is burning its latency error budget 14.4 times too fast", description: "20% of requests missed the SLO in the last hour, and it is still happening. At this rate a 30-day budget lasts two days."}}]}
+
+  - name: a service without traffic alerts nobody
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="api", http_response_status_code="500"}'
+        values: 7x480
+    alert_rule_test:
+      - {eval_time: 7h, alertname: ErrorBudgetFastBurn, exp_alerts: []}
+      - {eval_time: 7h, alertname: ErrorBudgetBurn, exp_alerts: []}
+      - {eval_time: 7h, alertname: ErrorBudgetSlowBurn, exp_alerts: []}
+
+  - name: the default objectives
+    interval: 1m
+    input_series: []
+    promql_expr_test:
+      - expr: slo:objective:ratio
+        eval_time: 5m
+        exp_samples:
+          - {labels: 'slo:objective:ratio{slo="availability"}', value: 0.999}
+          - {labels: 'slo:objective:ratio{slo="latency"}', value: 0.99}

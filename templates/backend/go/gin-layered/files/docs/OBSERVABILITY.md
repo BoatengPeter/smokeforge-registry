@@ -173,24 +173,49 @@ millions of series.
 
 ## Local development
 
-Run an OTLP backend and point the API at it, for example Grafana's all-in-one
-`grafana/otel-lgtm` image. It is for development only; never ship it to
-production:
+Any OTLP backend works. Without Docker Compose, start Grafana's all-in-one image
+with one command, and point the API at it:
 
 ```bash
-docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm
+docker run -d --rm -p 127.0.0.1:3001:3000 -p 127.0.0.1:4318:4318 grafana/otel-lgtm:0.44.0
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
 ```
 
-Open Grafana at http://localhost:3000 to explore traces and metrics.
+Open Grafana at http://localhost:3001 to explore traces and metrics. The image is
+**for development only**: its Grafana needs no login, so publish its ports on
+`127.0.0.1` and never ship it to production.
+
+<!-- smokeforge:anchor observability-local-stack -->
 
 ## Production checklist
 
-- Send telemetry to an OpenTelemetry Collector or a vendor's OTLP endpoint;
-  put credentials in `OTEL_EXPORTER_OTLP_HEADERS`.
-- Set `OTEL_TRACES_SAMPLER_ARG` to suit your traffic (about 0.1 for busy
-  services). Callers' sampling decisions are always honoured.
-- Using Prometheus? Enable its OTLP receiver (Prometheus 3), or run a collector
-  in front of it; the API never exposes a scrape endpoint.
-- Set retention for traces and metrics in the backend.
-- Logs still leave through stdout: keep your log shipper.
+- **Never run `grafana/otel-lgtm` in production.** It is a development image: one
+  container, no login, nothing replicated.
+- **Collector.** Send telemetry to an OpenTelemetry Collector next to the app, or
+  to a vendor's OTLP endpoint. A collector batches, retries, and keeps backend
+  credentials out of the app. Give it a `memory_limiter`, use TLS when traffic
+  leaves the host, and keep its ports private. Without one, put the credentials
+  in `OTEL_EXPORTER_OTLP_HEADERS`.
+- **Sampling.** Set `OTEL_TRACES_SAMPLER_ARG` to suit your traffic (about 0.1 for
+  busy services). Metrics are never sampled, so rates and alerts stay exact.
+  Callers' sampling decisions are always honoured, so an app that faces the
+  internet directly lets clients force sampling: strip `traceparent` at the proxy
+  if that matters. To keep every failed or slow trace, sample in the collector
+  (`tail_sampling`) and leave the app at 1.0.
+- **Prometheus.** The API never exposes a scrape endpoint. Start Prometheus 3
+  with `--web.enable-otlp-receiver` and have the collector push to
+  `/api/v1/otlp`. The receiver has no login: keep it private. Keep the default
+  name translation (`UnderscoreEscapingWithSuffixes`), which the shipped rules and
+  dashboards expect, and set `storage.tsdb.out_of_order_time_window` (for example
+  `10m`) so that late batches are kept.
+- **Several instances.** Give each one its own `service.instance.id`, for example
+  `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<pod or host name>`. Without it
+  their counters overwrite each other in Prometheus.
+- **Retention.** Keep metrics longer than the 30-day SLO window; Prometheus keeps
+  15 days by default (`--storage.tsdb.retention.time`). Traces are larger and
+  rarely read after a week or two.
+- **Alerts.** Load the rules in `deploy/observability/rules` (from the
+  `observability` feature) into Prometheus, and route them with Alertmanager:
+  `page` and `critical` to whoever is on call, `ticket` and `warning` to a queue.
+  Test the route with a real alert.
+- **Logs** still leave through stdout: keep your log shipper.

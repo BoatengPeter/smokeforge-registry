@@ -199,28 +199,111 @@ millions of series.
 
 ## Local development
 
-Run an OTLP backend and point the app at it, for example Grafana's all-in-one
-`grafana/otel-lgtm` image. It is for development only; never ship it to
-production. Its Grafana also listens on port 3000, so give it another one:
+Any OTLP backend works. Without Docker Compose, start Grafana's all-in-one image
+with one command, and point the app at it:
 
 ```bash
-docker run --rm -p 3001:3000 -p 4318:4318 grafana/otel-lgtm
+docker run -d --rm -p 127.0.0.1:3001:3000 -p 127.0.0.1:4318:4318 grafana/otel-lgtm:0.44.0
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make dev
 ```
 
-Open Grafana at http://localhost:3001 to explore traces and metrics.
+Open Grafana at http://localhost:3001 to explore traces and metrics. The image is
+**for development only**: its Grafana needs no login, so publish its ports on
+`127.0.0.1` and never ship it to production.
+
+### The local stack
+
+This project has its own setup of that image, with alert rules and dashboards:
+
+- With the `docker` feature, `make docker-up` starts it beside the app, which
+  exports to it.
+- To run the app on your machine instead:
+
+  ```bash
+  docker compose -f compose.observability.yaml up -d
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make dev
+  ```
+
+Open http://localhost:3001 (`GRAFANA_PORT` changes the port, `OTLP_PORT` the one
+for telemetry) and pick **Dashboards > App > Golden signals**. Metrics arrive
+once per `OTEL_METRIC_EXPORT_INTERVAL`; set it to `5000` to see them sooner.
+Alert states are under **Alerting**. Nothing is sent to anyone: there is no
+Alertmanager. Logs stay on stdout, so Loki is empty; read them with
+`docker compose logs`.
+
+In a workspace, start one local stack for all apps: a second one would want the
+same ports. A fullstack project with `docker` does this for you from the root.
+
+`deploy/observability` holds everything the stack loads. Three of its folders are
+drop-ins: a file you add there is picked up without changing any other file.
+
+| Path | Holds | After a change |
+| --- | --- | --- |
+| `rules/*.yaml` | Prometheus alert and recording rules | Restart `otel-lgtm` |
+| `dashboards/*.json` | Grafana dashboards. Export one from Grafana to change it; edits in the browser are not saved to the file. | Loaded within seconds |
+| `scrape-targets/*.yaml` | Infrastructure exporters for the collector to scrape | Loaded within 30 seconds |
+| `otelcol.yaml`, `prometheus.yaml`, `grafana-dashboards.yaml` | How the image finds the folders above | Recreate `otel-lgtm` |
+
+### SLO alerts
+
+`rules/slo.yaml` watches two objectives for every service: **99.9%** of requests
+do not answer 5xx, and **99%** finish within **500 ms**, both over 30 days. Change
+all three numbers at the top of that file, and nowhere else.
+
+What is left over (0.1% and 1%) is the error budget. The alerts fire on how fast
+it is used up, not on single errors:
+
+| Alert | Fires when the budget burns | Severity |
+| --- | --- | --- |
+| `ErrorBudgetFastBurn` | 14.4 times too fast over 1 hour, and over the last 5 minutes | `page` |
+| `ErrorBudgetBurn` | 6 times too fast over 6 hours, and over the last 30 minutes | `page` |
+| `ErrorBudgetSlowBurn` | faster than allowed over 3 days, and over the last 6 hours | `ticket` |
+
+With little traffic, one failed request can be a large share of all of them. If
+that pages you at night, lower the objective or alert on the ticket only.
+
+`rules/saturation.yaml` warns before a resource runs out: the
+event loop busy over 90% of the time, or running over 100 ms late. The pool and Go
+memory rules in it are for other stacks and never fire here.
+
+After you edit a rule, check it:
+
+```bash
+docker compose -f compose.observability.yaml run --rm --no-deps --entrypoint /otel-lgtm/prometheus/promtool otel-lgtm check rules /etc/observability/rules/slo.yaml
+```
 
 ## Production checklist
 
-- Send telemetry to an OpenTelemetry Collector or a vendor's OTLP endpoint;
-  put credentials in `OTEL_EXPORTER_OTLP_HEADERS`.
-- Set `OTEL_TRACES_SAMPLER_ARG` to suit your traffic (about 0.1 for busy
-  services). Callers' sampling decisions are always honoured, so an app that
-  faces the internet directly lets clients force sampling: strip `traceparent`
-  at the proxy if that matters.
-- Using Prometheus? Enable its OTLP receiver (Prometheus 3), or run a collector
-  in front of it; the app never exposes a scrape endpoint.
-- Set retention for traces and metrics in the backend.
-- Logs still leave through stdout: keep your log shipper.
-- Export needs a long-running Node.js server. On a serverless platform the
-  process may be frozen before it exports; use the platform's own integration.
+- **Never run `grafana/otel-lgtm` in production.** It is a development image: one
+  container, no login, nothing replicated.
+- **Collector.** Send telemetry to an OpenTelemetry Collector next to the app, or
+  to a vendor's OTLP endpoint. A collector batches, retries, and keeps backend
+  credentials out of the app. Give it a `memory_limiter`, use TLS when traffic
+  leaves the host, and keep its ports private. Without one, put the credentials
+  in `OTEL_EXPORTER_OTLP_HEADERS`.
+- **Sampling.** Set `OTEL_TRACES_SAMPLER_ARG` to suit your traffic (about 0.1 for
+  busy services). Metrics are never sampled, so rates and alerts stay exact.
+  Callers' sampling decisions are always honoured, so an app that faces the
+  internet directly lets clients force sampling: strip `traceparent` at the proxy
+  if that matters. To keep every failed or slow trace, sample in the collector
+  (`tail_sampling`) and leave the app at 1.0.
+- **Prometheus.** The app never exposes a scrape endpoint. Start Prometheus 3
+  with `--web.enable-otlp-receiver` and have the collector push to
+  `/api/v1/otlp`. The receiver has no login: keep it private. Keep the default
+  name translation (`UnderscoreEscapingWithSuffixes`), which the shipped rules and
+  dashboards expect, and set `storage.tsdb.out_of_order_time_window` (for example
+  `10m`) so that late batches are kept.
+- **Several instances.** Give each one its own `service.instance.id`, for example
+  `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<pod or host name>`. Without it
+  their counters overwrite each other in Prometheus.
+- **Retention.** Keep metrics longer than the 30-day SLO window; Prometheus keeps
+  15 days by default (`--storage.tsdb.retention.time`). Traces are larger and
+  rarely read after a week or two.
+- **Alerts.** Load the rules in `deploy/observability/rules` (from the
+  `observability` feature) into Prometheus, and route them with Alertmanager:
+  `page` and `critical` to whoever is on call, `ticket` and `warning` to a queue.
+  Test the route with a real alert.
+- **Logs** still leave through stdout: keep your log shipper.
+- **Serverless.** Export needs a long-running Node.js server. On a serverless
+  platform the process may be frozen before it exports; use the platform's own
+  integration.

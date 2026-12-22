@@ -54,7 +54,23 @@ runbook() {
 
 docker compose up -d --build --wait db
 sql "CREATE TABLE items (id int PRIMARY KEY); INSERT INTO items VALUES (1)"
-docker compose up -d backup
+docker compose up -d backup postgres-exporter
+
+# The archiver metrics the backup alerts and dashboard read.
+archiver_metric() {
+  docker compose exec -T postgres-exporter wget -qO- http://127.0.0.1:9187/metrics |
+    awk -v name="pg_stat_archiver_$1" '$1 ~ "^" name "({|$)" {print $2; found = 1} END {exit !found}'
+}
+for _ in $(seq 60); do
+  if [[ "$(archiver_metric archived_count)" -gt 0 ]] 2>/dev/null; then break; fi
+  sleep 1
+done
+archived="$(archiver_metric archived_count)" failed="$(archiver_metric failed_count)" age="$(archiver_metric last_archive_age)"
+if ! awk -v archived="$archived" -v failed="$failed" -v age="$age" \
+  'BEGIN {exit !(archived > 0 && failed == 0 && age >= 0 && age < 3600)}'; then
+  echo "archiver metrics: archived=$archived failed=$failed age=$age, want archived > 0, failed 0, age under 3600" >&2
+  exit 1
+fi
 
 for _ in $(seq 60); do
   if docker compose logs backup 2>/dev/null | grep -q 'base backup done'; then break; fi

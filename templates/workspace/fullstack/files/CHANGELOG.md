@@ -12,5 +12,8 @@ to the version and date, and start a new one.
 ### Added
 
 - Project scaffolded with smokeforge.
+- With the `docker` and `observability` features, `make docker-up` also starts one
+  local Grafana stack that receives the telemetry of the API and the web server.
+  For development only.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

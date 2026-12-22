@@ -37,6 +37,12 @@ to the version and date, and start a new one.
   jobs link back to the trace that queued them, and each scheduled run is a
   trace. `docs/OBSERVABILITY.md` lists them; they too need the `observability`
   feature.
+- With the `observability` feature: a local Grafana stack for development, started
+  by `make docker-up` with the `docker` feature, with SLO burn-rate alerts,
+  saturation warnings, and a golden-signals dashboard. Add your own rules,
+  dashboards, and scrape targets under `deploy/observability`.
+- With the `backup:wal-g` feature: a PostgreSQL metrics exporter, alerts when WAL
+  archiving fails or goes stale, and a backup dashboard.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 

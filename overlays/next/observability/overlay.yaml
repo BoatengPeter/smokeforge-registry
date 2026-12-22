@@ -16,6 +16,16 @@ ops:
       - {path: src/server/observability/propagation.test.ts, dest: src/server/observability/propagation.test.ts}
       - {path: src/server/observability/event-loop.ts, dest: src/server/observability/event-loop.ts}
       - {path: docs/OBSERVABILITY.md, dest: docs/OBSERVABILITY.md}
+      - {path: compose.observability.yaml, dest: compose.observability.yaml}
+      - {path: compose.override.observability.yaml, dest: compose.override.observability.yaml}
+      - {path: deploy/observability/otelcol.yaml, dest: deploy/observability/otelcol.yaml}
+      - {path: deploy/observability/otlp.env, dest: deploy/observability/otlp.env}
+      - {path: deploy/observability/prometheus.yaml, dest: deploy/observability/prometheus.yaml}
+      - {path: deploy/observability/grafana-dashboards.yaml, dest: deploy/observability/grafana-dashboards.yaml}
+      - {path: deploy/observability/rules/slo.yaml, dest: deploy/observability/rules/slo.yaml}
+      - {path: deploy/observability/rules/saturation.yaml, dest: deploy/observability/rules/saturation.yaml}
+      - {path: deploy/observability/dashboards/golden-signals.json, dest: deploy/observability/dashboards/golden-signals.json}
+      - {path: deploy/observability/scrape-targets/README.md, dest: deploy/observability/scrape-targets/README.md}
   - insertBefore:
       file: src/server/lifecycle.ts
       anchor: config-features

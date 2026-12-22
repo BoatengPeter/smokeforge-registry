@@ -222,6 +222,36 @@ mobile="$TMP/mobile"
   --no-input --no-git
 check_jobs "$mobile" api ios
 
+echo "== monitoring files: Next.js, fullstack, monorepo"
+for features in "observability" "observability docker"; do
+  web="$TMP/monitoring-web-${features// /-}"
+  arguments=()
+  for feature in $features; do arguments+=(--feature "$feature"); done
+  "$CLI_BIN" new "$web" --registry "$ROOT" --kind frontend --stack next --preset frontend \
+    "${arguments[@]}" --name "Verify Monitoring" --var package_manager=pnpm --no-input --no-git
+  # shellcheck disable=SC2086 # one argument per feature
+  "$ROOT/tests/check-monitoring-files.sh" "$web" $features
+done
+for backend in go/gin-layered rust/axum; do
+  case "$backend" in
+    go/*) variables=(--var module_path=example.com/monitoring) ;;
+    *) variables=(--var crate_name=verify_monitoring) ;;
+  esac
+  for kind in fullstack workspace; do
+    project="$TMP/monitoring-$kind-${backend%%/*}"
+    "$CLI_BIN" new "$project" --registry "$ROOT" --kind "$kind" --backend "$backend" --frontend next \
+      --feature database:postgres --feature observability --feature docker --name "Verify Monitoring" \
+      "${variables[@]}" --var http_port=8080 --var package_manager=pnpm --no-input --no-git
+    for app in api web; do
+      "$ROOT/tests/check-monitoring-files.sh" "$project/apps/$app" observability
+    done
+  done
+  # One stack at the root serves both apps, so the root Makefile must merge it.
+  project="$TMP/monitoring-fullstack-${backend%%/*}"
+  grep -q 'file: apps/api/compose.observability.yaml' "$project/compose.override.observability.yaml"
+  grep -q 'wildcard compose.override.\*.yaml' "$project/Makefile"
+done
+
 echo "== workflow contract and actionlint"
 "$ROOT/tests/check-workflows.sh" "$all" "$desktop" "$client" "$shape" "$fullstack" "$mobile"
 

@@ -1,0 +1,56 @@
+# promtool unit tests of the saturation warnings. Run by verify-alert-rules.sh.
+rule_files:
+  - ../../overlays/backend/go/observability/files/deploy/observability/rules/saturation.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a full database pool warns after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'db_client_connection_count{job="api", db_client_connection_pool_name="app", db_client_connection_state="used"}'
+        values: 19x30
+      - series: 'db_client_connection_count{job="api", db_client_connection_pool_name="app", db_client_connection_state="idle"}'
+        values: 1x30
+      - series: 'db_client_connection_limit{job="api", db_client_connection_pool_name="app"}'
+        values: 20x30
+      # Half of this one is in use, and the idle half must not count.
+      - series: 'db_client_connection_count{job="calm", db_client_connection_pool_name="app", db_client_connection_state="used"}'
+        values: 10x30
+      - series: 'db_client_connection_count{job="calm", db_client_connection_pool_name="app", db_client_connection_state="idle"}'
+        values: 10x30
+      - series: 'db_client_connection_limit{job="calm", db_client_connection_pool_name="app"}'
+        values: 20x30
+    alert_rule_test:
+      - {eval_time: 5m, alertname: DatabasePoolNearlyFull, exp_alerts: []}
+      - {eval_time: 15m, alertname: DatabasePoolNearlyFull, exp_alerts: [{exp_labels: {job: api, db_client_connection_pool_name: app, severity: warning}, exp_annotations: {summary: "api uses 95% of its database connections", description: "Requests will soon wait for a connection. Look for slow queries or long transactions before raising the pool size."}}]}
+
+  - name: a busy event loop warns
+    interval: 1m
+    input_series:
+      - series: 'nodejs_eventloop_utilization_ratio{job="web"}'
+        values: 0.97x30
+      - series: 'nodejs_eventloop_delay_p99_seconds{job="web"}'
+        values: 0.25x30
+      - series: 'nodejs_eventloop_utilization_ratio{job="calm"}'
+        values: 0.4x30
+      - series: 'nodejs_eventloop_delay_p99_seconds{job="calm"}'
+        values: 0.012x30
+    alert_rule_test:
+      - {eval_time: 15m, alertname: EventLoopBusy, exp_alerts: [{exp_labels: {job: web, severity: warning}, exp_annotations: {summary: "web's event loop is busy 97% of the time", description: "Move CPU-bound work off the event loop or add instances."}}]}
+      - {eval_time: 15m, alertname: EventLoopDelayed, exp_alerts: [{exp_labels: {job: web, severity: warning}, exp_annotations: {summary: "web's event loop runs 250ms late (p99)", description: "Something blocks the event loop, and every request waits for it."}}]}
+
+  - name: Go memory close to GOMEMLIMIT warns
+    interval: 1m
+    input_series:
+      - series: 'go_memory_used_bytes{job="api", go_memory_type="stack"}'
+        values: 5x30
+      - series: 'go_memory_used_bytes{job="api", go_memory_type="other"}'
+        values: 90x30
+      - series: 'go_memory_limit_bytes{job="api"}'
+        values: 100x30
+      # Without GOMEMLIMIT there is no limit to compare with.
+      - series: 'go_memory_used_bytes{job="unlimited", go_memory_type="other"}'
+        values: 90x30
+    alert_rule_test:
+      - {eval_time: 15m, alertname: GoMemoryNearLimit, exp_alerts: [{exp_labels: {job: api, severity: warning}, exp_annotations: {summary: "api uses 95% of GOMEMLIMIT", description: "The garbage collector will take more and more CPU. Look for a leak, or raise the limit."}}]}

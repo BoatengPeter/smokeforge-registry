@@ -1,0 +1,8 @@
+id: observability
+name: Fullstack local observability stack
+files: files
+# The API's copy of the monitoring files serves both apps, so one container
+# receives the telemetry of both.
+ops:
+  - addFiles:
+      - {path: compose.override.observability.yaml, dest: compose.override.observability.yaml}

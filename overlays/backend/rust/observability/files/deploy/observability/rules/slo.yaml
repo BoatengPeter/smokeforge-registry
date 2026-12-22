@@ -1,0 +1,117 @@
+# SLO burn-rate alerts, for every service that reports http.server.request.duration
+# to this Prometheus. Metric names follow the default OTLP translation: dots become
+# underscores, and units become suffixes.
+#
+# "Burn rate" is how many times faster than allowed the error budget is used up. At
+# 1, a 30-day budget lasts exactly 30 days. Each alert needs a long window, so one
+# blip does not wake anyone, and a short one, so it ends soon after the problem does.
+# Everything is one group, because the rules of a group run in order: the alerts
+# must see the ratios of the same moment.
+groups:
+  - name: slo
+    rules:
+      # ---- Set your objectives here, and only here ------------------------------
+      # Availability: the share of requests that must not answer 5xx, over 30 days.
+      - record: slo:objective:ratio
+        labels: {slo: availability}
+        expr: vector(0.999)
+      # Latency: the share of requests that must answer within the threshold below.
+      - record: slo:objective:ratio
+        labels: {slo: latency}
+        expr: vector(0.99)
+      # The latency threshold, in seconds. It must be a bucket bound of the
+      # histogram: 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5,
+      # 7.5, or 10. Any other value records nothing, and latency never alerts.
+      - record: slo:slow_requests:count
+        expr: http_server_request_duration_seconds_count - ignoring (le) http_server_request_duration_seconds_bucket{le="0.5"}
+      # ----------------------------------------------------------------------------
+
+      # The share of requests that missed each objective, per window. A service
+      # without traffic has no ratio, and so no alert.
+      - record: slo:error_ratio:rate5m
+        labels: {slo: availability}
+        expr: |-
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            or 0 * sum by (job) (rate(http_server_request_duration_seconds_count[5m]))
+          ) / (sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0)
+      - record: slo:error_ratio:rate5m
+        labels: {slo: latency}
+        expr: |-
+          sum by (job) (rate(slo:slow_requests:count[5m]))
+          / (sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0)
+      - record: slo:error_ratio:rate30m
+        labels: {slo: availability}
+        expr: |-
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[30m]))
+            or 0 * sum by (job) (rate(http_server_request_duration_seconds_count[30m]))
+          ) / (sum by (job) (rate(http_server_request_duration_seconds_count[30m])) > 0)
+      - record: slo:error_ratio:rate30m
+        labels: {slo: latency}
+        expr: |-
+          sum by (job) (rate(slo:slow_requests:count[30m]))
+          / (sum by (job) (rate(http_server_request_duration_seconds_count[30m])) > 0)
+      - record: slo:error_ratio:rate1h
+        labels: {slo: availability}
+        expr: |-
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[1h]))
+            or 0 * sum by (job) (rate(http_server_request_duration_seconds_count[1h]))
+          ) / (sum by (job) (rate(http_server_request_duration_seconds_count[1h])) > 0)
+      - record: slo:error_ratio:rate1h
+        labels: {slo: latency}
+        expr: |-
+          sum by (job) (rate(slo:slow_requests:count[1h]))
+          / (sum by (job) (rate(http_server_request_duration_seconds_count[1h])) > 0)
+      - record: slo:error_ratio:rate6h
+        labels: {slo: availability}
+        expr: |-
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[6h]))
+            or 0 * sum by (job) (rate(http_server_request_duration_seconds_count[6h]))
+          ) / (sum by (job) (rate(http_server_request_duration_seconds_count[6h])) > 0)
+      - record: slo:error_ratio:rate6h
+        labels: {slo: latency}
+        expr: |-
+          sum by (job) (rate(slo:slow_requests:count[6h]))
+          / (sum by (job) (rate(http_server_request_duration_seconds_count[6h])) > 0)
+      - record: slo:error_ratio:rate3d
+        labels: {slo: availability}
+        expr: |-
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[3d]))
+            or 0 * sum by (job) (rate(http_server_request_duration_seconds_count[3d]))
+          ) / (sum by (job) (rate(http_server_request_duration_seconds_count[3d])) > 0)
+      - record: slo:error_ratio:rate3d
+        labels: {slo: latency}
+        expr: |-
+          sum by (job) (rate(slo:slow_requests:count[3d]))
+          / (sum by (job) (rate(http_server_request_duration_seconds_count[3d])) > 0)
+
+      - alert: ErrorBudgetFastBurn
+        expr: |-
+          slo:error_ratio:rate1h > on (slo) group_left () (14.4 * (1 - slo:objective:ratio))
+          and slo:error_ratio:rate5m > on (slo) group_left () (14.4 * (1 - slo:objective:ratio))
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.job }} is burning its {{ $labels.slo }} error budget 14.4 times too fast"
+          description: "{{ $value | humanizePercentage }} of requests missed the SLO in the last hour, and it is still happening. At this rate a 30-day budget lasts two days."
+
+      - alert: ErrorBudgetBurn
+        expr: |-
+          slo:error_ratio:rate6h > on (slo) group_left () (6 * (1 - slo:objective:ratio))
+          and slo:error_ratio:rate30m > on (slo) group_left () (6 * (1 - slo:objective:ratio))
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $labels.job }} is burning its {{ $labels.slo }} error budget 6 times too fast"
+          description: "{{ $value | humanizePercentage }} of requests missed the SLO in the last 6 hours, and it is still happening. At this rate a 30-day budget lasts five days."
+
+      - alert: ErrorBudgetSlowBurn
+        expr: |-
+          slo:error_ratio:rate3d > on (slo) group_left () (1 - slo:objective:ratio)
+          and slo:error_ratio:rate6h > on (slo) group_left () (1 - slo:objective:ratio)
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.job }} will use up its {{ $labels.slo }} error budget"
+          description: "{{ $value | humanizePercentage }} of requests missed the SLO in the last 3 days, which is more than the budget allows."

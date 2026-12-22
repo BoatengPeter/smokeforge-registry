@@ -1,0 +1,18 @@
+# Merged over the collector configuration built into grafana/otel-lgtm. Maps are
+# merged but lists are replaced, so the metrics pipeline restates every receiver
+# the image defines and adds one.
+receivers:
+  prometheus/drop-ins:
+    config:
+      scrape_configs:
+        # Used when a target file sets no job label.
+        - job_name: drop-ins
+          scrape_interval: 15s
+          file_sd_configs:
+            - files: [/etc/observability/scrape-targets/*.yaml]
+              refresh_interval: 30s
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp, prometheus/collector, prometheus/drop-ins]

@@ -1,0 +1,34 @@
+# promtool unit tests of the backup:wal-g alerts. Run by verify-alert-rules.sh.
+rule_files:
+  - ../../overlays/backend/backup/wal-g/files/deploy/observability/rules/postgres-backup.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a growing failure count is critical, and stops being so once archiving works
+    interval: 1m
+    input_series:
+      # The name the OpenTelemetry Collector gives the counter.
+      - series: 'pg_stat_archiver_failed_count_total{job="postgres", instance="a"}'
+        values: 0x9 3+3x5 18x30
+    alert_rule_test:
+      - {eval_time: 9m, alertname: PostgresWALArchiveFailing, exp_alerts: []}
+      - {eval_time: 11m, alertname: PostgresWALArchiveFailing, exp_alerts: [{exp_labels: {job: postgres, instance: a, severity: critical}, exp_annotations: {summary: "PostgreSQL cannot archive WAL", description: "Changes since the last archived segment exist only on the database host, and its disk fills until archiving works again. See docs/runbooks/postgres-backup-and-restore.md."}}]}
+      - {eval_time: 40m, alertname: PostgresWALArchiveFailing, exp_alerts: []}
+
+  - name: the same alert works when Prometheus scrapes the exporter itself
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_archiver_failed_count{job="postgres", instance="b"}'
+        values: 0x9 1x30
+    alert_rule_test:
+      - {eval_time: 11m, alertname: PostgresWALArchiveFailing, exp_alerts: [{exp_labels: {job: postgres, instance: b, severity: critical}, exp_annotations: {summary: "PostgreSQL cannot archive WAL", description: "Changes since the last archived segment exist only on the database host, and its disk fills until archiving works again. See docs/runbooks/postgres-backup-and-restore.md."}}]}
+
+  - name: no archived segment for more than an hour is a warning
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_archiver_last_archive_age{job="postgres", instance="a"}'
+        values: 0+60x90
+    alert_rule_test:
+      - {eval_time: 60m, alertname: PostgresWALArchiveStale, exp_alerts: []}
+      - {eval_time: 62m, alertname: PostgresWALArchiveStale, exp_alerts: [{exp_labels: {job: postgres, instance: a, severity: warning}, exp_annotations: {summary: "PostgreSQL last archived WAL 1h 2m 0s ago", description: "A database that takes writes archives within a minute (archive_timeout). An idle one may not. See docs/runbooks/postgres-backup-and-restore.md."}}]}

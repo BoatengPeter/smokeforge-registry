@@ -21,6 +21,9 @@ Selected infrastructure overlays add `compose.override.*.yaml` files. The
 Docker Makefile merges them automatically, so `make docker-up` and
 `make docker-down` operate on the complete selected stack.
 
+With the `observability` feature, the stack includes a local Grafana on
+<http://localhost:3001>, for development only. See `docs/OBSERVABILITY.md`.
+
 ## Run only PostgreSQL in Docker
 
 ```bash

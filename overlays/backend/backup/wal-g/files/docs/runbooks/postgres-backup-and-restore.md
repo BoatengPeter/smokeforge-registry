@@ -80,6 +80,33 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
   a base backup at once.
 - `failed_count` is not growing and `last_archived_time` is recent.
 
+## Monitoring
+
+`postgres-exporter` serves PostgreSQL's archiver statistics on port 9187 of
+`APP_NETWORK`. The port is not published, and must not be: metrics need no login.
+Three files in `deploy/observability` use them: a scrape target, two alert rules,
+and a dashboard. They do nothing until something loads them:
+
+- **In production,** have your collector or Prometheus join `APP_NETWORK`, scrape
+  the target in `scrape-targets/postgres.yaml`, and load
+  `rules/postgres-backup.yaml`.
+- **Locally,** with the `observability` feature, set `APP_NETWORK` in `.env` to the
+  application's Compose network (`docker network ls`, usually
+  `<project directory>_default`). The local stack then finds the exporter.
+
+| Alert | What to do |
+| --- | --- |
+| `PostgresWALArchiveFailing` (critical) | `docker compose logs --tail 50 db` shows the error from `wal-g`: usually expired credentials, a missing bucket, or no route to the storage. PostgreSQL keeps every segment and retries, so nothing is lost yet, but the disk is filling: check `df -h`. Never delete files from `pg_wal`. |
+| `PostgresWALArchiveStale` (warning) | A database that takes writes archives every minute. If this one has been idle, run `SELECT pg_switch_wal()` after a write and see the age drop. If it does not, treat it as failing. |
+
+PostgreSQL does not count every failure: when `wal-g` is missing or killed (exit
+status above 125, for example out of memory), only the stale alert notices, an hour
+later. A database that has never archived a segment reports no age at all, so check
+the first deployment by hand.
+
+These alerts cover the WAL archive, not the nightly base backup or a stopped
+exporter: keep the weekly checks above.
+
 ## Restore to a point in time
 
 For a bad deploy, an accidental `DROP` or `DELETE`, or a lost host. **Restore
@@ -158,12 +185,12 @@ If it does not finish, read `docker compose logs db`.
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER SYSTEM RESET restore_command" -c "ALTER SYSTEM RESET recovery_target_time" -c "ALTER SYSTEM RESET recovery_target_action"'
 ```
 
-3. Start the backup service. It takes a base backup at once, which the new
-   timeline needs:
+3. Start the backup service and the metrics exporter. The backup service takes a
+   base backup at once, which the new timeline needs:
 
 <!-- drill:restore -->
 ```bash
-docker compose up -d backup
+docker compose up -d backup postgres-exporter
 ```
 
 4. Start the API and workers.
