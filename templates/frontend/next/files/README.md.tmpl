@@ -201,6 +201,11 @@ The server is instrumented with OpenTelemetry: a server span and HTTP metrics pe
 `observability` feature adds the SDK and exports over OTLP; that feature's guide
 is `docs/OBSERVABILITY.md`. The browser is not traced.
 
+## Error tracking
+
+The `error-tracking:sentry` feature sends unhandled server and browser errors to
+Sentry once a DSN is set. Its guide is `docs/ERROR_TRACKING.md`.
+
 ## Deployment
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for the environment matrix, migrations,

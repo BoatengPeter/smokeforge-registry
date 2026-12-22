@@ -64,6 +64,7 @@ internal/app/         application behavior
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
 internal/telemetry/   OpenTelemetry SDK setup (observability feature)
+internal/errortracking/  unhandled failures; Sentry client (error-tracking feature)
 internal/server/      HTTP and pprof lifecycle
 internal/version/     build metadata
 ```
@@ -154,6 +155,13 @@ Rules:
 - A panic is logged once as `panic recovered` at error level with `panic`,
   `stack`, `http.route`, and `request_id`; the client gets the RFC 9457 500.
 - Keep log messages stable and low-cardinality; attach IDs as fields.
+
+## Unexpected failures
+
+- `Recovery` hands every panic of a request, and `response.WriteInternalError`
+  every unexpected error, to `internal/errortracking`. It does nothing until the
+  `error-tracking` feature adds the Sentry client. Other errors, also a 5xx
+  answered on purpose, are not reported.
 
 ## Telemetry (OpenTelemetry)
 

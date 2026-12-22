@@ -30,6 +30,7 @@ flowchart LR
 | `internal/config` | Typed environment configuration and validation. |
 | `internal/logging` | Zap configuration (log baseline), redaction, and the request logger in the context. |
 | `internal/telemetry` | Helpers for the spans of outgoing calls, through the OpenTelemetry API. The `observability` feature adds the SDK and OTLP export; `deps.go` pins their versions. |
+| `internal/errortracking` | Receives panics and unexpected errors. The `error-tracking` feature adds the Sentry client; without it nothing happens. |
 | `internal/server` | HTTP and pprof listeners, graceful shutdown. |
 | `internal/version` | Build metadata. |
 

@@ -45,6 +45,11 @@ to the version and date, and start a new one.
   archiving fails or goes stale, and a backup dashboard.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
+- With the `error-tracking:sentry` feature: panics and unexpected errors are
+  sent to Sentry once `SENTRY_DSN` is set, one event each, with the release,
+  environment, `request_id`, and route, and the trace ID when `observability` is
+  on. Request headers, bodies, and query strings are never sent, and secrets are
+  redacted as in the logs. See `docs/ERROR_TRACKING.md`.
 
 ### Changed
 

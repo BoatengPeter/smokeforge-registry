@@ -1,0 +1,194 @@
+package errortracking
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/logging"
+	"{{.module_path}}/internal/version"
+	"github.com/getsentry/sentry-go"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+)
+
+// traceContextName is the event context that links an event to its trace.
+const traceContextName = "trace"
+
+// errInvalidDSN deliberately leaves out the SDK's error, which can quote the DSN.
+var errInvalidDSN = errors.New("SENTRY_DSN is not a valid Sentry DSN")
+
+func init() {
+	report = capture
+}
+
+// Start installs the Sentry client for this process. Nothing is sent, and the
+// SDK stays idle, while SENTRY_DSN is empty; one info line says so. The returned
+// stop sends what is pending, within SHUTDOWN_TIMEOUT. Call it once, after the
+// server has stopped.
+func Start(cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+	if cfg.SentryDSN == "" {
+		logger.Info("error tracking disabled", zap.String("reason", "SENTRY_DSN is empty"))
+
+		return func() {}, nil
+	}
+
+	client, err := newClient(cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	sentry.CurrentHub().BindClient(client)
+	logger.Info("error tracking enabled")
+
+	return func() {
+		if !client.Flush(cfg.ShutdownTimeout) {
+			logger.Warn("error reports were still pending at shutdown")
+		}
+	}, nil
+}
+
+// newClient builds the client. A nil transport sends to the DSN; tests pass
+// their own.
+func newClient(cfg config.Config, transport sentry.Transport) (*sentry.Client, error) {
+	client, err := sentry.NewClient(sentry.ClientOptions{
+		Dsn:         cfg.SentryDSN,
+		Transport:   transport,
+		Release:     version.Version(),
+		Environment: cfg.AppEnv,
+		// security: no client address, cookies, headers, or bodies.
+		SendDefaultPII: false,
+		// OpenTelemetry owns tracing; two tracers would disagree.
+		EnableTracing: false,
+		BeforeSend:    scrub,
+	})
+	if err != nil {
+		return nil, errInvalidDSN
+	}
+
+	return client, nil
+}
+
+// capture sends one event for a panic or an unexpected error. It takes the
+// Sentry hub from ctx when the code put one there, for example to add context.
+func capture(ctx context.Context, value any, isPanic bool) {
+	// The request was cancelled or ran out of time; the error is a symptom.
+	if !isPanic && ctx.Err() != nil {
+		return
+	}
+
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		hub = sentry.CurrentHub()
+	}
+
+	client := hub.Client()
+	if !client.IsEnabled() {
+		return
+	}
+
+	event := newEvent(client, value, isPanic)
+	request := RequestFromContext(ctx)
+
+	if request.ID != "" {
+		event.Tags["request_id"] = request.ID
+		event.Tags["http.request.method"] = request.Method
+		event.Transaction = request.Method
+	}
+
+	if request.Route != "" {
+		event.Tags["http.route"] = request.Route
+		event.Transaction += " " + request.Route
+	}
+
+	scope := hub.Scope().Clone()
+	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
+		scope.SetPropagationContext(sentry.PropagationContext{
+			TraceID: sentry.TraceID(span.TraceID()),
+			SpanID:  sentry.SpanID(span.SpanID()),
+		})
+	}
+
+	client.CaptureEvent(event, &sentry.EventHint{Context: ctx, RecoveredException: value}, scope)
+}
+
+func newEvent(client *sentry.Client, value any, isPanic bool) *sentry.Event {
+	level := sentry.LevelError
+	if isPanic {
+		level = sentry.LevelFatal
+	}
+
+	var event *sentry.Event
+
+	if err, ok := value.(error); ok {
+		event = client.EventFromException(err, level)
+	} else {
+		event = sentry.NewEvent()
+		event.Level = level
+		event.Exception = []sentry.Exception{
+			{Type: "panic", Value: panicText(value), Stacktrace: sentry.NewStacktrace()},
+		}
+	}
+
+	if isPanic && len(event.Exception) > 0 {
+		isHandled := false
+		event.Exception[len(event.Exception)-1].Mechanism = &sentry.Mechanism{Type: "panic", Handled: &isHandled}
+	}
+
+	return event
+}
+
+// panicText describes a value that is not an error. Structured values are
+// redacted like log fields.
+func panicText(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+
+	encoded, err := json.Marshal(logging.Redact(value))
+	if err != nil {
+		return fmt.Sprintf("%T", value)
+	}
+
+	return string(encoded)
+}
+
+// scrub is the last step before an event is sent. It applies the log baseline's
+// redaction to everything that holds keys, removes the HTTP request, and drops
+// the trace ID the SDK makes up when OpenTelemetry has none. Exception messages
+// are free text, like log messages: never put a secret or personal data in one.
+func scrub(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
+	event.Request = nil
+
+	if hint == nil || hint.Context == nil || !trace.SpanContextFromContext(hint.Context).IsValid() {
+		delete(event.Contexts, traceContextName)
+	}
+
+	for name, values := range event.Contexts {
+		event.Contexts[name] = redactMap(values)
+	}
+
+	tags := make(map[string]string, len(event.Tags))
+
+	for key, value := range redactMap(event.Tags) {
+		if text, ok := value.(string); ok {
+			tags[key] = text
+		}
+	}
+
+	event.Tags = tags
+
+	for _, breadcrumb := range event.Breadcrumbs {
+		breadcrumb.Data = redactMap(breadcrumb.Data)
+	}
+
+	return event
+}
+
+func redactMap(values any) map[string]any {
+	redacted, _ := logging.Redact(values).(map[string]any)
+
+	return redacted
+}

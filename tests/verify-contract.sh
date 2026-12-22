@@ -164,4 +164,6 @@ echo "Go, Rust, and Next.js share the log baseline."
 # Observability of the three stacks, and one trace across web and API in a
 # workspace, with a fake OTLP/HTTP receiver. Neither needs a database.
 "$ROOT/tests/verify-telemetry.sh"
+# Error tracking with a fake Sentry ingest endpoint.
+"$ROOT/tests/verify-error-tracking.sh"
 "$ROOT/tests/verify-propagation.sh"

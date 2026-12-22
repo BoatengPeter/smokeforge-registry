@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 
+	"{{.module_path}}/internal/errortracking"
+	"{{.module_path}}/internal/logging"
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 	"go.uber.org/zap"
@@ -145,7 +147,9 @@ func WriteValidationError(c *gin.Context, err error) {
 
 	if unknown, ok := errors.AsType[*UnknownFieldError](err); ok {
 		payload := NewError(http.StatusBadRequest, "unknown_field", "Unknown field", "The request contains a field this endpoint does not accept.")
-		payload.Errors = []FieldError{{Field: unknown.Field, Message: "This field is not recognized."}}
+		payload.Errors = []FieldError{
+			{Field: unknown.Field, Message: "This field is not recognized."},
+		}
 
 		WriteError(c, payload)
 
@@ -173,14 +177,12 @@ func WriteValidationError(c *gin.Context, err error) {
 	WriteError(c, payload)
 }
 
-// WriteInternalError logs an unexpected error without exposing details.
+// WriteInternalError logs an unexpected error, and reports it when the
+// error-tracking feature is present, without exposing details.
 func WriteInternalError(c *gin.Context, logger *zap.Logger, err error) {
-	fields := []zap.Field{zap.Error(err)}
-	if requestID := RequestID(c); requestID != "" {
-		fields = append(fields, zap.String("request_id", requestID))
-	}
-
-	logger.Error("request failed", fields...)
+	// The request's logger carries request_id and trace_id.
+	logging.FromContext(c.Request.Context(), logger).Error("request failed", zap.Error(err))
+	errortracking.ReportError(c.Request.Context(), err)
 
 	WriteError(c, NewError(http.StatusInternalServerError, "internal_error", "Internal server error", "The request could not be completed."))
 }

@@ -182,6 +182,27 @@ features:
       rust/axum: overlays/backend/rust/observability
       next: overlays/next/observability
       workspace/fullstack: overlays/workspace/fullstack/observability
+  - id: error-tracking
+    name: "Error tracking — enable to report panics and unexpected errors"
+    kinds: [backend, frontend]
+    variants:
+      - id: sentry
+        name: Sentry
+        default: true
+        stacks:
+          - go/gin-flat
+          - go/gin-layered
+          - go/gin-hexagonal
+          - go/gin-ddd
+          - rust/axum
+          - next
+        overlays:
+          go/gin-flat: overlays/backend/go/error-tracking/sentry
+          go/gin-layered: overlays/backend/go/error-tracking/sentry
+          go/gin-hexagonal: overlays/backend/go/error-tracking/sentry
+          go/gin-ddd: overlays/backend/go/error-tracking/sentry
+          rust/axum: overlays/backend/rust/error-tracking/sentry
+          next: overlays/next/error-tracking/sentry
   - id: ci
     name: CI
     kinds: [backend, frontend, fullstack, workspace, desktop]

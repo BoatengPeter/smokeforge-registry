@@ -120,16 +120,17 @@ func redactNested(field zapcore.Field) []zapcore.Field {
 		case censorKey:
 			redacted = append(redacted, zap.String(key, Censored))
 		case keepKey:
-			redacted = append(redacted, zap.Any(key, redactValue(encoder.Fields[key])))
+			redacted = append(redacted, zap.Any(key, Redact(encoder.Fields[key])))
 		}
 	}
 
 	return redacted
 }
 
-// redactValue returns value as plain JSON data with secret keys censored and
-// credential headers removed at every depth.
-func redactValue(value any) any {
+// Redact returns value as plain JSON data with secret keys censored and
+// credential headers removed at every depth. The logger already applies it to
+// every field; use it for data that leaves the process another way.
+func Redact(value any) any {
 	// A JSON round trip turns structs and typed maps into maps whose keys are
 	// the names that would be logged.
 	encoded, err := json.Marshal(value)

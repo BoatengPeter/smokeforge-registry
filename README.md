@@ -39,7 +39,7 @@ templates/
 overlays/
   backend/go/                          # database, auth, cache, queue, media, search, pagination
   backend/rust/                        # database, auth, cache, queue, scheduler, dedupe, media, search, sync, pagination
-  next/                                # database, auth, bff, state, data, testing, posthog, observability, docker, ci
+  next/                                # database, auth, bff, state, data, testing, posthog, observability, error-tracking, docker, ci
   workspace/fullstack/mobile/           # web + mobile workspace wiring
   workspace/mobile/                    # API + mobile workspace wiring and root CI
   desktop/electron/                    # data, state, storage:sqlite, testing, CI
@@ -89,6 +89,14 @@ tests/                                 # contract/build matrix
 - SDK crates, modules, and packages are pinned in the Go, Rust, and Next.js bases, unused until the
   `observability` overlay's code needs them, so the overlay never edits a
   dependency manifest and `smokeforge remove observability` works.
+- `error-tracking:sentry` for Go, Rust, and Next.js is independent of
+  `observability`: one Sentry event per panic and per unexpected error, nothing
+  without `SENTRY_DSN`, the log baseline's redaction on every event, and the
+  OpenTelemetry trace ID when there is one. The bases hold only the hooks; the
+  overlay adds the SDK, so removing it needs a smokeforge newer than v0.3.13.
+  `tests/verify-error-tracking.sh` checks the stacks with a fake ingest endpoint
+  and diffs what they report. Next.js source maps are uploaded by the `ci:github`
+  workflow, and only when `SENTRY_AUTH_TOKEN` is set.
 - Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
 - Presets: `api` (default backend: Postgres + JWT) and `api-custom` (choose features).
 - Frontend presets: `fullstack` (default) and `frontend`.

@@ -54,6 +54,7 @@ internal/domain/      pure domain types
 internal/config/      typed environment configuration
 internal/logging/     Zap logger construction
 internal/telemetry/   OpenTelemetry helpers; SDK setup (observability feature)
+internal/errortracking/  unhandled failures; Sentry client (error-tracking feature)
 internal/server/      HTTP and pprof lifecycle, graceful shutdown
 internal/version/     build metadata
 ```
@@ -87,6 +88,9 @@ document into the Swagger UI contract.
 - Never expose internal errors to clients; log them with Zap.
 - Instrument with the OpenTelemetry API only; the `observability` feature adds
   the SDK and export. See "Telemetry" in [CONTEXT.md](CONTEXT.md).
+- End an unexpected failure with `response.WriteInternalError`: it logs the error
+  and reports it when the `error-tracking` feature is present. Never put a secret
+  or personal data in an error message.
 
 ## Security
 

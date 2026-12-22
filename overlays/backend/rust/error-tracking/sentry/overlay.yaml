@@ -1,0 +1,74 @@
+id: error-tracking:sentry
+name: Error tracking (Sentry)
+files: files
+# patchTOML and not addDependency, which cannot turn off default features: the
+# default ones need OpenSSL headers to build. Taking the crate out again needs
+# smokeforge newer than v0.3.13; older ones refuse to remove this feature.
+ops:
+  - patchTOML:
+      file: Cargo.toml
+      op: set
+      path: dependencies.sentry
+      value: {version: "0.49.6", default-features: false, features: [backtrace, contexts, reqwest, rustls]}
+  - addFiles:
+      - {path: src/error_tracking/client.rs, dest: src/error_tracking/client.rs}
+      - {path: docs/ERROR_TRACKING.md, dest: docs/ERROR_TRACKING.md}
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-fields
+      marker: sentry-config
+      content: 'pub sentry_dsn: String,'
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-defaults
+      marker: sentry-defaults
+      content: 'sentry_dsn: String::new(),'
+  - insertBefore:
+      file: src/config.rs
+      anchor: config-features
+      marker: sentry-feature
+      content: '"error-tracking:sentry",'
+  - insertAfter:
+      file: src/error_tracking.rs
+      anchor: error-tracking-modules
+      marker: sentry-module
+      content: 'pub mod client;'
+  - insertAfter:
+      file: src/lib.rs
+      anchor: router-layers
+      marker: sentry-layer
+      content: 'let router = router.layer(from_fn(error_tracking::client::isolate));'
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-fields
+      marker: sentry-fields
+      content: 'error_tracking: error_tracking::client::ErrorTracking,'
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-sdk
+      marker: sentry-sdk
+      content: 'let error_tracking = error_tracking::client::ErrorTracking::install(config)?;'
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-started
+      marker: sentry-started
+      content: 'error_tracking.log_state();'
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-values
+      marker: sentry-values
+      content: 'error_tracking,'
+  - insertAfter:
+      file: src/telemetry.rs
+      anchor: telemetry-stop
+      marker: sentry-stop
+      content: 'self.error_tracking.stop();'
+  - insertAfter:
+      file: .env.example
+      anchor: env-observability
+      marker: sentry-env
+      content: |-
+        # --- Error tracking (Sentry) -------------------------------------------------
+        # Panics and unexpected errors are sent to this DSN. Nothing is sent while it
+        # is empty: keep it so for local work and tests. See docs/ERROR_TRACKING.md.
+  - env: {key: SENTRY_DSN, example: ""}

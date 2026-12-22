@@ -33,6 +33,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     config::Config,
+    error_tracking::{self, RequestInfo},
     metrics::Metrics,
     ratelimit::{Network, client_ip},
     request_id, telemetry,
@@ -123,6 +124,14 @@ impl MakeSpan<Body> for RequestSpan {
             .and_then(|value| value.to_str().ok())
         {
             telemetry::set_log_field(&span, "request_id", id);
+            error_tracking::set_request(
+                &span,
+                RequestInfo {
+                    id: id.to_owned(),
+                    method: method_name(request.method()),
+                    route: route.map(ToOwned::to_owned),
+                },
+            );
         }
 
         span

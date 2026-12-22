@@ -1,0 +1,225 @@
+package errortracking
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/version"
+	"github.com/getsentry/sentry-go"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+const planted = "planted-credential-value"
+
+// tracked returns a context whose hub records events instead of sending them.
+func tracked(t *testing.T) (context.Context, *sentry.Hub, *sentry.MockTransport) {
+	t.Helper()
+
+	transport := &sentry.MockTransport{}
+
+	client, err := newClient(config.Config{SentryDSN: "https://key@sentry.example/1", AppEnv: "staging"}, transport)
+	if err != nil {
+		t.Fatalf("newClient() error = %v", err)
+	}
+
+	hub := sentry.NewHub(client, sentry.NewScope())
+	ctx := NewContext(t.Context(), Request{ID: "request-1", Method: "GET", Route: "/items/{id}"})
+
+	return sentry.SetHubOnContext(ctx, hub), hub, transport
+}
+
+func onlyEvent(t *testing.T, transport *sentry.MockTransport) *sentry.Event {
+	t.Helper()
+
+	events := transport.Events()
+	if len(events) != 1 {
+		t.Fatalf("sent %d events, want 1", len(events))
+	}
+
+	return events[0]
+}
+
+func TestStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no dsn", func(t *testing.T) {
+		t.Parallel()
+
+		core, logs := observer.New(zap.InfoLevel)
+
+		stop, err := Start(config.Config{}, zap.New(core))
+		if err != nil {
+			t.Fatalf("Start() error = %v", err)
+		}
+
+		stop()
+
+		if logs.FilterMessage("error tracking disabled").Len() != 1 {
+			t.Errorf("logged %v, want one disabled line", logs.All())
+		}
+	})
+
+	t.Run("invalid dsn", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := Start(config.Config{SentryDSN: "https://" + planted + "@"}, zap.NewNop())
+		if err == nil || !strings.Contains(err.Error(), "SENTRY_DSN") {
+			t.Fatalf("Start() error = %v, want one that names SENTRY_DSN", err)
+		}
+
+		if strings.Contains(err.Error(), planted) {
+			t.Errorf("Start() error %q quotes the dsn", err)
+		}
+	})
+}
+
+func TestReportPanic(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		recovered any
+		wantType  string
+		wantValue string
+	}{
+		{name: "string", recovered: "no order", wantType: "panic", wantValue: "no order"},
+		{name: "error", recovered: errors.New("no order"), wantType: "*errors.errorString", wantValue: "no order"},
+		{
+			name:      "structured value is redacted",
+			recovered: map[string]any{"id": "7", "Profile": map[string]any{"PassWord": planted}},
+			wantType:  "panic",
+			wantValue: `{"Profile":{"PassWord":"[REDACTED]"},"id":"7"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, _, transport := tracked(t)
+
+			func() {
+				defer func() { ReportPanic(ctx, recover()) }()
+
+				panic(tt.recovered)
+			}()
+
+			event := onlyEvent(t, transport)
+			if event.Release != version.Version() || event.Environment != "staging" || event.Level != sentry.LevelFatal {
+				t.Errorf("release %q, environment %q, level %q", event.Release, event.Environment, event.Level)
+			}
+
+			if event.Transaction != "GET /items/{id}" || event.Tags["request_id"] != "request-1" {
+				t.Errorf("transaction %q, tags %v", event.Transaction, event.Tags)
+			}
+
+			exception := event.Exception[len(event.Exception)-1]
+			if exception.Type != tt.wantType || exception.Value != tt.wantValue {
+				t.Errorf("exception = %q %q, want %q %q", exception.Type, exception.Value, tt.wantType, tt.wantValue)
+			}
+
+			if exception.Stacktrace == nil || len(exception.Stacktrace.Frames) == 0 {
+				t.Error("the event has no stack")
+			}
+		})
+	}
+}
+
+func TestReportError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("wrapped error", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, _, transport := tracked(t)
+		ReportError(ctx, fmt.Errorf("load order: %w", errors.New("connection refused")))
+
+		event := onlyEvent(t, transport)
+		if len(event.Exception) != 2 || event.Exception[1].Value != "load order: connection refused" {
+			t.Errorf("exceptions = %+v, want the wrapped error and its cause", event.Exception)
+		}
+	})
+
+	t.Run("request already ended", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, _, transport := tracked(t)
+
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+
+		ReportError(ctx, ctx.Err())
+
+		if events := transport.Events(); len(events) != 0 {
+			t.Errorf("sent %d events, want none", len(events))
+		}
+	})
+}
+
+func TestReportErrorTraceID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("active span", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, _, transport := tracked(t)
+		span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+		ReportError(trace.ContextWithSpanContext(ctx, span), errors.New("failed"))
+
+		encoded, err := json.Marshal(onlyEvent(t, transport).Contexts["trace"])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := `"trace_id":"01000000000000000000000000000000"`; !strings.Contains(string(encoded), want) {
+			t.Errorf("trace context = %s, want %s", encoded, want)
+		}
+	})
+
+	t.Run("no span", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, _, transport := tracked(t)
+		ReportError(ctx, errors.New("failed"))
+
+		if values, ok := onlyEvent(t, transport).Contexts["trace"]; ok {
+			t.Errorf("trace context = %v, want none", values)
+		}
+	})
+}
+
+func TestReportErrorRedaction(t *testing.T) {
+	t.Parallel()
+
+	ctx, hub, transport := tracked(t)
+	hub.Scope().SetContext("order", sentry.Context{
+		"id":      "7",
+		"Cookie":  planted,
+		"payment": map[string]any{"API-Key": planted},
+	})
+	hub.Scope().SetTag("token", planted)
+	hub.AddBreadcrumb(&sentry.Breadcrumb{Message: "sign in", Data: map[string]any{"user.password": planted}}, nil)
+	ReportError(ctx, errors.New("failed"))
+
+	event := onlyEvent(t, transport)
+
+	encoded, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(string(encoded), planted) {
+		t.Errorf("event holds a secret: %s", encoded)
+	}
+
+	if event.Contexts["order"]["id"] != "7" {
+		t.Errorf("order context = %v, want its id kept", event.Contexts["order"])
+	}
+}

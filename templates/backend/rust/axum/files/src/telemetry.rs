@@ -50,7 +50,11 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
-use crate::{config::Config, metrics::INSTRUMENTATION_SCOPE};
+use crate::{
+    config::Config,
+    error_tracking::{self, Failure},
+    metrics::INSTRUMENTATION_SCOPE,
+};
 
 /// Release version reported on every line.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -198,7 +202,7 @@ pub(crate) fn log_trace_ids(span: &Span) {
 /// message, location, and stack. A panic inside a request happens inside the
 /// request span, so the line is `panic recovered` and carries `request_id`;
 /// `CatchPanicLayer` then answers with the standard error contract. Any other
-/// panic is logged as `panic`.
+/// panic is logged as `panic`. Every panic also goes to error tracking.
 pub fn log_panics() {
     std::panic::set_hook(Box::new(|info| {
         let payload = info.payload();
@@ -211,15 +215,17 @@ pub fn log_panics() {
         let stack = Backtrace::force_capture();
 
         if tracing::Span::current().is_none() {
-            tracing::error!(panic, location = location.as_deref(), stack = %stack, "panic");
+            tracing::error!(%panic, location = location.as_deref(), stack = %stack, "panic");
         } else {
             tracing::error!(
-                panic,
+                %panic,
                 location = location.as_deref(),
                 stack = %stack,
                 "panic recovered"
             );
         }
+
+        error_tracking::report(Failure::Panic(&panic));
     }));
 }
 

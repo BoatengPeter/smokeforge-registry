@@ -191,6 +191,10 @@ code beside its route or component; do not create generic `utils/` dumps.
   `src/server/client-address.ts` from Node's `http.server.request.start`
   channel (Next.js does not expose it). `X-Forwarded-For` counts only when the
   peer is listed in `TRUSTED_PROXIES`.
+- Unexpected errors end in `toErrorResponse`, which logs them. With the
+  `error-tracking` feature it also reports them to Sentry; an `AppError`, a Zod
+  error, or a 5xx you answer on purpose is never reported. Never put a secret or
+  personal data in an error message.
 - Redaction (`src/server/redact.ts`) runs on every line and child logger:
   `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, and
   `Proxy-Authorization` keys are dropped; `password`, `token`,
