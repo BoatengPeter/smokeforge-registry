@@ -115,3 +115,23 @@ ops:
       anchor: config-features
       marker: auth:jwt-feature
       content: '"auth:jwt",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: auth:jwt-observability
+      content: |-
+        ### Google sign-in and email
+
+        The two calls to Google at the end of a sign-in (the code exchange and the
+        profile), and each email sent through Resend, are client spans named after the
+        HTTP method.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `http.request.method` | `POST` or `GET` |
+        | `url.full` | The URL without its query, which holds the access token. |
+        | `server.address`, `server.port` | The host of Google or Resend. |
+        | `http.response.status_code` | When the other side answered. |
+        | `error.type` | On failure: the status code from 400 up, or `timeout`, `canceled`, or `_OTHER`. |
+
+        Neither is sent a `traceparent`. Addresses and message text are never recorded.

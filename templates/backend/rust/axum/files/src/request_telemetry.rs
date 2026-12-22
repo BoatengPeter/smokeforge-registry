@@ -25,11 +25,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use opentelemetry::{
-    Context, KeyValue, global,
-    metrics::UpDownCounter,
-    trace::{Status, TraceContextExt},
-};
+use opentelemetry::{Context, KeyValue, global, metrics::UpDownCounter, trace::Status};
 use opentelemetry_http::HeaderExtractor;
 use tower_http::trace::{MakeSpan, OnResponse};
 use tracing::Span;
@@ -99,13 +95,7 @@ impl RequestSpan {
             span.set_attribute("client.address", client.to_string());
         }
 
-        // Reading the context starts the exported span, so its IDs are final.
-        let context = span.context();
-        let trace = context.span().span_context().clone();
-        if trace.is_valid() {
-            telemetry::set_log_field(span, "trace_id", trace.trace_id().to_string());
-            telemetry::set_log_field(span, "span_id", trace.span_id().to_string());
-        }
+        telemetry::log_trace_ids(span);
     }
 }
 

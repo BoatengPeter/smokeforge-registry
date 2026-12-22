@@ -1,10 +1,10 @@
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::user::User;
+use crate::db::Pool;
 
-pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx::Error> {
+pub async fn find_by_email(pool: &Pool, email: &str) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as!(
         User,
         "SELECT id, email, password_hash, role, email_verified_at, created_at
@@ -15,7 +15,7 @@ pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, s
     .await
 }
 
-pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, sqlx::Error> {
+pub async fn find_by_id(pool: &Pool, id: Uuid) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as!(
         User,
         "SELECT id, email, password_hash, role, email_verified_at, created_at
@@ -27,7 +27,7 @@ pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, sqlx::E
 }
 
 pub async fn insert_user(
-    pool: &PgPool,
+    pool: &Pool,
     email: &str,
     password_hash: &str,
 ) -> Result<User, sqlx::Error> {
@@ -45,7 +45,7 @@ pub async fn insert_user(
 }
 
 pub async fn store_refresh(
-    pool: &PgPool,
+    pool: &Pool,
     user_id: Uuid,
     token_hash: &str,
     expires_at: OffsetDateTime,
@@ -64,7 +64,7 @@ pub async fn store_refresh(
     Ok(())
 }
 
-pub async fn consume_refresh(pool: &PgPool, token_hash: &str) -> Result<Option<Uuid>, sqlx::Error> {
+pub async fn consume_refresh(pool: &Pool, token_hash: &str) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
         "UPDATE refresh_tokens SET used_at = now()
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
@@ -75,7 +75,7 @@ pub async fn consume_refresh(pool: &PgPool, token_hash: &str) -> Result<Option<U
     .await
 }
 
-pub async fn revoke_refresh(pool: &PgPool, token_hash: &str) -> Result<(), sqlx::Error> {
+pub async fn revoke_refresh(pool: &Pool, token_hash: &str) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE refresh_tokens SET used_at = now() WHERE token_hash = $1",
         token_hash
@@ -86,7 +86,7 @@ pub async fn revoke_refresh(pool: &PgPool, token_hash: &str) -> Result<(), sqlx:
     Ok(())
 }
 
-pub async fn revoke_all_refresh(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx::Error> {
+pub async fn revoke_all_refresh(pool: &Pool, user_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE refresh_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL",
         user_id
@@ -98,7 +98,7 @@ pub async fn revoke_all_refresh(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx
 }
 
 pub async fn store_auth_token(
-    pool: &PgPool,
+    pool: &Pool,
     user_id: Uuid,
     kind: &str,
     token_hash: &str,
@@ -120,7 +120,7 @@ pub async fn store_auth_token(
 }
 
 pub async fn consume_auth_token(
-    pool: &PgPool,
+    pool: &Pool,
     kind: &str,
     token_hash: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
@@ -136,7 +136,7 @@ pub async fn consume_auth_token(
     .await
 }
 
-pub async fn mark_email_verified(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx::Error> {
+pub async fn mark_email_verified(pool: &Pool, user_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE users SET email_verified_at = now(), updated_at = now() WHERE id = $1",
         user_id
@@ -147,7 +147,7 @@ pub async fn mark_email_verified(pool: &PgPool, user_id: Uuid) -> Result<(), sql
     Ok(())
 }
 
-pub async fn update_password(pool: &PgPool, user_id: Uuid, hash: &str) -> Result<(), sqlx::Error> {
+pub async fn update_password(pool: &Pool, user_id: Uuid, hash: &str) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1",
         user_id,
@@ -160,7 +160,7 @@ pub async fn update_password(pool: &PgPool, user_id: Uuid, hash: &str) -> Result
 }
 
 pub async fn find_oauth_user(
-    pool: &PgPool,
+    pool: &Pool,
     provider: &str,
     provider_id: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
@@ -175,7 +175,7 @@ pub async fn find_oauth_user(
 }
 
 pub async fn link_oauth(
-    pool: &PgPool,
+    pool: &Pool,
     user_id: Uuid,
     provider: &str,
     provider_id: &str,

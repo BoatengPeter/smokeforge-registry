@@ -32,6 +32,7 @@ src/
   response.rs      success helpers and RFC 9457 problem responses
   state.rs         cheaply cloneable AppState and readiness seam
   telemetry.rs     log baseline: JSON lines on stdout, console in development
+  telemetry/       spans of calls to dependencies (OpenTelemetry API)
   request_id.rs    keeps a valid X-Request-ID or creates a UUIDv7
   request_telemetry.rs  the request span and HTTP metrics (OpenTelemetry API)
   metrics.rs       every metric instrument, created once
@@ -48,6 +49,7 @@ src/
 docs/
   API.md           endpoint and error contract
   ARCHITECTURE.md  request flow, module boundaries, extension points
+  OBSERVABILITY.md telemetry settings, spans, metrics, and naming
   DEPLOYMENT.md    what to set before going live
 tests/
   api_test.rs      base HTTP integration tests
@@ -64,10 +66,10 @@ the closest domain and their own documentation.
 
 ## Telemetry
 
-The API is instrumented with OpenTelemetry: a server span per request, HTTP and
-rate-limit metrics, and `trace_id` on log lines. It records nothing until the
-`observability` feature adds the SDK and exports over OTLP; that feature's guide
-is `docs/OBSERVABILITY.md`.
+The API is instrumented with OpenTelemetry: a server span per request, a
+client span per call to a dependency, HTTP and rate-limit metrics, and
+`trace_id` on log lines. It records nothing until the `observability` feature
+adds the SDK and exports over OTLP. The guide is `docs/OBSERVABILITY.md`.
 
 ## Response contract
 

@@ -32,6 +32,11 @@ to the version and date, and start a new one.
   `http.server.active_requests`, rate-limit decision and store-error counters,
   and `http.server.unknown_json_fields`. Nothing is recorded or exported
   without the `observability` feature.
+- Calls to the selected features' dependencies (PostgreSQL, Redis, RabbitMQ,
+  Meilisearch, object storage, Google sign-in, and Resend) are client spans,
+  jobs link back to the trace that queued them, and each scheduled run is a
+  trace. `docs/OBSERVABILITY.md` lists them; they too need the `observability`
+  feature.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 
@@ -51,5 +56,12 @@ to the version and date, and start a new one.
 
 - Events without a message, such as SQLx query events, use their target as
   `msg` instead of `null`.
+- The worker and the scheduler connect when `RABBITMQ_URL` ends in a bare `/`,
+  as the default does. It means the default vhost; it was read as an empty one,
+  which RabbitMQ refuses.
+- Spans are no longer lost after a library asks `tracing` whether a log level is
+  enabled, as SQLx does after a query. The next span on that thread was dropped.
+- Object storage works on a port that is not the default, as in local
+  development. The port was missing from the signature, so uploads got a 403.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

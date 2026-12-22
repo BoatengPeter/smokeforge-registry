@@ -12,12 +12,15 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
 use utoipa::OpenApi;
 use uuid::Uuid;
 
 use super::{AuthService, CurrentUser, SecondFactor};
-use crate::{error::AppError, json::ValidJson};
+use crate::{
+    db::{Pool, Transaction},
+    error::AppError,
+    json::ValidJson,
+};
 
 const DIGITS: u32 = 6;
 const PERIOD: u64 = 30;
@@ -27,7 +30,7 @@ const ISSUER: &str = "smokeforge";
 
 /// TOTP routes and persistence.
 pub struct TotpService {
-    pool: PgPool,
+    pool: Pool,
 }
 
 /// Builds the TOTP router.
@@ -65,8 +68,8 @@ pub struct CodeRequest {
 
 impl TotpService {
     /// Creates a TOTP service backed by the shared database pool.
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<Pool>) -> Self {
+        Self { pool: pool.into() }
     }
 
     async fn status(&self, user_id: Uuid) -> Result<bool, AppError> {
@@ -346,32 +349,25 @@ async fn verify(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn set_enabled(
-    tx: &mut Transaction<'_, Postgres>,
-    user_id: Uuid,
-    enabled: bool,
-) -> Result<(), AppError> {
+async fn set_enabled(tx: &mut Transaction, user_id: Uuid, enabled: bool) -> Result<(), AppError> {
     sqlx::query!(
         "UPDATE user_totp SET enabled = $2, updated_at = now() WHERE user_id = $1",
         user_id,
         enabled
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await
     .map_err(|_| AppError::internal("could not update TOTP state"))?;
 
     Ok(())
 }
 
-async fn clear_recovery_codes(
-    tx: &mut Transaction<'_, Postgres>,
-    user_id: Uuid,
-) -> Result<(), AppError> {
+async fn clear_recovery_codes(tx: &mut Transaction, user_id: Uuid) -> Result<(), AppError> {
     sqlx::query!(
         "DELETE FROM user_totp_recovery_codes WHERE user_id = $1",
         user_id
     )
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await
     .map_err(|_| AppError::internal("could not clear recovery codes"))?;
 
@@ -379,7 +375,7 @@ async fn clear_recovery_codes(
 }
 
 async fn store_recovery_codes(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction,
     user_id: Uuid,
     codes: &[String],
 ) -> Result<(), AppError> {
@@ -391,7 +387,7 @@ async fn store_recovery_codes(
             user_id,
             hash_recovery_code(code)
         )
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await
         .map_err(|_| AppError::internal("could not store recovery code"))?;
     }
@@ -400,7 +396,7 @@ async fn store_recovery_codes(
 }
 
 async fn consume_recovery_code(
-    pool: &PgPool,
+    pool: &Pool,
     user_id: Uuid,
     code: &str,
 ) -> Result<Option<Uuid>, AppError> {

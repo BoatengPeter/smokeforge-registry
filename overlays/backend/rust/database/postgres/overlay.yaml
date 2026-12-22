@@ -7,6 +7,7 @@ ops:
       - {path: src/db/migrate.rs, dest: src/db/migrate.rs}
       - {path: tests/migrate_test.rs.tmpl, dest: tests/migrate_test.rs}
       - {path: src/db/pool.rs.tmpl, dest: src/db/pool.rs}
+      - {path: src/db/telemetry.rs, dest: src/db/telemetry.rs}
       - {path: src/bin/migrate.rs.tmpl, dest: src/bin/migrate.rs}
       - {path: migrations/0001_init.sql, dest: migrations/0001_init.sql}
       - {path: compose.db.yaml, dest: compose.db.yaml}
@@ -121,3 +122,40 @@ ops:
       anchor: config-features
       marker: database:postgres-feature
       content: '"database:postgres",'
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-dependencies
+      marker: database:postgres-observability
+      content: |-
+        ### PostgreSQL
+
+        Each statement is a client span named after its SQL keyword (`SELECT`,
+        `INSERT`, `BEGIN`). Waiting for a free connection is not part of it. The rollback
+        of a transaction that is dropped without a commit has no span.
+
+        | Attribute | Value |
+        | --- | --- |
+        | `db.system.name` | `postgresql` |
+        | `db.namespace` | The database name from `DATABASE_URL`. |
+        | `db.operation.name` | The SQL keyword; absent when it is not a known one. |
+        | `db.query.text` | The SQL with its `$1` placeholders, only for a statement with parameters. Values are never recorded, and a statement without parameters has no text, because it may hold literals. Always pass values as parameters. |
+        | `db.response.status_code` | On a database error: the SQLSTATE, such as `23505`. |
+        | `error.type` | On failure: the SQLSTATE, or `timeout`, `canceled`, or `_OTHER`. |
+        | `server.address`, `server.port` | From `DATABASE_URL`. |
+
+        Metrics:
+
+        - `db.client.operation.duration`: a histogram in seconds, with the attributes
+          above except the query text. It also covers statements
+          outside a request.
+        - `db.client.connection.count`: connections by `db.client.connection.state`
+          (`idle` or `used`) and `db.client.connection.pool.name`.
+        - `db.client.connection.limit`: `DATABASE_MAX_CONNECTIONS`, by pool name. Alert when
+          `used` stays close to it.
+
+        The `db.client.connection.*` names have **Development** stability in the
+        semantic conventions: an OpenTelemetry upgrade may rename them, so expect to
+        update dashboards.
+
+        Run queries on `db::Pool` and `db::Transaction` (`&pool`, `&mut transaction`). A
+        `sqlx::PgPool` of your own is not traced; `db::Pool::from` wraps it.

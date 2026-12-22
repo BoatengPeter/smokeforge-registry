@@ -1,18 +1,17 @@
 //! Redis-backed success marker storage for queue jobs.
 
-use redis::aio::ConnectionManager;
 use uuid::Uuid;
 
 pub use super::Deduplicator;
 use super::{Job, QueueError};
-use crate::config::Config;
+use crate::{cache::redis::Connection, config::Config};
 
 const MARKER_VALUE: &str = "processed";
 
 /// Redis-backed deduplication marker store.
 #[derive(Clone)]
 pub struct RedisDeduplicator {
-    connection: ConnectionManager,
+    connection: Connection,
     prefix: String,
     ttl_seconds: u64,
 }
@@ -21,7 +20,7 @@ impl RedisDeduplicator {
     pub async fn connect(config: &Config) -> Result<Self, QueueError> {
         let client = redis::Client::open(config.redis_url.as_str())
             .map_err(|error| QueueError::Message(format!("redis configuration: {error}")))?;
-        let connection = ConnectionManager::new(client)
+        let connection = Connection::connect(client)
             .await
             .map_err(|error| QueueError::Message(format!("redis connection: {error}")))?;
 

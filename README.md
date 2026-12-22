@@ -74,11 +74,10 @@ tests/                                 # contract/build matrix
   `features`. `tests/verify-telemetry.sh` checks the stacks with a fake OTLP
   receiver and diffs what they emit. Next.js has no rate-limit or unknown-field
   counters.
-- The Go overlays that call a dependency (PostgreSQL, Redis, RabbitMQ and its
+- The Go and Rust overlays that call a dependency (PostgreSQL, Redis, RabbitMQ and its
   scheduler, Meilisearch, object storage, Google sign-in) trace it themselves,
   through the OpenTelemetry API, and add a section to the generated
-  `docs/OBSERVABILITY.md` at the `observability-dependencies` anchor. Rust
-  follows.
+  `docs/OBSERVABILITY.md` at the `observability-dependencies` anchor.
 - In a workspace, server-side fetches from the web app send `traceparent` to the
   configured API and to no other origin, so one trace spans web and API.
   `tests/verify-propagation.sh` checks it. The browser is not traced.

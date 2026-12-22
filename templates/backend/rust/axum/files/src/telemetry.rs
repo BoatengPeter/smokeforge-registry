@@ -14,20 +14,32 @@
 //! request and response bodies.
 //!
 //! [`spans`] is the other half of the subscriber: it hands `tracing` spans to
-//! OpenTelemetry. Log events never leave through it.
+//! OpenTelemetry. Log events never leave through it. [`TracedCall`] is the span
+//! of a call to a dependency.
+
+mod call;
+#[cfg(test)]
+pub(crate) mod recorder;
+
+pub use call::{TracedCall, error_type, recorded_url, send, server_attributes};
 
 use std::{backtrace::Backtrace, fmt, io::Write};
 
-use opentelemetry::{global, trace::Tracer};
+use opentelemetry::{
+    global,
+    trace::{TraceContextExt, Tracer},
+};
 use serde_json::{Map, Value};
 use tracing::{
-    Event, Level, Span, Subscriber,
+    Event, Level, Metadata, Span, Subscriber,
     field::{Field, Visit},
     span::{Attributes, Id, Record},
+    subscriber::Interest,
 };
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::{
     EnvFilter, Layer, Registry,
-    filter::filter_fn,
+    filter::dynamic_filter_fn,
     fmt::{
         MakeWriter,
         format::Writer,
@@ -69,6 +81,38 @@ const SECRETS: [&str; 7] = [
 /// Target of spans that stay out of traces, such as probe requests.
 pub const UNTRACED: &str = "untraced";
 
+/// Logging and telemetry of a running process.
+#[derive(Debug)]
+#[must_use = "call `stop` last, or pending spans and metrics are lost"]
+pub struct Telemetry {
+    // smokeforge:anchor telemetry-fields
+}
+
+/// Starts logging, and exporting when the `observability` feature is present.
+/// Every binary calls it once, before it connects to anything: clients take
+/// what they need from the global OpenTelemetry providers when they are built.
+///
+/// # Errors
+///
+/// Returns an error when a logging or export setting is invalid.
+pub fn start(config: &Config) -> Result<Telemetry, Box<dyn std::error::Error>> {
+    // smokeforge:anchor telemetry-sdk
+    init(config)?;
+    // smokeforge:anchor telemetry-started
+
+    Ok(Telemetry {
+        // smokeforge:anchor telemetry-values
+    })
+}
+
+impl Telemetry {
+    /// Flushes what is pending. It can block for the shutdown timeout, so call
+    /// it after everything else has stopped.
+    pub fn stop(self) {
+        // smokeforge:anchor telemetry-stop
+    }
+}
+
 /// Installs the process-wide subscriber for `config` and logs panics.
 ///
 /// Install an OpenTelemetry SDK before this call: spans go to the tracer
@@ -104,9 +148,25 @@ where
         .with_target(false)
         .with_level(false)
         .with_tracked_inactivity(false)
-        .with_filter(filter_fn(|metadata| {
-            metadata.is_span() && *metadata.level() <= Level::INFO && metadata.target() != UNTRACED
-        }))
+        .with_filter(
+            dynamic_filter_fn(|metadata, _| is_exported(metadata)).with_callsite_filter(
+                // Never `always`: the filters then skip the span and reuse the
+                // answer of the last `tracing::enabled!` on this thread. Clients
+                // such as sqlx ask that before they log, and the next span
+                // would be lost.
+                |metadata| {
+                    if is_exported(metadata) {
+                        Interest::sometimes()
+                    } else {
+                        Interest::never()
+                    }
+                },
+            ),
+        )
+}
+
+fn is_exported(metadata: &Metadata<'_>) -> bool {
+    metadata.is_span() && *metadata.level() <= Level::INFO && metadata.target() != UNTRACED
 }
 
 /// Adds a field to every log line written inside `span`. Unlike a `tracing`
@@ -121,6 +181,17 @@ pub(crate) fn set_log_field(span: &Span, key: &str, value: impl Into<Value>) {
             fields.0.insert(key.to_owned(), value.into());
         }
     });
+}
+
+/// Puts the `trace_id` and `span_id` of `span` on every log line written inside
+/// it. Reading them starts the exported span, so its parent is final.
+pub(crate) fn log_trace_ids(span: &Span) {
+    let context = span.context();
+    let trace = context.span().span_context().clone();
+    if trace.is_valid() {
+        set_log_field(span, "trace_id", trace.trace_id().to_string());
+        set_log_field(span, "span_id", trace.span_id().to_string());
+    }
 }
 
 /// Replaces the panic hook so every panic is logged at error level with its
@@ -412,6 +483,21 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_level_probe_does_not_drop_the_next_span() {
+        let recorder = recorder::Recorder::install();
+
+        recorder
+            .in_request(async {
+                // Database and HTTP clients ask this before they log.
+                assert!(tracing::enabled!(Level::INFO));
+                TracedCall::client("GET", []).succeed();
+            })
+            .await;
+
+        assert_eq!(recorder.only_client_span().name, "GET");
     }
 
     const PLANTED: &str = "planted-credential-value";

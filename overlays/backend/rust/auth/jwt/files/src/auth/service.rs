@@ -1,7 +1,6 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -10,7 +9,7 @@ use super::{
     token::{access_token, hash_refresh, mfa_token, refresh_token, verify_access, verify_mfa},
     user::{User, UserResponse},
 };
-use crate::{config::Config, error::AppError};
+use crate::{config::Config, db::Pool, error::AppError, telemetry};
 
 /// A configured second factor used during password login.
 #[async_trait]
@@ -34,7 +33,7 @@ const MFA_CHALLENGE_TTL_SECONDS: i64 = 300;
 
 /// Authentication use cases.
 pub struct AuthService {
-    pool: PgPool,
+    pool: Pool,
     jwt_secret: String,
     issuer: String,
     audience: String,
@@ -61,9 +60,9 @@ pub struct TokenResponse {
 }
 
 impl AuthService {
-    pub fn new(pool: PgPool, config: &Config) -> Self {
+    pub fn new(pool: impl Into<Pool>, config: &Config) -> Self {
         Self {
-            pool,
+            pool: pool.into(),
             jwt_secret: config.jwt_secret.clone(),
             issuer: config.jwt_issuer.clone(),
             audience: config.jwt_audience.clone(),
@@ -96,7 +95,7 @@ impl AuthService {
     }
 
     /// Returns the shared pool for feature modules.
-    pub fn pool(&self) -> &PgPool {
+    pub fn pool(&self) -> &Pool {
         &self.pool
     }
 
@@ -399,16 +398,14 @@ impl AuthService {
             self.google_redirect_url.clone()
         };
         let client = reqwest::Client::new();
-        let token: serde_json::Value = client
-            .post("https://oauth2.googleapis.com/token")
-            .form(&[
-                ("code", code),
-                ("client_id", self.google_client_id.clone()),
-                ("client_secret", self.google_client_secret.clone()),
-                ("redirect_uri", redirect),
-                ("grant_type", "authorization_code".to_owned()),
-            ])
-            .send()
+        let exchange = client.post("https://oauth2.googleapis.com/token").form(&[
+            ("code", code),
+            ("client_id", self.google_client_id.clone()),
+            ("client_secret", self.google_client_secret.clone()),
+            ("redirect_uri", redirect),
+            ("grant_type", "authorization_code".to_owned()),
+        ]);
+        let token: serde_json::Value = telemetry::send(exchange)
             .await
             .map_err(|_| {
                 AppError::new(
@@ -436,10 +433,10 @@ impl AuthService {
                 AppError::unauthorized("Google OAuth did not return an access token.")
             })?;
 
-        let profile: GoogleProfile = client
+        let user_info = client
             .get("https://www.googleapis.com/oauth2/v3/userinfo")
-            .bearer_auth(access_token)
-            .send()
+            .bearer_auth(access_token);
+        let profile: GoogleProfile = telemetry::send(user_info)
             .await
             .map_err(|_| {
                 AppError::new(
@@ -534,7 +531,7 @@ impl AuthService {
             return Ok(());
         }
 
-        let response = reqwest::Client::new()
+        let request = reqwest::Client::new()
             .post("https://api.resend.com/emails")
             .bearer_auth(&self.resend_api_key)
             .json(&serde_json::json!({
@@ -542,8 +539,8 @@ impl AuthService {
                 "to": [to],
                 "subject": subject,
                 "text": body,
-            }))
-            .send()
+            }));
+        let response = telemetry::send(request)
             .await
             .map_err(|_| AppError::internal("could not send email"))?;
 

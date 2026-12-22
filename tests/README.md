@@ -143,8 +143,8 @@ Next.js has these further exceptions, which `comparable` in the script leaves ou
   server span is found by walking up to the incoming `traceparent`, and the
   spans it emits are also checked for query strings.
 
-`verify-telemetry.sh` then checks the **dependency spans** of a generated Go project (Rust will join
-with #40). These scenarios need `docker` and `curl`. Each one starts only the
+`verify-telemetry.sh` then checks the **dependency spans** of a generated Go and a
+generated Rust project. These scenarios need `docker` and `curl`. Each one starts only the
 containers it uses, on random ports of 127.0.0.1, and removes them when it ends:
 
 - **data** (PostgreSQL, MinIO; `database:postgres`, `auth:jwt`, `media`): an
@@ -162,8 +162,9 @@ containers it uses, on random ports of 127.0.0.1, and removes them when it ends:
   without the search term.
 
 Each scenario also checks that nothing outside a request makes a client span. Its
-summary is keyed by dependency and holds no addresses, so a second stack can be
-diffed against it. `TELEMETRY_SCENARIOS` picks from `contract` (everything above
+summary is keyed by dependency and holds no addresses, and the Rust one must
+equal the Go one. The job destination is checked per stack and then left out of
+the diff: Go publishes to an exchange, Rust straight to the queue. `TELEMETRY_SCENARIOS` picks from `contract` (everything above
 that needs no container), `data`, `jobs`, and `search`; the default is all four,
 and `TELEMETRY_SCENARIOS=contract` runs without docker.
 

@@ -60,6 +60,10 @@ test -f "$TMP/base/src/response.rs"
 test -f "$TMP/base/tests/response_test.rs"
 test -d "$TMP/base/.sqlx"
 
+echo "== rust/axum overlays that share a crate generate together"
+generate "$TMP/shared-crate" api-custom --feature database:postgres --feature queue:rabbitmq
+test "$(grep -c '^futures-util = ' "$TMP/shared-crate/Cargo.toml")" = 1
+
 echo "== rust/axum observability only"
 generate "$TMP/observability" api-custom --feature observability
 test -f "$TMP/observability/docs/OBSERVABILITY.md"

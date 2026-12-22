@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use redis::aio::ConnectionManager;
 
 mod ratelimit;
+mod telemetry;
+
+pub use telemetry::Connection;
 
 use super::{CacheError, Store};
 use crate::config::Config;
@@ -13,7 +15,7 @@ use crate::config::Config;
 /// A cloneable Redis cache handle.
 #[derive(Clone)]
 pub struct RedisCache {
-    connection: ConnectionManager,
+    connection: Connection,
     prefix: String,
 }
 
@@ -21,7 +23,7 @@ impl RedisCache {
     pub async fn connect(config: &Config) -> Result<Self, CacheError> {
         let client = redis::Client::open(config.redis_url.as_str())
             .map_err(|error| CacheError::Encode(error.to_string()))?;
-        let connection = ConnectionManager::new(client).await?;
+        let connection = Connection::connect(client).await?;
 
         Ok(Self {
             connection,

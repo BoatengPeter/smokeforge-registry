@@ -16,3 +16,8 @@ with async `get`, `set`, `delete`, and `ping` methods.
 make cache-up
 make cache-down
 ```
+
+## Telemetry
+
+With the `observability` feature these calls are traced. [OBSERVABILITY.md](OBSERVABILITY.md)
+lists the spans, attributes, and metrics under "Redis".

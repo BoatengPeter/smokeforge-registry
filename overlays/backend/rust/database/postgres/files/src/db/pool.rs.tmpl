@@ -1,17 +1,15 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
+use super::Pool;
 use crate::{config::Config, error::AppError, state::Readiness};
 
 /// Shared PostgreSQL database handle.
 #[derive(Clone)]
 pub struct Database {
-    pool: PgPool,
+    pool: Pool,
 }
 
 impl Database {
@@ -45,11 +43,14 @@ impl Database {
                 AppError::internal("database is unavailable")
             })?;
 
+        let pool = Pool::from(pool);
+        pool.observe_connections();
+
         Ok(Self { pool })
     }
 
-    /// Returns the underlying pool.
-    pub fn pool(&self) -> &PgPool {
+    /// Returns the traced pool.
+    pub fn pool(&self) -> &Pool {
         &self.pool
     }
 }

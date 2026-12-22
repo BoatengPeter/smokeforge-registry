@@ -22,6 +22,7 @@ src/main.rs        process startup and graceful shutdown
 src/lib.rs         crate composition, router, OpenAPI
 src/config.rs      figment + dotenv configuration
 src/telemetry.rs   log baseline: JSON lines on stdout (see CONTEXT.md)
+src/telemetry/     spans of calls to dependencies (OpenTelemetry API)
 src/request_id.rs  X-Request-ID validation
 src/request_telemetry.rs  the request span and HTTP metrics (OpenTelemetry API)
 src/metrics.rs     every metric instrument, created once
