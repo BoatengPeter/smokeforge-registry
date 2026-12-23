@@ -1,0 +1,35 @@
+id: backup:pgbackrest
+name: PostgreSQL point-in-time backups with pgBackRest, on Alpine
+files: files
+ops:
+  - addFiles:
+      - {path: deploy/postgres/Dockerfile, dest: deploy/postgres/Dockerfile}
+      - {path: deploy/postgres/compose.db.yml, dest: deploy/postgres/compose.db.yml}
+      - {path: deploy/postgres/postgres-exporter-role.sql, dest: deploy/postgres/postgres-exporter-role.sql}
+      - {path: deploy/postgres/.env.example, dest: deploy/postgres/.env.example}
+      - {path: docs/runbooks/postgres-backup-and-restore.md, dest: docs/runbooks/postgres-backup-and-restore.md}
+      - {path: deploy/observability/scrape-targets/postgres.yaml, dest: deploy/observability/scrape-targets/postgres.yaml}
+      - {path: deploy/observability/rules/postgres-backup.yaml, dest: deploy/observability/rules/postgres-backup.yaml}
+      - {path: deploy/observability/dashboards/postgres-backup.json, dest: deploy/observability/dashboards/postgres-backup.json}
+  - insertAfter:
+      file: docs/OBSERVABILITY.md
+      anchor: observability-local-stack
+      marker: backup-pgbackrest-observability
+      content: |-
+        ### PostgreSQL backups
+
+        `deploy/postgres/compose.db.yml` runs `postgres-exporter` beside the database. It
+        turns PostgreSQL's archiver statistics into metrics, and three drop-in files under
+        `deploy/observability` use them. Without the `observability` feature nothing reads
+        those files.
+
+        | Alert | Fires when | Severity |
+        | --- | --- | --- |
+        | `PostgresDown` | the exporter could not query the database for 5 minutes | `page` |
+        | `PostgresExporterDown` | the exporter could not be scraped for 5 minutes | `page` |
+        | `PostgresWALArchiveFailing` | an attempt to archive WAL failed in the last 15 minutes | `critical` |
+        | `PostgresWALArchiveStale` | the last archived segment is over an hour old | `warning` |
+
+        The **PostgreSQL backup** dashboard shows the same numbers. To connect the scraper,
+        and for what to do when an alert fires, see
+        `docs/runbooks/postgres-backup-and-restore.md`.

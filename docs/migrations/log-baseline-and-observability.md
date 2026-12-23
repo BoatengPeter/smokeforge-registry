@@ -192,9 +192,9 @@ checked code, and the API records used ones in the table `totp_used_challenges`.
 - **Rust and Redis.** In `src/main.rs` take the template's `RedisCache::lazy` and
   `SharedLimits::start`. `cache` is no longer an `Option`.
 
-### PostgreSQL backups (`backup:wal-g`)
+### PostgreSQL backups (`backup:wal-g`, `backup:pgbackrest`)
 
-Only for a project that has this feature. The port brings a metrics exporter to
+Only for a project that has `backup:wal-g`, except the last two points. The port brings a metrics exporter to
 `deploy/postgres`. What the merge cannot do is change the running database:
 
 - **Set `POSTGRES_EXPORTER_PASSWORD`** in `deploy/postgres/.env`. Compose refuses every
@@ -208,11 +208,15 @@ Only for a project that has this feature. The port brings a metrics exporter to
   the base image in the `Dockerfile`, put that image in `.env` instead. Never switch an
   existing cluster between Alpine (musl) and glibc without a dump and restore, or at least
   a `REINDEX` before use: text sorts differently, and its indexes are silently wrong.
-- **Your database runs on Alpine?** Keep it there. A backup variant for Alpine,
-  `backup:pgbackrest`, is planned in
-  [#55](https://github.com/BoatengPeter/smokeforge-registry/issues/55).
 - **Route the two new pages.** `PostgresDown` and `PostgresExporterDown` have severity
   `page`, like the SLO alerts.
+- **Which variant?** `backup:wal-g` for glibc images (Debian, Ubuntu), and
+  `backup:pgbackrest` for Alpine (musl). They have the same Compose file, alerts, and
+  runbook, and a project has one of them. Neither reads the other's backups.
+- **Your database runs on Alpine and has no backups?** Keep it there: generate the new
+  reference with `--feature backup:pgbackrest`. It can take over the existing volume, as
+  "Move an existing database here" in its runbook describes. A cluster created under
+  glibc or musl stays there unless you dump and restore it.
 
 ### Error tracking (Sentry)
 

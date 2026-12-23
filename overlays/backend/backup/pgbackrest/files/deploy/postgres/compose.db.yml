@@ -1,0 +1,143 @@
+# PostgreSQL with continuous archiving, deployed apart from the application so
+# an application release never restarts the database. Copy .env.example to .env
+# in this directory, then: docker compose -f compose.db.yml up -d --build --wait
+name: ${DB_PROJECT:-postgres}
+
+x-pgbackrest: &pgbackrest
+  # The name of this database's directory in the repository.
+  PGBACKREST_STANZA: db
+  PGBACKREST_PG1_PATH: /var/lib/postgresql/data
+  PGBACKREST_REPO1_TYPE: s3
+  PGBACKREST_REPO1_S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET:?set PGBACKREST_REPO1_S3_BUCKET}
+  PGBACKREST_REPO1_PATH: ${PGBACKREST_REPO1_PATH:-/postgres}
+  PGBACKREST_REPO1_S3_KEY: ${AWS_ACCESS_KEY_ID:?set AWS_ACCESS_KEY_ID}
+  PGBACKREST_REPO1_S3_KEY_SECRET: ${AWS_SECRET_ACCESS_KEY:?set AWS_SECRET_ACCESS_KEY}
+  PGBACKREST_REPO1_S3_REGION: ${AWS_REGION:-us-east-1}
+  PGBACKREST_REPO1_S3_ENDPOINT: ${AWS_ENDPOINT:-s3.${AWS_REGION:-us-east-1}.amazonaws.com}
+  PGBACKREST_REPO1_S3_URI_STYLE: path
+  PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+  PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_REPO1_CIPHER_PASS:?set PGBACKREST_REPO1_CIPHER_PASS}
+  # In days: a full backup goes only when another one is at least this old, so a
+  # restore always reaches back this far, however often the backup service restarts.
+  PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
+  PGBACKREST_REPO1_RETENTION_FULL: 7
+  PGBACKREST_REPO1_BUNDLE: y
+  PGBACKREST_COMPRESS_TYPE: zst
+  PGBACKREST_START_FAST: y
+  PGBACKREST_LOG_LEVEL_FILE: "off"
+
+services:
+  db:
+    build:
+      context: .
+      args:
+        POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:17-alpine3.25}
+    image: ${DB_IMAGE:-postgres-pgbackrest:17}
+    restart: unless-stopped
+    environment:
+      <<: *pgbackrest
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+      # Read by postgres-exporter-role.sql.
+      POSTGRES_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      # A failed push keeps the segment and retries. An unreachable bucket loses
+      # nothing, but the disk fills if it lasts. The first push to an empty repository
+      # fails, so it creates the stanza and tries again; stanza-create changes nothing
+      # in a repository that has one. Nothing else may create it: two at once would
+      # each write their own keys.
+      - -c
+      - archive_command=pgbackrest archive-push %p || { pgbackrest --no-online stanza-create && pgbackrest archive-push %p; }
+      # At most a minute of commits exists only on this host.
+      - -c
+      - archive_timeout=60
+    volumes:
+      - data:/var/lib/postgresql/data
+      # Runs once, when the volume is empty.
+      - ./postgres-exporter-role.sql:/docker-entrypoint-initdb.d/postgres-exporter-role.sql:ro
+    networks: [app]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  # A backup at start and every night: full when the newest full one is a week old,
+  # otherwise differential, which holds what changed since the full one.
+  backup:
+    image: ${DB_IMAGE:-postgres-pgbackrest:17}
+    restart: unless-stopped
+    user: postgres
+    environment:
+      <<: *pgbackrest
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - data:/var/lib/postgresql/data:ro
+    networks: [app]
+    init: true
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # Archiving creates the repository. Write something to archive, and give it a
+        # minute to arrive before calling it a failure.
+        archiving_works() {
+          psql -qAt -c "SELECT pg_create_restore_point('backup')" -c "SELECT pg_switch_wal()" >/dev/null || return 1
+          deadline=$$(($$(date +%s) + 60))
+          while [ "$$(date +%s)" -lt "$$deadline" ]; do
+            if pgbackrest --log-level-console=off --log-level-stderr=off check; then return 0; fi
+            sleep 2
+          done
+          pgbackrest check
+        }
+        backup_type() {
+          newest="$$(pgbackrest info | sed -n 's/^ *full backup: \([0-9]\{8\}\)-.*/\1/p' | tail -n 1)"
+          week_ago="$$(date -u -d "@$$(($$(date +%s) - 604800))" +%Y%m%d)"
+          if [ "$${newest:-0}" -gt "$$week_ago" ]; then echo diff; else echo full; fi
+        }
+        while true; do
+          if archiving_works && pgbackrest --type="$$(backup_type)" backup; then
+            echo "base backup done: $$(date -u +%FT%TZ)"
+            sleep 86400
+          else
+            echo "base backup FAILED, retrying in 5 minutes: $$(date -u +%FT%TZ)" >&2
+            sleep 300
+          fi
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Database and WAL archiving metrics on port 9187 of the application network, for the
+  # alerts in deploy/observability. The port is not published: metrics need no login.
+  # It logs in as a pg_monitor role, never as the superuser.
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: db:5432/${POSTGRES_DB}?sslmode=disable
+      DATA_SOURCE_USER: postgres_exporter
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD}
+    networks: [app]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  data:
+    # A restore goes into a new volume; changing this name switches to it.
+    name: ${POSTGRES_VOLUME:-postgres-data}
+
+networks:
+  app:
+    external: true
+    name: ${APP_NETWORK:-app}

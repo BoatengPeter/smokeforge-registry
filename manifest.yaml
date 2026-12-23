@@ -253,7 +253,7 @@ features:
     requires: [database:postgres]
     variants:
       - id: wal-g
-        name: WAL-G
+        name: WAL-G (Debian or Ubuntu PostgreSQL)
         default: true
         stacks:
           - go/gin-flat
@@ -267,6 +267,20 @@ features:
           go/gin-hexagonal: overlays/backend/backup/wal-g
           go/gin-ddd: overlays/backend/backup/wal-g
           rust/axum: overlays/backend/backup/wal-g
+      - id: pgbackrest
+        name: pgBackRest (Alpine PostgreSQL)
+        stacks:
+          - go/gin-flat
+          - go/gin-layered
+          - go/gin-hexagonal
+          - go/gin-ddd
+          - rust/axum
+        overlays:
+          go/gin-flat: overlays/backend/backup/pgbackrest
+          go/gin-layered: overlays/backend/backup/pgbackrest
+          go/gin-hexagonal: overlays/backend/backup/pgbackrest
+          go/gin-ddd: overlays/backend/backup/pgbackrest
+          rust/axum: overlays/backend/backup/pgbackrest
   - id: cache
     name: "Cache — enable if you need Redis caching"
     kinds: [backend]

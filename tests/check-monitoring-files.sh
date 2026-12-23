@@ -5,14 +5,14 @@
 #   tests/check-monitoring-files.sh PROJECT [FEATURE...]
 #
 # PROJECT is an app generated with observability, backup, or both. The features it
-# has: observability, backup, docker. The files of the others must be absent.
+# has: observability, backup:wal-g or backup:pgbackrest, docker. The files of the
+# others must be absent.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$1"
 shift
 SHARED="$ROOT/overlays/backend/go/observability/files"
-BACKUP="$ROOT/overlays/backend/backup/wal-g/files"
 
 fail() {
   echo "  $PROJECT: $*" >&2
@@ -20,11 +20,13 @@ fail() {
 }
 has() { [[ " $features " == *" $1 "* ]]; }
 features="$*"
+variant="$(grep -oE 'backup:[a-z-]+' <<<"$features" | cut -d: -f2 || true)"
+BACKUP="$ROOT/overlays/backend/backup/$variant/files"
 
 # Exactly the files of the selected features, unchanged.
 expected="$(
   if has observability; then (cd "$SHARED" && find deploy/observability -type f); fi
-  if has backup; then (cd "$BACKUP" && find deploy/observability -type f); fi
+  if [[ -n "$variant" ]]; then (cd "$BACKUP" && find deploy/observability -type f); fi
 )"
 actual="$(cd "$PROJECT" && if [[ -d deploy/observability ]]; then find deploy/observability -type f; fi)"
 diff <(sort <<<"$expected") <(sort <<<"$actual") >&2 || fail "deploy/observability has the wrong files (< missing, > unexpected)"
@@ -45,7 +47,7 @@ if has observability; then
 elif compgen -G "$PROJECT/compose*.observability.yaml" >/dev/null; then
   fail "has the local stack without the observability feature"
 fi
-if has backup; then
+if [[ -n "$variant" ]]; then
   grep -q '^  postgres-exporter:' "$PROJECT/deploy/postgres/compose.db.yml" || fail "compose.db.yml has no postgres-exporter"
   [[ "$(grep -cxF '### PostgreSQL backups' "$PROJECT/docs/OBSERVABILITY.md")" == 1 ]] || fail "docs/OBSERVABILITY.md must have one \"### PostgreSQL backups\""
 fi

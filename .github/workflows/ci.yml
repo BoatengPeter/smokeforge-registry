@@ -382,6 +382,10 @@ jobs:
   verify-postgres-backup:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [wal-g, pgbackrest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -402,6 +406,7 @@ jobs:
       - name: Restore drill
         env:
           SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+          BACKUP_VARIANT: ${{ matrix.variant }}
         run: ./tests/verify-postgres-backup.sh
         working-directory: registry
 

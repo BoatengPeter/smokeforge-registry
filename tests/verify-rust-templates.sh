@@ -75,12 +75,14 @@ check "$TMP/observability"
 echo "== rust/axum monitoring files"
 generate "$TMP/monitoring" api-custom --feature observability
 "$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring" observability
-generate "$TMP/monitoring-backup" api-custom --feature database:postgres --feature backup:wal-g
-"$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring-backup" backup
 generate "$TMP/monitoring-docker" api-custom --feature observability --feature docker
 "$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring-docker" observability docker
-generate "$TMP/monitoring-all" api-custom --feature database:postgres --feature backup:wal-g --feature observability --feature docker
-"$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring-all" observability backup docker
+for variant in wal-g pgbackrest; do
+  generate "$TMP/monitoring-$variant" api-custom --feature database:postgres --feature "backup:$variant"
+  "$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring-$variant" "backup:$variant"
+  generate "$TMP/monitoring-all-$variant" api-custom --feature database:postgres --feature "backup:$variant" --feature observability --feature docker
+  "$ROOT/tests/check-monitoring-files.sh" "$TMP/monitoring-all-$variant" observability "backup:$variant" docker
+done
 
 echo "== rust/axum api preset with database/auth/docker/ci"
 generate "$TMP/api" api --feature sync:library --feature backup:wal-g --feature cache:redis --feature pagination --feature totp --feature search:meilisearch --feature search-sync:rabbitmq --feature media --feature media-provider:minio --feature queue:rabbitmq --feature scheduler:leader --feature dedupe:redis --feature compression:gzip --feature observability --feature error-tracking:sentry --feature docker --feature ci:github
