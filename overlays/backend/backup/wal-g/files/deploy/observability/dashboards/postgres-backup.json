@@ -1,7 +1,7 @@
 {
   "uid": "postgres-backup",
   "title": "PostgreSQL backup",
-  "description": "WAL archiving of the backup:wal-g database. The nightly base backup is checked by hand: see the runbook.",
+  "description": "WAL archiving of the database in deploy/postgres. The nightly backup is checked by hand: see the runbook.",
   "tags": [
     "postgres",
     "backup"

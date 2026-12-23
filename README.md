@@ -81,8 +81,15 @@ tests/                                 # contract/build matrix
 - With `observability`, each app also ships `deploy/observability` and a pinned
   `grafana/otel-lgtm` Compose service, for development only: SLO burn-rate and
   saturation alert rules, a golden-signals dashboard, and drop-in folders for
-  rules, dashboards, and scrape targets. `backup:wal-g` contributes to the same
+  rules, dashboards, and scrape targets. The `backup` variants contribute to the same
   folders. The files are identical in the Go, Rust, and Next.js overlays.
+- `backup` has two variants with the same operator surface, one per C library:
+  `backup:wal-g` for glibc PostgreSQL images (Debian, Ubuntu) and `backup:pgbackrest`
+  for Alpine ones. A database created under one library stays there unless it is dumped
+  and restored. An overlay reads files from its own directory only, so the exporter's
+  role, the alert rules, the dashboard, and the scrape target are identical copies, which
+  `tests/verify-alert-rules.sh` compares. `tests/verify-postgres-backup.sh` drills a
+  restore with each.
 - In a workspace, server-side fetches from the web app send `traceparent` to the
   configured API and to no other origin, so one trace spans web and API.
   `tests/verify-propagation.sh` checks it. The browser is not traced.

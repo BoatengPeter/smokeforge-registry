@@ -41,11 +41,12 @@ to the version and date, and start a new one.
   by `make docker-up` with the `docker` feature, with SLO burn-rate alerts,
   saturation warnings, and a golden-signals dashboard. Add your own rules,
   dashboards, and scrape targets under `deploy/observability`.
-- With the `backup:wal-g` feature: a PostgreSQL metrics exporter, alerts when WAL
+- With a `backup` feature: a PostgreSQL metrics exporter, alerts when WAL
   archiving fails or goes stale, and a backup dashboard. Two more alerts page when the
   database or the exporter is down for five minutes. The exporter logs in as a
   `pg_monitor` role with its own password (`POSTGRES_EXPORTER_PASSWORD`), and
-  `POSTGRES_IMAGE` picks the glibc-based PostgreSQL image to build on.
+  `POSTGRES_IMAGE` picks the PostgreSQL image to build on: glibc-based for
+  `backup:wal-g`, Alpine-based for `backup:pgbackrest`.
 - With the `observability` feature: every process reports its own
   `service.instance.id`, a random UUID by default, so the metrics of replicas do
   not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.

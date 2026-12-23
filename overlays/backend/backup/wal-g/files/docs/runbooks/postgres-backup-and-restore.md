@@ -147,13 +147,18 @@ default is `postgres:17-bookworm`. Two rules limit the choice:
 
 1. **It must be a glibc-based PostgreSQL 17 image**: Debian bookworm or trixie, Ubuntu, or
    a hardened image of your own built on them. WAL-G ships glibc binaries only, so on
-   Alpine (musl) the build stops at `wal-g --version` and says so. A backup variant for
-   Alpine, `backup:pgbackrest`, is planned:
-   [smokeforge-registry#55](https://github.com/BoatengPeter/smokeforge-registry/issues/55).
+   Alpine (musl) the build stops at `wal-g --version` and says so. For those images choose
+   the other variant, `backup:pgbackrest`.
 2. **A database stays with the C library it was created under.** PostgreSQL sorts text by
    the library's collation. Under another one, existing text indexes are silently wrong:
    queries miss rows, and unique indexes accept duplicates. Never point an image of the
    other family at an existing volume.
+
+| Your PostgreSQL runs on | Variant |
+| --- | --- |
+| Debian or Ubuntu (glibc) | `backup:wal-g`, this one |
+| Alpine (musl) | `backup:pgbackrest` |
+| Nothing yet | `backup:wal-g`, unless you standardise on Alpine images |
 
 To move an existing database between Alpine and glibc, dump and restore it, as
 [below](#move-an-existing-database-here). Rebuilding its indexes with `REINDEX` before

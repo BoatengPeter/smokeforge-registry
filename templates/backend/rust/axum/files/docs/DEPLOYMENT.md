@@ -63,11 +63,13 @@ Limits are counted per process. With more than one instance, select the
 
 ## 5. Backups
 
-If you host PostgreSQL yourself, select the `backup:wal-g` feature before the
-first real user, and follow `docs/runbooks/postgres-backup-and-restore.md`.
+If you host PostgreSQL yourself, select a backup feature before the first real user,
+and follow `docs/runbooks/postgres-backup-and-restore.md`. The image decides which:
+`backup:wal-g` for Debian or Ubuntu (glibc), `backup:pgbackrest` for Alpine (musl). A
+database stays with the C library it was created under; only a dump and restore moves it.
 
-> **Save the backup encryption key (`WALG_LIBSODIUM_KEY`) in two places off the
-> server.** Without it every backup is permanently unreadable.
+> **Save the backup encryption key (`WALG_LIBSODIUM_KEY` or
+> `PGBACKREST_REPO1_CIPHER_PASS`) in two places off the server.** Without it every backup is permanently unreadable.
 
 Its alerts tell you when archiving stops: connect them as the runbook describes.
 Then restore one backup to prove it works. A managed database needs its automatic

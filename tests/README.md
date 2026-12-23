@@ -247,9 +247,9 @@ own.
 `verify-alert-rules.sh` checks the **monitoring files** without generating a
 project or needing `SMOKEFORGE_BIN`: `promtool` accepts every rule file, the unit
 tests in `observability/*.test.yaml` pass (burn rates that must and must not fire,
-saturation, backups), the Go, Rust, and Next.js overlays hold identical copies,
-`grafana/otel-lgtm` is pinned to one version everywhere, and the image's own
-configuration is still what `prometheus.yaml` and `otelcol.yaml` restate. It uses
+saturation, backups), the Go, Rust, and Next.js overlays hold identical copies, as do
+the two backup variants, `grafana/otel-lgtm` is pinned to one version everywhere, and
+the image's own configuration is still what `prometheus.yaml` and `otelcol.yaml` restate. It uses
 the `promtool` in the `grafana/otel-lgtm` image. Where that image does not fit on the
 disk, `PROMTOOL=/path/to/promtool` runs a local one, from the Prometheus release the image
 bundles, without docker; the comparison with the image's configuration is then skipped. The Go overlay's copies are the
@@ -267,8 +267,8 @@ from it, runs the app as a process, and queries through Grafana
   SLO rules derive error ratios from it;
 - every rule file is loaded and healthy, every dashboard is provisioned, every
   dashboard query is valid, and the panels the stack must fill have data;
-- for Go, with `backup:wal-g`: the exporter is scraped through the drop-in target,
-  and `PostgresWALArchiveFailing` fires for a database that cannot archive.
+- for Go with `backup:wal-g`, and for Rust with `backup:pgbackrest`: the exporter is
+  scraped through the drop-in target, and `PostgresWALArchiveFailing` fires for a database that cannot archive.
 
 `LOCAL_STACK` picks the stacks (default `"go/gin-flat rust/axum next"`),
 `LOCAL_STACK_WORKDIR` keeps the generated projects for a rerun, and
@@ -276,15 +276,22 @@ from it, runs the app as a process, and queries through Grafana
 at. The image needs about 4 GB of free disk. In CI it is the
 `verify-local-stack` job, one runner per stack.
 
-`verify-postgres-backup.sh` archives to MinIO, checks the archiver metrics that the
+`verify-postgres-backup.sh` drills one backup variant, which `BACKUP_VARIANT` picks:
+`wal-g` (default) or `pgbackrest`. First, without docker, it adds the feature to a
+project of every Go and Rust base and removes it again, which must restore every file
+(`BACKUP_STEPS=generate` stops there). Then it archives to MinIO, checks the archiver metrics that the
 backup alerts read, drops a table, and restores to just before the drop by
 executing the `drill` blocks of the generated runbook. It also checks that:
 
-- `POSTGRES_IMAGE` in `.env` reaches the build, and an Alpine base stops it with a
-  message that names the glibc requirement;
+- `POSTGRES_IMAGE` in `.env` reaches the build, and a base of the wrong C library
+  (Alpine for wal-g, Debian for pgbackrest) stops it with a message that names the
+  requirement;
 - the exporter gets no superuser credentials, its role has `pg_monitor` and nothing
   else, and rotating its password as the runbook says works;
-- `pg_up` is 1 after the restore, and 0 while the database is stopped.
+- `pg_up` is 1 after the restore, and 0 while the database is stopped;
+- for `pgbackrest`: the repository is encrypted, the first backup is full and the next
+  differential, archiving creates the repository without a failed attempt, and changing the
+  key as the runbook says starts a new one on the running database.
 
 The generated project's files are mounted into containers. Docker Desktop mounts only the
 folders it shares, which may not include `/tmp`: set `TMPDIR` to a folder in your home

@@ -141,9 +141,14 @@ if ! grep -Eq "^#[0-9]+ [0-9.]+ .*$wrong_base.*$requirement" "$TMP/wrong.log"; t
 fi
 
 sql() { docker compose exec -T db psql -U postgres -d app -v ON_ERROR_STOP=1 -Atc "$1"; }
+# runbook NAME prints the commands of the runbook's blocks marked drill:NAME.
 runbook() {
-  awk -v mark="<!-- drill:$1 -->" '$0 == mark {want = 1; next} want && /^```bash$/ {on = 1; want = 0; next} on && /^```$/ {on = 0} on' \
-    ../../docs/runbooks/postgres-backup-and-restore.md
+  local file=../../docs/runbooks/postgres-backup-and-restore.md
+  if ! grep -qxF "<!-- drill:$1 -->" "$file"; then
+    echo "echo 'the runbook has no block drill:$1' >&2; exit 1"
+    return
+  fi
+  awk -v mark="<!-- drill:$1 -->" '$0 == mark {want = 1; next} want && /^```bash$/ {on = 1; want = 0; next} on && /^```$/ {on = 0} on' "$file"
 }
 
 docker compose up -d --build --wait db

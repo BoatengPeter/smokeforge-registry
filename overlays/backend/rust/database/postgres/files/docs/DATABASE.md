@@ -42,7 +42,9 @@ lower-numbered migration; it is applied too.
 ## Backups
 
 The database in `compose.db.yaml` is for development and has no backups. To host
-PostgreSQL yourself, add them with `smokeforge add backup:wal-g`.
+PostgreSQL yourself, add them with `smokeforge add backup:wal-g`, or, when it runs on an
+Alpine image, `smokeforge add backup:pgbackrest`. Choose before the first real data: a
+database stays with the C library (glibc or musl) it was created under.
 
 ## Telemetry
 
