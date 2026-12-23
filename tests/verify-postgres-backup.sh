@@ -230,6 +230,8 @@ bash -euo pipefail -c "$(runbook restore)"
 
 # The restored role logs in again, and PostgresDown has a signal when it cannot.
 wait_for_pg_up 1 "after the restore"
+# Stopping the database would abort the backup that follows a restore.
+wait_for_backup "after the restore"
 docker compose stop db
 wait_for_pg_up 0 "while the database is stopped"
 docker compose up -d --wait db
@@ -246,7 +248,6 @@ if [[ "$VARIANT" == pgbackrest ]]; then
   backups() { info | grep -c "^ *$1 backup: " || true; }
   info | grep -q 'cipher: aes-256-cbc'
   # The first backup is full, and the one after the restore only what changed.
-  wait_for_backup "after the restore"
   if [[ "$(backups full) $(backups diff)" != "1 1" ]]; then
     info >&2
     echo "want one full backup and one differential" >&2
