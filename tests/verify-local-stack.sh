@@ -80,20 +80,25 @@ for name in sys.argv[1:]:
     assert endpoint == "http://otel-lgtm:4318", (name, endpoint)' "$@"
 }
 
-# The PostgreSQL of backup:wal-g, from its own compose file. The stand-in image has
-# no wal-g, so a script takes its place: it archives one segment, then fails with
-# exit status 1, as wal-g does when the bucket is unreachable.
+# The PostgreSQL of the project's backup variant, from its own compose file
+# (DATABASE_FILE, which stop_stack still needs when the next stack begins). The
+# stand-in image has neither wal-g nor pgbackrest, so a script takes their place: it
+# archives one segment, then fails with exit status 1, as they do when the bucket is
+# unreachable.
 database() {
-  docker compose -p "$ID-db" --env-file "$TMP/db.env" -f "$TMP/go/deploy/postgres/compose.db.yml" "$@"
+  docker compose -p "$ID-db" --env-file "$TMP/db.env" -f "$DATABASE_FILE" "$@"
 }
-fake_walg() {
-  database exec -T db sh -c "printf '#!/bin/sh\nexit $1\n' >/usr/local/bin/wal-g && chmod +x /usr/local/bin/wal-g"
+fake_archiver() {
+  database exec -T db sh -c "for tool in wal-g pgbackrest; do
+    printf '#!/bin/sh\nexit $1\n' >/usr/local/bin/\$tool && chmod +x /usr/local/bin/\$tool
+  done"
 }
 switch_wal() {
   database exec -T db psql -U postgres -d app -qc 'CREATE TABLE IF NOT EXISTS archived (id int)' \
     -c 'INSERT INTO archived VALUES (1)' -c 'SELECT pg_switch_wal()' >/dev/null
 }
 start_database() {
+  DATABASE_FILE="$TMP/$name/deploy/postgres/compose.db.yml"
   cat >"$TMP/db.env" <<ENV
 POSTGRES_USER=postgres
 POSTGRES_PASSWORD=local-stack
@@ -106,17 +111,19 @@ WALG_S3_PREFIX=s3://unused
 AWS_ACCESS_KEY_ID=unused
 AWS_SECRET_ACCESS_KEY=unused
 WALG_LIBSODIUM_KEY=unused
+PGBACKREST_REPO1_S3_BUCKET=unused
+PGBACKREST_REPO1_CIPHER_PASS=unused
 ENV
   docker network create "$ID-db" >/dev/null
-  docker network connect "$ID-db" "$(compose "$TMP/go" ps -q otel-lgtm)"
+  docker network connect "$ID-db" "$(compose "$TMP/$name" ps -q otel-lgtm)"
   database up -d --quiet-pull --no-build --wait db postgres-exporter
-  fake_walg 0
+  fake_archiver 0
   switch_wal
   for _ in $(seq 60); do
     if [[ "$(database exec -T db psql -U postgres -d app -Atc 'SELECT archived_count > 0 FROM pg_stat_archiver')" == t ]]; then break; fi
     sleep 1
   done
-  fake_walg 1
+  fake_archiver 1
   switch_wal
 }
 
@@ -151,7 +158,7 @@ for STACK in "${STACKS[@]}"; do
       ;;
     rust/axum)
       generate "$TMP/rust" --kind backend --stack "$STACK" --preset api-custom --feature database:postgres \
-        --feature backup:wal-g --feature queue:rabbitmq --feature docker --feature observability \
+        --feature backup:pgbackrest --feature queue:rabbitmq --feature docker --feature observability \
         --var crate_name=local_stack --var http_port=8080
       check_compose "$TMP/rust" api worker scheduler
       generate "$BUILD/rust-app" --kind backend --stack "$STACK" --preset api-custom --feature observability \
@@ -176,7 +183,7 @@ for STACK in "${STACKS[@]}"; do
   esac
   build=$!
   compose "$TMP/$name" up -d --quiet-pull --wait --no-deps otel-lgtm
-  if [[ "$name" == go ]]; then start_database; fi
+  if [[ "$name" != next ]]; then start_database; fi
   wait "$build"
 
   case "$name" in
@@ -184,7 +191,7 @@ for STACK in "${STACKS[@]}"; do
       check go local-go --backup --request GET /api/v1/ping --saturation "Saturation: memory" -- ./serve
       ;;
     rust)
-      check rust local-rust --request GET /api/v1/ping --saturation "Saturation: memory" -- ./serve
+      check rust local-rust --backup --request GET /api/v1/ping --saturation "Saturation: memory" -- ./serve
       ;;
     next)
       check next local-next --probe /api/health --request POST /api/v1/echo --body '{"message":"hello"}' \

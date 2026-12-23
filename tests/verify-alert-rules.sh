@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Checks the monitoring files the observability and backup:wal-g overlays ship:
+# Checks the monitoring files the observability and backup overlays ship:
 # Prometheus accepts the rules, their promtool unit tests pass
 # (observability/*.test.yaml), the copies in the Go, Rust, and Next.js overlays are
-# identical, and the image's own configuration is still what they restate. Needs
+# identical, as are those of the two backup variants, and the image's own
+# configuration is still what they restate. Needs
 # docker, but no smokeforge binary.
 #
 # PROMTOOL=/path/to/promtool runs that binary instead of the one in the image, and
@@ -16,6 +17,11 @@ for overlay in backend/rust next; do
   for file in compose.observability.yaml deploy/observability; do
     diff -ru "$GO/$file" "$ROOT/overlays/$overlay/observability/files/$file"
   done
+done
+# An overlay reads files from its own directory only, so what the backup variants have
+# in common is copied. Edit wal-g's.
+for file in deploy/observability deploy/postgres/postgres-exporter-role.sql; do
+  diff -ru "$ROOT"/overlays/backend/backup/{wal-g,pgbackrest}/files/"$file"
 done
 
 # One image, pinned to one version, everywhere a file or a document names it.
@@ -33,7 +39,7 @@ fi
 check_rules='
   cd "$1/tests/observability"
   promtool check rules --lint=all --lint-fatal \
-    "$1"/overlays/backend/{go/observability,backup/wal-g}/files/deploy/observability/rules/*.yaml
+    "$1"/overlays/backend/{go/observability,backup/wal-g,backup/pgbackrest}/files/deploy/observability/rules/*.yaml
   promtool test rules ./*.test.yaml'
 
 if [[ -n "${PROMTOOL:-}" ]]; then

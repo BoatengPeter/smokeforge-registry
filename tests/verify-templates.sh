@@ -184,12 +184,13 @@ done
 
 echo "== monitoring files"
 for stack in "${stacks[@]}"; do
-  for features in "observability" "backup" "observability docker" "observability backup docker"; do
-    target="$TMP/monitoring-${stack//\//-}-${features// /-}"
+  for features in "observability" "backup:wal-g" "backup:pgbackrest" "observability docker" \
+    "observability backup:wal-g docker" "observability backup:pgbackrest docker"; do
+    target="$TMP/monitoring-${stack//\//-}-${features//[ :]/-}"
     arguments=()
     for feature in $features; do
-      if [[ "$feature" == backup ]]; then
-        arguments+=(--feature database:postgres --feature backup:wal-g)
+      if [[ "$feature" == backup:* ]]; then
+        arguments+=(--feature database:postgres --feature "$feature")
       else
         arguments+=(--feature "$feature")
       fi

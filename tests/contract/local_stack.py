@@ -22,7 +22,7 @@ Options:
                       a request that answers 2xx; its path is its route pattern.
   --body JSON         the body of that request.
   --saturation TITLE  a saturation panel this stack must fill; repeatable.
-  --backup            the project has backup:wal-g, its exporter runs, and its
+  --backup            the project has a backup feature, its exporter runs, and its
                       archive_command fails: the exporter's metrics must arrive
                       and PostgresWALArchiveFailing must fire.
 """
