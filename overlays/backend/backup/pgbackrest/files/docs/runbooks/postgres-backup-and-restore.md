@@ -75,7 +75,7 @@ create it: archiving does, when it finds an empty repository.
 ## First deployment
 
 1. `cp .env.example .env` and fill it in. Create and **save the encryption key**
-   as described above. To build on another image than `postgres:17-alpine`, decide now:
+   as described above. To build on another image than `postgres:17-alpine3.25`, decide now:
    see [The PostgreSQL image](#the-postgresql-image).
 2. Create the application network if it does not exist: `docker network create app`.
 3. `docker compose up -d --build --wait`.
@@ -161,7 +161,7 @@ Run that at a quiet moment.
 ## The PostgreSQL image
 
 `POSTGRES_IMAGE` in `.env` is the image `docker compose up -d --build` adds pgBackRest to.
-The default is `postgres:17-alpine`. Two rules limit the choice:
+The default is `postgres:17-alpine3.25`. Two rules limit the choice:
 
 1. **It must be an Alpine-based PostgreSQL 17 image**: the official one, or a hardened
    image of your own built on Alpine. pgBackRest comes from Alpine's packages, so on
@@ -183,15 +183,31 @@ To move an existing database between Alpine and glibc, dump and restore it, as
 anything uses the database is the only alternative, and it fails where duplicates already
 got in.
 
-Each Alpine release packages one version of pgBackRest, and `PGBACKREST_VERSION` in the
-`Dockerfile` pins it. `postgres:17-alpine` moves to a new Alpine release about twice a
-year. The next build then stops with a message that names both: set the version that the
-new release packages (`apk policy pgbackrest` in that image), and build again. To choose
-the moment yourself, set `POSTGRES_IMAGE` to a tag with the Alpine release, such as
-`postgres:17-alpine3.25`.
-
 Rebuild with `docker compose up -d --build`; a restore needs an image of the same family as
 the backup it reads.
+
+### Moving to a new Alpine release
+
+Each Alpine release packages one version of pgBackRest, so the image and
+`PGBACKREST_VERSION` in the `Dockerfile` move together. `postgres:17-alpine3.25` gets
+PostgreSQL's minor releases, but never another Alpine release. Move before Docker's
+PostgreSQL image stops building the old one, which is about a year after it appeared:
+
+1. See which version the new release packages, here for Alpine 3.26:
+
+```bash
+docker run --rm postgres:17-alpine3.26 sh -c 'apk update -q && apk policy pgbackrest'
+```
+
+2. Set both: `POSTGRES_IMAGE=postgres:17-alpine3.26` in `.env`, and `PGBACKREST_VERSION` in
+   the `Dockerfile`, without the `-r0` at the end. Change the image's default in the
+   `Dockerfile` and `compose.db.yml` too.
+3. Build while the database still runs: `docker compose build`. If the two do not match,
+   the build stops and names both, and nothing has changed.
+4. Restart on the new image: `docker compose up -d --wait`. Then run the
+   [health checks](#health-checks).
+
+The data stays where it is: both releases use musl.
 
 ## Restore to a point in time
 

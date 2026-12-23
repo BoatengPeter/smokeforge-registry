@@ -31,7 +31,7 @@ services:
     build:
       context: .
       args:
-        POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:17-alpine}
+        POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:17-alpine3.25}
     image: ${DB_IMAGE:-postgres-pgbackrest:17}
     restart: unless-stopped
     environment:

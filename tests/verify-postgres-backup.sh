@@ -16,7 +16,7 @@ case "$VARIANT" in
   # The base images: the default, another that works, and one the build must refuse,
   # with the word its message must contain.
   wal-g) base=postgres:17-bookworm other_base=postgres:17-trixie wrong_base=postgres:17-alpine requirement=glibc ;;
-  pgbackrest) base=postgres:17-alpine other_base=postgres:17-alpine3.25 wrong_base=postgres:17-bookworm requirement=Alpine ;;
+  pgbackrest) base=postgres:17-alpine3.25 other_base=postgres:17-alpine3.24 wrong_base=postgres:17-bookworm requirement=Alpine ;;
   *)
     echo "BACKUP_VARIANT: unknown variant $VARIANT" >&2
     exit 1

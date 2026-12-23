@@ -8,12 +8,13 @@
 # other family here; move with a dump and restore
 # (docs/runbooks/postgres-backup-and-restore.md).
 
-ARG POSTGRES_IMAGE=postgres:17-alpine
+ARG POSTGRES_IMAGE=postgres:17-alpine3.25
 
 FROM ${POSTGRES_IMAGE}
 
 # The version Alpine 3.25 packages. Each Alpine release has one, so change this together
-# with the Alpine release of POSTGRES_IMAGE; the build stops when they do not match.
+# with the Alpine release of POSTGRES_IMAGE; the build stops when they do not match. See
+# "Moving to a new Alpine release" in docs/runbooks/postgres-backup-and-restore.md.
 # =~ also accepts Alpine's rebuilds of the same version (-r1, -r2).
 ARG PGBACKREST_VERSION=2.60.1
 
