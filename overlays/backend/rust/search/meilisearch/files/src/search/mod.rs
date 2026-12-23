@@ -35,7 +35,7 @@ pub enum SearchError {
     #[error("invalid search input: {0}")]
     Invalid(String),
     #[error("search unavailable: {0}")]
-    Unavailable(String),
+    Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 pub trait Searcher: Send + Sync {

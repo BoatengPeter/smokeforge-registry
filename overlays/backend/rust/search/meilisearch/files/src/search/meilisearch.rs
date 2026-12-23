@@ -21,7 +21,7 @@ impl Meilisearch {
                 config.search_timeout_seconds,
             ))
             .build()
-            .map_err(|error| SearchError::Unavailable(error.to_string()))?;
+            .map_err(|error| SearchError::Unavailable(error.into()))?;
 
         Ok(Self {
             base_url: config.search_url.trim_end_matches('/').to_owned(),
@@ -56,7 +56,7 @@ impl Meilisearch {
 
         expect_success(status)?;
         let body: SearchResponse = serde_json::from_slice(&body)
-            .map_err(|error| SearchError::Unavailable(error.to_string()))?;
+            .map_err(|error| SearchError::Unavailable(error.into()))?;
 
         Ok(SearchResult {
             query,
@@ -94,7 +94,7 @@ impl Meilisearch {
     ) -> Result<(StatusCode, Bytes), SearchError> {
         let url: Url = format!("{}/indexes/{}/{path}", self.base_url, self.index)
             .parse()
-            .map_err(|error| SearchError::Unavailable(format!("search URL: {error}")))?;
+            .map_err(|error| SearchError::Unavailable(format!("search URL: {error}").into()))?;
         let mut attributes = server_attributes(&url);
         attributes.extend([
             KeyValue::new("db.system.name", "meilisearch"),
@@ -130,7 +130,7 @@ impl Meilisearch {
             Err(error) => call.fail(error_type(error)),
         }
 
-        result.map_err(|error| SearchError::Unavailable(error.to_string()))
+        result.map_err(|error| SearchError::Unavailable(error.into()))
     }
 }
 
@@ -138,7 +138,7 @@ fn expect_success(status: StatusCode) -> Result<(), SearchError> {
     if status.is_success() {
         Ok(())
     } else {
-        Err(SearchError::Unavailable(format!("status {status}")))
+        Err(SearchError::Unavailable(format!("status {status}").into()))
     }
 }
 

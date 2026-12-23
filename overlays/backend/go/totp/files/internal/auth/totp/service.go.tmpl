@@ -51,6 +51,24 @@ func (s *Service) Required(ctx context.Context, userID uuid.UUID) (bool, error) 
 	return state.TotpEnabled, nil
 }
 
+// ConsumeChallenge records a login challenge as used, so that it is good for one
+// code on every replica. The same statement removes a few long-expired records.
+func (s *Service) ConsumeChallenge(ctx context.Context, challenge auth.MFAChallenge) error {
+	recorded, err := s.queries.UseChallenge(ctx, totpdb.UseChallengeParams{
+		ID:        challenge.ID,
+		ExpiresAt: challenge.ExpiresAt,
+	})
+	if err != nil {
+		return fmt.Errorf("record used challenge: %w", err)
+	}
+
+	if recorded == 0 {
+		return auth.ErrInvalidToken
+	}
+
+	return nil
+}
+
 // Verify accepts a current TOTP code or an unused recovery code.
 func (s *Service) Verify(ctx context.Context, userID uuid.UUID, code string) error {
 	state, err := s.queries.GetTOTPState(ctx, userID)

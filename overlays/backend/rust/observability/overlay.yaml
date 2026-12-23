@@ -9,6 +9,7 @@ ops:
       - {path: src/observability/mod.rs, dest: src/observability/mod.rs}
       - {path: src/observability/export.rs, dest: src/observability/export.rs}
       - {path: src/observability/process.rs, dest: src/observability/process.rs}
+      - {path: src/observability/resource.rs, dest: src/observability/resource.rs}
       - {path: src/config/config_observability.rs, dest: src/config/config_observability.rs}
       - {path: compose.observability.yaml, dest: compose.observability.yaml}
       - {path: compose.override.observability.yaml, dest: compose.override.observability.yaml}

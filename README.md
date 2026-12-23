@@ -86,11 +86,14 @@ tests/                                 # contract/build matrix
 - In a workspace, server-side fetches from the web app send `traceparent` to the
   configured API and to no other origin, so one trace spans web and API.
   `tests/verify-propagation.sh` checks it. The browser is not traced.
-- SDK crates, modules, and packages are pinned in the Go, Rust, and Next.js bases, unused until the
-  `observability` overlay's code needs them, so the overlay never edits a
-  dependency manifest and `smokeforge remove observability` works.
+- In Go the `observability` overlay adds the OTLP exporters and the runtime
+  instrumentation to `go.mod`, so `smokeforge remove observability` needs smokeforge
+  0.4.0 or newer there. `otel/sdk` and `otel/sdk/metric` stay in the Go bases, because
+  the bases' own tests record spans and metrics with them. The Rust and Next.js bases pin their SDK crates and packages,
+  unused until the overlay's code needs them, and the overlay edits no manifest.
 - `error-tracking:sentry` for Go, Rust, and Next.js is independent of
-  `observability`: one Sentry event per panic and per unexpected error, nothing
+  `observability`: one Sentry event per panic, per unexpected error, and per
+  failed job attempt or scheduled run (Go and Rust), nothing
   without `SENTRY_DSN`, the log baseline's redaction on every event, and the
   OpenTelemetry trace ID when there is one. The bases hold only the hooks; the
   overlay adds the SDK, so removing it needs a smokeforge newer than v0.3.13.

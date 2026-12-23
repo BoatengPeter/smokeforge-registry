@@ -12,6 +12,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
@@ -236,6 +237,38 @@ impl TotpService {
 impl SecondFactor for TotpService {
     async fn required(&self, user_id: Uuid) -> Result<bool, AppError> {
         self.status(user_id).await
+    }
+
+    /// Records stay for an hour after the challenge expires, in case the clocks of
+    /// the API and the database disagree. A concurrent request that removes the
+    /// same records is not waited for.
+    async fn consume_challenge(
+        &self,
+        id: Uuid,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, AppError> {
+        sqlx::query!(
+            "WITH expired AS (
+                 DELETE FROM totp_used_challenges
+                 WHERE id IN (
+                     SELECT old.id
+                     FROM totp_used_challenges AS old
+                     WHERE old.expires_at < now() - interval '1 hour'
+                     ORDER BY old.expires_at
+                     LIMIT 100
+                     FOR UPDATE SKIP LOCKED
+                 )
+             )
+             INSERT INTO totp_used_challenges (id, expires_at)
+             VALUES ($1, $2)
+             ON CONFLICT (id) DO NOTHING",
+            id,
+            expires_at
+        )
+        .execute(&self.pool)
+        .await
+        .map(|result| result.rows_affected() == 1)
+        .map_err(|_| AppError::internal("could not record the TOTP challenge"))
     }
 
     async fn verify(&self, user_id: Uuid, code: &str) -> Result<(), AppError> {
@@ -552,7 +585,115 @@ pub fn document() -> utoipa::openapi::OpenApi {
 
 #[cfg(test)]
 mod tests {
+    use axum::response::IntoResponse;
+    use sqlx::postgres::PgPoolOptions;
+    use time::Duration;
+
     use super::*;
+    use crate::{auth::LoginOutcome, config::Config};
+
+    /// A migrated database, or `None` without `TEST_DATABASE_URL`.
+    async fn database() -> Option<sqlx::PgPool> {
+        let url = std::env::var("TEST_DATABASE_URL").ok()?;
+        let pool = PgPoolOptions::new()
+            .max_connections(8)
+            .connect(&url)
+            .await
+            .expect("database");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+
+        Some(pool)
+    }
+
+    #[tokio::test]
+    async fn a_challenge_cannot_be_replayed_after_any_checked_code() {
+        let Some(pool) = database().await else {
+            return;
+        };
+        let service = AuthService::new(pool.clone(), &Config::default());
+        let totp = Arc::new(TotpService::new(pool.clone()));
+        service.set_second_factor(totp.clone());
+
+        let email = format!("totp-{}@example.com", Uuid::new_v4());
+        let password = "password-1234".to_owned();
+        let user = service
+            .register(email.clone(), password.clone())
+            .await
+            .expect("register");
+        let secret = totp.setup(user.id, &email).await.expect("setup").secret;
+        let right = || hotp(&secret, unix_time() / PERIOD).expect("code");
+        totp.enable(user.id, &right()).await.expect("enable");
+
+        // "ABCDEF" is neither a TOTP nor a recovery code.
+        for (first, accepted) in [(right(), true), ("ABCDEF".to_owned(), false)] {
+            let login = service.login(email.clone(), password.clone()).await;
+            let Ok(LoginOutcome::Challenge { challenge, .. }) = login else {
+                panic!("want a challenge");
+            };
+
+            let result = service.complete_mfa(challenge.clone(), first).await;
+            assert_eq!(result.is_ok(), accepted);
+
+            let replayed = service
+                .complete_mfa(challenge, right())
+                .await
+                .expect_err("the challenge is used");
+            assert_eq!(
+                replayed.into_response().status(),
+                StatusCode::UNAUTHORIZED,
+                "accepted first: {accepted}"
+            );
+        }
+
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&pool)
+            .await
+            .expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn one_of_many_concurrent_uses_wins_and_old_records_go() {
+        let Some(pool) = database().await else {
+            return;
+        };
+        let totp = TotpService::new(pool.clone());
+        let now = OffsetDateTime::now_utc();
+
+        let id = Uuid::new_v4();
+        let uses = (0..8).map(|_| totp.consume_challenge(id, now + Duration::minutes(5)));
+        let won = futures_util::future::join_all(uses)
+            .await
+            .into_iter()
+            .filter(|used| *used.as_ref().expect("record"))
+            .count();
+        assert_eq!(won, 1);
+
+        let (expired, recent) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, expires_at) in [
+            (expired, now - Duration::hours(2)),
+            (recent, now - Duration::minutes(1)),
+            (Uuid::new_v4(), now),
+        ] {
+            assert!(
+                totp.consume_challenge(id, expires_at)
+                    .await
+                    .expect("record")
+            );
+        }
+        for (id, count) in [(expired, 0), (recent, 1)] {
+            let found: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM totp_used_challenges WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("count");
+            assert_eq!(found, count);
+        }
+    }
 
     #[test]
     fn rfc_totp_vector() {

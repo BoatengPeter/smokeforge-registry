@@ -1,11 +1,17 @@
-use std::error::Error;
+use std::{
+    error::Error,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    thread,
+    time::Duration,
+};
 
 use uuid::Uuid;
 #[rustfmt::skip]
 use {{.crate_name}}::{
-    cache::redis::RedisCache,
+    cache::redis::{RedisCache, SharedLimits},
     config::Config,
-    ratelimit::{Policy, Store},
+    ratelimit::{Policy, Store, StoreError},
 };
 
 #[tokio::test]
@@ -35,6 +41,81 @@ async fn instances_share_one_limit() -> Result<(), Box<dyn Error>> {
     let limited = instances[0].take(&key, &policy).await?;
     assert!(!limited.allowed);
     assert!((98..=100).contains(&limited.retry_after.as_secs()));
+
+    Ok(())
+}
+
+/// Answers every script with a decision that no in-process limit makes, and
+/// everything else with OK.
+fn serve(connection: TcpStream) -> Result<(), Box<dyn Error>> {
+    let mut commands = BufReader::new(connection.try_clone()?);
+    let mut replies = connection;
+    let mut line = String::new();
+
+    // A command is "*<count>" followed by <count> bulk strings.
+    while commands.read_line(&mut line)? > 0 {
+        let count: usize = line.trim()[1..].parse()?;
+        let mut name = None;
+        for _ in 0..count {
+            line.clear();
+            commands.read_line(&mut line)?;
+            let mut bulk = vec![0; line.trim()[1..].parse::<usize>()? + 2];
+            commands.read_exact(&mut bulk)?;
+            name.get_or_insert(bulk);
+        }
+        line.clear();
+
+        let script = name.is_some_and(|name| name.starts_with(b"EVALSHA"));
+        let reply: &[u8] = if script {
+            b"*4\r\n:1\r\n:41\r\n:0\r\n:0\r\n"
+        } else {
+            b"+OK\r\n"
+        };
+        replies.write_all(reply)?;
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn limits_become_shared_when_redis_comes_up_after_the_start() -> Result<(), Box<dyn Error>> {
+    // A port that nothing listens on until later.
+    let address = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let cache = RedisCache::lazy(&Config {
+        redis_url: format!("redis://{address}/0"),
+        ..Config::default()
+    })?;
+    let limits = SharedLimits::start(cache, Duration::from_millis(500)).await;
+    let policy = Policy {
+        name: "test",
+        per_second: 0.01,
+        burst: 2,
+    };
+
+    for allowed in [true, true, false] {
+        let Err(StoreError::Fallback(decision)) = limits.take("client", &policy).await else {
+            return Err("want an in-process decision".into());
+        };
+        assert_eq!(decision.allowed, allowed);
+    }
+
+    let listener = TcpListener::bind(address)?;
+    thread::spawn(move || {
+        for connection in listener.incoming().flatten() {
+            thread::spawn(move || serve(connection).map_err(|error| error.to_string()));
+        }
+    });
+
+    let shared = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(decision) = limits.take("client", &policy).await {
+                return decision;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert_eq!(shared.remaining, 41);
 
     Ok(())
 }

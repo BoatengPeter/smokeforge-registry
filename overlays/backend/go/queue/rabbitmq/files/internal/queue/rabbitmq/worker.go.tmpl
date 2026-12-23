@@ -2,18 +2,26 @@ package rabbitmq
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/queue"
 	"{{.module_path}}/internal/telemetry"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
+
+// errPanicked stands for a panic that was logged and reported where it was
+// recovered.
+var errPanicked = errors.New("the job handler panicked")
 
 // RetryPublisher moves failed jobs to retry queues and the DLQ.
 type RetryPublisher interface {
@@ -236,7 +244,7 @@ func (p *WorkerPool) process(ctx context.Context, delivery amqp.Delivery) string
 		}
 	}
 
-	if err := handler.Handle(ctx, job); err != nil {
+	if err := run(ctx, logger, handler, job); err != nil {
 		logger.Error(
 			"job failed",
 			zap.String("job_id", job.ID.String()),
@@ -261,6 +269,40 @@ func (p *WorkerPool) process(ctx context.Context, delivery amqp.Delivery) string
 	}
 
 	return ""
+}
+
+// run handles one job and reports its failure once. A panic fails the job like an
+// error does, so it is retried and dead-lettered instead of stopping the worker
+// and every job in it.
+func run(ctx context.Context, logger *zap.Logger, handler queue.Handler, job queue.Job) (err error) {
+	ctx = errortracking.NewJobContext(ctx, errortracking.Job{Type: job.Type, Attempt: job.Attempt})
+
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			return
+		}
+
+		// stack already holds the panicking goroutine; zap's own would only show
+		// this function.
+		logger.WithOptions(zap.AddStacktrace(zapcore.FatalLevel)).Error(
+			"panic recovered",
+			zap.Any("panic", recovered),
+			zap.String("job_id", job.ID.String()),
+			zap.ByteString("stack", debug.Stack()),
+		)
+		errortracking.ReportPanic(ctx, recovered)
+
+		err = errPanicked
+	}()
+
+	if err := handler.Handle(ctx, job); err != nil {
+		errortracking.ReportError(ctx, err)
+
+		return err
+	}
+
+	return nil
 }
 
 func (p *WorkerPool) retryOrDeadLetter(

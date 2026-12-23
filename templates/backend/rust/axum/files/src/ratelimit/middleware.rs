@@ -120,7 +120,8 @@ impl Limiter {
 }
 
 /// Middleware that answers 429 when a policy is exhausted and lets requests
-/// through when the store fails.
+/// through when the store fails. A shared store that has not been reachable yet
+/// decides with in-process limits.
 pub async fn limit(
     State(limiter): State<Arc<Limiter>>,
     mut request: Request,
@@ -165,6 +166,11 @@ pub async fn limit(
             .await
         {
             Ok(decision) => decision,
+            // The store says once in the log that it is not reachable.
+            Err(StoreError::Fallback(decision)) => {
+                limiter.metrics.count_rate_limit_store_error(policy.name);
+                decision
+            }
             Err(error) => {
                 limiter.metrics.count_rate_limit_store_error(policy.name);
                 // The failures that opened the breaker are already logged.

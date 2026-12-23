@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/jobs/heartbeat"
 	"{{.module_path}}/internal/queue"
 	"{{.module_path}}/internal/telemetry"
@@ -72,7 +73,8 @@ func (s *Scheduler) Run(ctx context.Context) error {
 }
 
 // traced runs one scheduled job in a span of its own: each run is the root of a
-// trace. A run that starts finishes even when the scheduler is stopping.
+// trace. A run that starts finishes even when the scheduler is stopping. A failed
+// run is reported once.
 func (s *Scheduler) traced(ctx context.Context, jobType, schedule string, run func(context.Context) error) {
 	if ctx.Err() != nil {
 		return
@@ -89,8 +91,20 @@ func (s *Scheduler) traced(ctx context.Context, jobType, schedule string, run fu
 	)
 	defer span.End()
 
+	ctx = errortracking.NewJobContext(ctx, errortracking.Job{Type: jobType})
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			telemetry.Fail(span, "_OTHER")
+			errortracking.ReportPanic(ctx, recovered)
+			// cron.Recover logs it with its stack and keeps the scheduler running.
+			panic(recovered)
+		}
+	}()
+
 	if err := run(ctx); err != nil {
 		telemetry.Fail(span, telemetry.ErrorType(err))
+		errortracking.ReportError(ctx, err)
 		s.logger.Error("scheduled run failed", zap.String("job_type", jobType), zap.Error(err))
 	}
 }

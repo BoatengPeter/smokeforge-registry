@@ -16,6 +16,8 @@ backend (four architectures) with their project-scoped skills.
 - Frontend and Go skills belong inside their template's `.agents/skills` and
   `.claude/skills`, not at the repository root.
 - Generated apps must get `AGENTS.md`, `CLAUDE.md`, and `skills-lock.json`.
+- CI on the pull request is the gate. Do not build generated projects locally; run
+  only `bash -n` and `tests/check-workflows.sh .` before you push.
 - Never commit secrets.
 
 ## References

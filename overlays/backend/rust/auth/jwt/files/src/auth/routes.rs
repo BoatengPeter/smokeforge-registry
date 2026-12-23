@@ -133,7 +133,8 @@ pub struct CompleteMfaRequest {
     request_body = CompleteMfaRequest,
     responses(
         (status = 200, body = TokenResponse),
-        (status = 401, body = crate::response::ProblemDetails)
+        (status = 401, body = crate::response::ProblemDetails),
+        (status = 422, body = crate::response::ProblemDetails)
     )
 )]
 async fn login_totp(

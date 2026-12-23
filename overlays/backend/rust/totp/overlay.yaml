@@ -5,6 +5,7 @@ ops:
   - addFiles:
       - {path: src/auth/totp.rs, dest: src/auth/totp.rs}
       - {path: migrations/0003_totp.sql, dest: migrations/0003_totp.sql}
+      - {path: migrations/0006_totp_used_challenges.sql, dest: migrations/0006_totp_used_challenges.sql}
       - {path: docs/TOTP.md, dest: docs/TOTP.md}
   - addDependency: {file: Cargo.toml, module: sha1, version: "0.11.0"}
   - insertAfter:

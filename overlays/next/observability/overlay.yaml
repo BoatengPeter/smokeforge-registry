@@ -8,6 +8,8 @@ ops:
   - addFiles:
       - {path: src/server/observability/start.ts, dest: src/server/observability/start.ts}
       - {path: src/server/observability/start.test.ts, dest: src/server/observability/start.test.ts}
+      - {path: src/server/observability/resource-attributes.ts, dest: src/server/observability/resource-attributes.ts}
+      - {path: src/server/observability/resource-attributes.test.ts, dest: src/server/observability/resource-attributes.test.ts}
       - {path: src/server/observability/settings.ts, dest: src/server/observability/settings.ts}
       - {path: src/server/observability/settings.test.ts, dest: src/server/observability/settings.test.ts}
       - {path: src/server/observability/next-spans.ts, dest: src/server/observability/next-spans.ts}

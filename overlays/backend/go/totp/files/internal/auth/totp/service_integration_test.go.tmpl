@@ -1,0 +1,101 @@
+//go:build integration
+
+package totp
+
+import (
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"{{.module_path}}/internal/auth"
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/database/migrator"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// testPool migrates the test database and connects to it.
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	if err := migrator.Up(t.Context(), config.Config{
+		DatabaseURL: url, DatabaseConnectTimeout: 5 * time.Second, DatabaseMaxConnLifetime: time.Minute,
+	}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	pool, err := pgxpool.New(t.Context(), url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+func TestConsumeChallenge(t *testing.T) {
+	t.Parallel()
+
+	pool := testPool(t)
+	checkOneConcurrentUse(t, pool)
+	checkExpiredRecordsAreRemoved(t, pool)
+}
+
+func checkOneConcurrentUse(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+
+	service := NewService(pool)
+	challenge := auth.MFAChallenge{ID: uuid.New(), UserID: uuid.New(), ExpiresAt: time.Now().Add(time.Minute)}
+	results := make(chan error, 8)
+
+	for range cap(results) {
+		go func() { results <- service.ConsumeChallenge(t.Context(), challenge) }()
+	}
+
+	accepted := 0
+
+	for range cap(results) {
+		switch err := <-results; {
+		case err == nil:
+			accepted++
+		case !errors.Is(err, auth.ErrInvalidToken):
+			t.Errorf("error = %v, want %v", err, auth.ErrInvalidToken)
+		}
+	}
+
+	if accepted != 1 {
+		t.Errorf("accepted %d times, want once", accepted)
+	}
+}
+
+func checkExpiredRecordsAreRemoved(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+
+	service := NewService(pool)
+	expired := auth.MFAChallenge{ID: uuid.New(), ExpiresAt: time.Now().Add(-2 * time.Hour)}
+	recent := auth.MFAChallenge{ID: uuid.New(), ExpiresAt: time.Now().Add(-time.Minute)}
+
+	for _, challenge := range []auth.MFAChallenge{expired, recent, {ID: uuid.New(), ExpiresAt: time.Now()}} {
+		if err := service.ConsumeChallenge(t.Context(), challenge); err != nil {
+			t.Fatalf("consume: %v", err)
+		}
+	}
+
+	for id, want := range map[uuid.UUID]int{expired.ID: 0, recent.ID: 1} {
+		var count int
+		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM totp_used_challenges WHERE id = $1", id).Scan(&count); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+
+		if count != want {
+			t.Errorf("records of %s = %d, want %d", id, count, want)
+		}
+	}
+}

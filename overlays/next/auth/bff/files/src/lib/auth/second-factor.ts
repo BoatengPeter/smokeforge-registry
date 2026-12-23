@@ -49,9 +49,9 @@ export async function challengeCookie(): Promise<string | undefined> {
   return (await cookies()).get(CHALLENGE_COOKIE)?.value;
 }
 
-// Clearing the cookie does not stop someone who copied it, and the API accepts a
-// challenge until it expires. So this process remembers the ones it has used, as
-// hashes. Other instances do not see this list.
+// Clearing the cookie does not stop someone who copied it. The API refuses a
+// challenge that was used before; this process also remembers the ones it has used,
+// as hashes, and answers those without asking the API.
 const used = new Map<string, number>();
 
 function fingerprint(challenge: string): string {

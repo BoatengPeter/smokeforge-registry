@@ -10,9 +10,9 @@ import {
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-proto";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import {
+  defaultResource,
   detectResources,
   type Resource,
-  resourceAttributesEnvDetector,
   resourceFromAttributes,
   serviceInstanceIdDetector,
 } from "@opentelemetry/resources";
@@ -32,6 +32,7 @@ import { flushBeforeExit } from "@/server/flush-before-exit";
 import { observeEventLoop } from "@/server/observability/event-loop";
 import { ProbeFilter, QueryStringRemover } from "@/server/observability/next-spans";
 import { propagateTraceTo } from "@/server/observability/propagation";
+import { parseResourceAttributes } from "@/server/observability/resource-attributes";
 import type { TelemetrySettings } from "@/server/observability/settings";
 
 // Installs the OpenTelemetry SDK behind the API the rest of the app uses, and
@@ -52,7 +53,7 @@ export function startTelemetry(settings: TelemetrySettings, logger: Logger): () 
     logger.warn({ error: message(error) }, "telemetry export failed");
   });
 
-  const resource = buildResource(settings);
+  const resource = buildResource(settings, logger);
   const tracerProvider = new TracerProvider({
     resource,
     sampler: new ProbeFilter(buildSampler(settings), PROBE_ROUTES),
@@ -106,19 +107,23 @@ function message(error: unknown): string {
 
 // Describes this process on every span and metric. Later sources win: the
 // random service.instance.id keeps the metrics of replicas from colliding, and
-// OTEL_RESOURCE_ATTRIBUTES can replace it.
-export function buildResource({
-  serviceName,
-  version,
-  environment,
-}: Pick<TelemetrySettings, "serviceName" | "version" | "environment">): Resource {
-  return detectResources({ detectors: [serviceInstanceIdDetector, resourceAttributesEnvDetector] }).merge(
-    resourceFromAttributes({
-      "service.name": serviceName,
-      "service.version": version,
-      "deployment.environment.name": environment,
-    }),
-  );
+// OTEL_RESOURCE_ATTRIBUTES can replace it, but nothing else set here.
+export function buildResource(
+  { serviceName, version, environment }: Pick<TelemetrySettings, "serviceName" | "version" | "environment">,
+  logger: Logger,
+): Resource {
+  const fromEnvironment = parseResourceAttributes(process.env.OTEL_RESOURCE_ATTRIBUTES ?? "", logger);
+
+  return detectResources({ detectors: [serviceInstanceIdDetector] })
+    .merge(resourceFromAttributes(fromEnvironment))
+    .merge(defaultResource())
+    .merge(
+      resourceFromAttributes({
+        "service.name": serviceName,
+        "service.version": version,
+        "deployment.environment.name": environment,
+      }),
+    );
 }
 
 export function buildSampler({ sampler, samplerArg }: Pick<TelemetrySettings, "sampler" | "samplerArg">): Sampler {

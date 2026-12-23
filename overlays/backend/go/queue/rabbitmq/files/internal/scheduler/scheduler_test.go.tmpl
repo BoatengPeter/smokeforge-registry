@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/queue"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -72,6 +73,38 @@ func TestEachRunIsARootSpan(t *testing.T) {
 				t.Errorf("status = %+v", status)
 			}
 		})
+	}
+}
+
+func TestPanickedRunFailsItsSpan(t *testing.T) {
+	t.Parallel()
+
+	recorder := tracetest.NewSpanRecorder()
+	scheduler := New(config.Config{}, zap.NewNop(), stubPublisher{}, AlwaysLeader{})
+	scheduler.tracer = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+
+	var job errortracking.Job
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != "no order" {
+				t.Errorf("recovered = %v, want the panic passed on to cron", recovered)
+			}
+		}()
+
+		scheduler.traced(t.Context(), "report.build", "@every 1m", func(ctx context.Context) error {
+			job, _ = errortracking.JobFromContext(ctx)
+
+			panic("no order")
+		})
+	}()
+
+	if job.Type != "report.build" {
+		t.Errorf("job = %+v, want the run's type", job)
+	}
+
+	if spans := recorder.Ended(); len(spans) != 1 || spans[0].Status().Code != codes.Error {
+		t.Errorf("spans = %v, want one that failed", spans)
 	}
 }
 

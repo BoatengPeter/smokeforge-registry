@@ -62,10 +62,10 @@ browsers accept on `http://localhost`; Safari does not, so use HTTPS there.
 | `429 rate_limited` | The API refused to check the code yet; see `Retry-After` | kept |
 | `502 auth_unavailable` | The API did not answer as expected | cleared |
 
-Each challenge is good for one checked code. The web server also remembers used
-challenges, so a copied cookie cannot be replayed through it. That memory belongs
-to one process: with several web servers, or by calling the API directly, a stolen
-challenge still works until it expires (5 minutes), and only with a valid code.
+Each challenge is good for one checked code. The API records used challenges, so a
+copied one cannot be replayed, neither through another web server nor by calling the
+API directly. The web server also remembers the ones it has used and answers those
+itself.
 
 ## Visitor addresses and rate limits
 

@@ -35,3 +35,23 @@ WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL;
 UPDATE totp_recovery_codes
 SET used_at = now()
 WHERE id = $1 AND used_at IS NULL;
+
+-- UseChallenge records nothing for a challenge that is already recorded.
+-- Records stay for an hour after the challenge expires, in case the clocks of the
+-- API and the database disagree. A concurrent request that removes the same
+-- records is not waited for.
+-- name: UseChallenge :execrows
+WITH expired AS (
+    DELETE FROM totp_used_challenges
+    WHERE id IN (
+        SELECT old.id
+        FROM totp_used_challenges AS old
+        WHERE old.expires_at < now() - interval '1 hour'
+        ORDER BY old.expires_at
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED
+    )
+)
+INSERT INTO totp_used_challenges (id, expires_at)
+VALUES ($1, $2)
+ON CONFLICT (id) DO NOTHING;

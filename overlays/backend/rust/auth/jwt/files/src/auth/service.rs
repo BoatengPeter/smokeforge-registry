@@ -6,7 +6,10 @@ use uuid::Uuid;
 
 use super::{
     password, repository,
-    token::{access_token, hash_refresh, mfa_token, refresh_token, verify_access, verify_mfa},
+    token::{
+        access_token, hash_refresh, invalid_challenge, mfa_token, refresh_token, verify_access,
+        verify_mfa,
+    },
     user::{User, UserResponse},
 };
 use crate::{config::Config, db::Pool, error::AppError, telemetry};
@@ -16,6 +19,14 @@ use crate::{config::Config, db::Pool, error::AppError, telemetry};
 pub trait SecondFactor: Send + Sync {
     /// Reports whether the user must complete a second factor.
     async fn required(&self, user_id: Uuid) -> Result<bool, AppError>;
+
+    /// Records that a login challenge is used. Returns false when it was used
+    /// before. Of two calls for one challenge, only one returns true.
+    async fn consume_challenge(
+        &self,
+        id: Uuid,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, AppError>;
 
     /// Verifies a TOTP or recovery code for the user.
     async fn verify(&self, user_id: Uuid, code: &str) -> Result<(), AppError>;
@@ -174,17 +185,30 @@ impl AuthService {
         self.issue_tokens(&user).await.map(LoginOutcome::Tokens)
     }
 
-    /// Completes a second-factor challenge.
+    /// Completes a second-factor challenge. A challenge is good for one code,
+    /// right or wrong, so a stolen one cannot be used to guess. A code that cannot
+    /// be valid is refused before that and leaves the challenge usable.
     pub async fn complete_mfa(
         &self,
         challenge: String,
         code: String,
     ) -> Result<TokenResponse, AppError> {
-        let user_id = verify_mfa(&challenge, &self.jwt_secret, &self.issuer, &self.audience)?;
+        validate_code(&code)?;
+
+        let claims = verify_mfa(&challenge, &self.jwt_secret, &self.issuer, &self.audience)?;
+        let user_id = claims.sub;
+        let expires_at = i64::try_from(claims.exp)
+            .ok()
+            .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
+            .ok_or_else(invalid_challenge)?;
 
         let factor = self
             .second_factor()
             .ok_or_else(|| AppError::unauthorized("Second factor is not configured."))?;
+
+        if !factor.consume_challenge(claims.jti, expires_at).await? {
+            return Err(invalid_challenge());
+        }
 
         factor.verify(user_id, &code).await?;
 
@@ -593,6 +617,20 @@ fn normalize_email(value: &str) -> Result<String, AppError> {
     Ok(email)
 }
 
+/// Accepts everything that can be a TOTP or a recovery code.
+fn validate_code(code: &str) -> Result<(), AppError> {
+    if !(6..=20).contains(&code.chars().count()) {
+        return Err(AppError::new(
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "Validation failed",
+            "Code must contain 6 to 20 characters.",
+        ));
+    }
+
+    Ok(())
+}
+
 fn validate_password(password: &str) -> Result<(), AppError> {
     if password.len() < 12 || password.len() > 256 {
         return Err(AppError::new(
@@ -612,4 +650,130 @@ struct GoogleProfile {
     email: String,
     #[serde(default)]
     email_verified: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashSet, sync::Mutex};
+
+    use axum::{http::StatusCode, response::IntoResponse};
+    use sqlx::postgres::PgPoolOptions;
+
+    use super::*;
+
+    /// Knows no right code and counts the ones it checks.
+    #[derive(Default)]
+    struct FakeFactor {
+        used: Mutex<HashSet<Uuid>>,
+        checked: Mutex<Vec<String>>,
+        store_down: bool,
+    }
+
+    #[async_trait]
+    impl SecondFactor for FakeFactor {
+        async fn required(&self, _: Uuid) -> Result<bool, AppError> {
+            Ok(true)
+        }
+
+        async fn consume_challenge(&self, id: Uuid, _: OffsetDateTime) -> Result<bool, AppError> {
+            if self.store_down {
+                return Err(AppError::internal("could not record the challenge"));
+            }
+
+            Ok(self.used.lock().expect("used lock").insert(id))
+        }
+
+        async fn verify(&self, _: Uuid, code: &str) -> Result<(), AppError> {
+            self.checked
+                .lock()
+                .expect("checked lock")
+                .push(code.to_owned());
+
+            Err(AppError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_code",
+                "Invalid code",
+                "The verification code is invalid.",
+            ))
+        }
+    }
+
+    /// The service, its factor, and a fresh challenge. No test gets as far as the
+    /// database.
+    fn challenged(factor: FakeFactor) -> (AuthService, Arc<FakeFactor>, String) {
+        let config = Config {
+            jwt_secret: "0123456789abcdef0123456789abcdef".to_owned(),
+            ..Config::default()
+        };
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/none")
+            .expect("URL");
+        let service = AuthService::new(pool, &config);
+        let factor = Arc::new(factor);
+        service.set_second_factor(factor.clone());
+        let challenge = mfa_token(
+            Uuid::new_v4(),
+            &config.jwt_secret,
+            &config.jwt_issuer,
+            &config.jwt_audience,
+            MFA_CHALLENGE_TTL_SECONDS,
+        )
+        .expect("challenge");
+
+        (service, factor, challenge)
+    }
+
+    async fn attempt(service: &AuthService, challenge: &str, code: &str) -> StatusCode {
+        service
+            .complete_mfa(challenge.to_owned(), code.to_owned())
+            .await
+            .expect_err("no code is right")
+            .into_response()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn a_challenge_is_good_for_one_wrong_code() {
+        let (service, factor, challenge) = challenged(FakeFactor::default());
+
+        assert_eq!(
+            attempt(&service, &challenge, "111111").await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            attempt(&service, &challenge, "222222").await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(*factor.checked.lock().expect("checked lock"), ["111111"]);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_code_keeps_the_challenge() {
+        let (service, factor, challenge) = challenged(FakeFactor::default());
+
+        for code in ["", "12345", "123456789012345678901"] {
+            assert_eq!(
+                attempt(&service, &challenge, code).await,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        assert!(factor.used.lock().expect("used lock").is_empty());
+
+        attempt(&service, &challenge, "111111").await;
+        assert_eq!(*factor.checked.lock().expect("checked lock"), ["111111"]);
+    }
+
+    #[tokio::test]
+    async fn no_code_is_checked_when_the_challenge_cannot_be_recorded() {
+        let (service, factor, challenge) = challenged(FakeFactor {
+            store_down: true,
+            ..FakeFactor::default()
+        });
+
+        assert_eq!(
+            attempt(&service, &challenge, "111111").await,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(factor.checked.lock().expect("checked lock").is_empty());
+    }
 }

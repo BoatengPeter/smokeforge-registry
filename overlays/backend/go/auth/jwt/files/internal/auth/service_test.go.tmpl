@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -39,5 +40,114 @@ func TestLoginUnknownEmailIsInvalidCredentials(t *testing.T) {
 	_, err = service.Login(context.Background(), "missing@example.com", "correct horse battery")
 	if !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("error = %v, want invalid credentials", err)
+	}
+}
+
+type accountStore struct {
+	Store
+}
+
+func (accountStore) GetUserByID(_ context.Context, id uuid.UUID) (UserRecord, error) {
+	return UserRecord{ID: id}, nil
+}
+
+func (accountStore) CreateToken(context.Context, CreateTokenParams) error { return nil }
+
+// fakeSecondFactor accepts one code and remembers used challenges.
+type fakeSecondFactor struct {
+	code       string
+	used       map[uuid.UUID]bool
+	checked    int
+	consumeErr error
+}
+
+func (*fakeSecondFactor) Required(context.Context, uuid.UUID) (bool, error) { return true, nil }
+
+func (f *fakeSecondFactor) ConsumeChallenge(_ context.Context, challenge MFAChallenge) error {
+	if f.consumeErr != nil {
+		return f.consumeErr
+	}
+
+	if f.used[challenge.ID] {
+		return ErrInvalidToken
+	}
+
+	f.used[challenge.ID] = true
+
+	return nil
+}
+
+func (f *fakeSecondFactor) Verify(_ context.Context, _ uuid.UUID, code string) error {
+	f.checked++
+
+	if code != f.code {
+		return ErrInvalidCode
+	}
+
+	return nil
+}
+
+func mfaService(t *testing.T, factor SecondFactor) (*Service, string) {
+	t.Helper()
+
+	service, err := NewService(accountStore{}, serviceTestConfig(), zap.NewNop(), nil)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+
+	service.SetSecondFactor(factor)
+
+	challenge, _, err := service.tokens.IssueMFA(uuid.New())
+	if err != nil {
+		t.Fatalf("issue challenge: %v", err)
+	}
+
+	return service, challenge
+}
+
+func TestCompleteMFAChecksOneCodePerChallenge(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		code string
+		want error
+	}{
+		"after success":      {code: "123456"},
+		"after a wrong code": {code: "000000", want: ErrInvalidCode},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			factor := &fakeSecondFactor{code: "123456", used: map[uuid.UUID]bool{}}
+			service, challenge := mfaService(t, factor)
+
+			if _, err := service.CompleteMFA(t.Context(), challenge, test.code); !errors.Is(err, test.want) {
+				t.Fatalf("first attempt: error = %v, want %v", err, test.want)
+			}
+
+			if _, err := service.CompleteMFA(t.Context(), challenge, "123456"); !errors.Is(err, ErrInvalidToken) {
+				t.Errorf("replay: error = %v, want %v", err, ErrInvalidToken)
+			}
+
+			if factor.checked != 1 {
+				t.Errorf("codes checked = %d, want 1", factor.checked)
+			}
+		})
+	}
+}
+
+func TestCompleteMFAChecksNoCodeWhenTheChallengeCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	unavailable := errors.New("database unavailable")
+	factor := &fakeSecondFactor{code: "123456", consumeErr: unavailable}
+	service, challenge := mfaService(t, factor)
+
+	if _, err := service.CompleteMFA(t.Context(), challenge, "123456"); !errors.Is(err, unavailable) {
+		t.Errorf("error = %v, want %v", err, unavailable)
+	}
+
+	if factor.checked != 0 {
+		t.Errorf("codes checked = %d, want 0", factor.checked)
 	}
 }

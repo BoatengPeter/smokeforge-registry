@@ -1,0 +1,21 @@
+package errortracking
+
+import (
+	"{{.module_path}}/internal/config"
+	"go.uber.org/zap"
+)
+
+// install is set by the error-tracking feature.
+var install func(cfg config.Config, logger *zap.Logger) (stop func(), err error)
+
+// Start turns error tracking on for this process when the error-tracking feature
+// is present, and does nothing otherwise. Every command calls it once. The
+// returned stop sends what is pending; call it after everything that can fail has
+// stopped.
+func Start(cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+	if install == nil {
+		return func() {}, nil
+	}
+
+	return install(cfg, logger)
+}

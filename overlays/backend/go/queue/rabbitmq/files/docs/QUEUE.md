@@ -24,6 +24,10 @@ publish waits for a publisher confirmation.
 - Workers use manual acknowledgments.
 - A successful handler → ack.
 - A failed handler → publish to the retry queue, then ack the original.
+- A handler that panics fails its job in the same way. The worker logs
+  `panic recovered` with the stack and goes on.
+- With the `error-tracking` feature each failed attempt and each failed scheduled
+  run is one event.
 - Retry delays are 1s, 5s, and 30s with ±20% jitter.
 - After `RABBITMQ_MAX_RETRIES`, the job goes to the DLQ.
 - Malformed jobs or unknown job types go to the DLQ.

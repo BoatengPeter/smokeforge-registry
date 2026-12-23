@@ -100,7 +100,22 @@ wait "$next_build"
 RUST_BIN="${CARGO_TARGET_DIR:-$TMP/rust/target}/debug"
 
 export APP_ENV=development JSON_UNKNOWN_FIELDS=reject MAX_BODY_BYTES=1024 JWT_SECRET=contract-contract-contract-contract
-export REQUEST_TIMEOUT=2s REQUEST_TIMEOUT_SECONDS=2
+
+# serve NAME PORT API [SETTING...] starts an API and waits until it is ready.
+serve() {
+  local name="$1" port="$2" api="$3"
+  shift 3
+  (cd "$TMP/$name" && exec env DATABASE_URL="$SERVER/${ID}_$name?sslmode=disable" HTTP_PORT="$port" "$@" "$api") \
+    >>"$TMP/$name.log" 2>&1 &
+  pids+=("$!")
+
+  for _ in $(seq 50); do
+    if curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null 2>&1; then return; fi
+    sleep 0.2
+  done
+  echo "$name did not become ready" >&2
+  return 1
+}
 
 run() {
   local name="$1" port="$2" migrate="$3" api="$4"
@@ -108,14 +123,18 @@ run() {
   local -a lock=("$PSQL" "$url" -qc "'BEGIN; LOCK library_items; SELECT pg_sleep(3)'")
 
   (cd "$TMP/$name" && DATABASE_URL="$url" $migrate) >>"$TMP/$name.log" 2>&1
-  (cd "$TMP/$name" && DATABASE_URL="$url" HTTP_PORT="$port" exec "$api") >>"$TMP/$name.log" 2>&1 &
-  pids+=("$!")
+  # Hashing a password can take longer than two seconds on a busy machine, so the
+  # account is made before the timeout is lowered. The lowered one must stay below
+  # the three seconds of the lock.
+  serve "$name" "$port" "$api"
+  python3 "$ROOT/tests/contract/run.py" sign-up "http://127.0.0.1:$port" "$TMP/$name.account"
+  kill "${pids[-1]}"
+  wait "${pids[-1]}" || true
+  unset 'pids[-1]'
 
-  for _ in $(seq 50); do
-    if curl -fsS "http://127.0.0.1:$port/readyz" >/dev/null 2>&1; then break; fi
-    sleep 0.2
-  done
-  python3 "$ROOT/tests/contract/run.py" "http://127.0.0.1:$port" "${lock[*]}" >"$TMP/$name.json"
+  serve "$name" "$port" "$api" REQUEST_TIMEOUT=2s REQUEST_TIMEOUT_SECONDS=2
+  python3 "$ROOT/tests/contract/run.py" scenarios "http://127.0.0.1:$port" "$TMP/$name.account" "${lock[*]}" \
+    >"$TMP/$name.json"
 }
 
 run go "${GO_PORT:-18081}" "./migrate up" ./api
@@ -160,10 +179,3 @@ mapfile -t rust_db < <(database rust)
 diff -u "$TMP/go.logs.json" "$TMP/rust.logs.json"
 diff -u "$TMP/go.logs.json" "$TMP/next.logs.json"
 echo "Go, Rust, and Next.js share the log baseline."
-
-# Observability of the three stacks, and one trace across web and API in a
-# workspace, with a fake OTLP/HTTP receiver. Neither needs a database.
-"$ROOT/tests/verify-telemetry.sh"
-# Error tracking with a fake Sentry ingest endpoint.
-"$ROOT/tests/verify-error-tracking.sh"
-"$ROOT/tests/verify-propagation.sh"

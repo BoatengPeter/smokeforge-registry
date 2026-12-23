@@ -7,6 +7,7 @@ package totpdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -123,4 +124,38 @@ type SetTOTPSecretParams struct {
 func (q *Queries) SetTOTPSecret(ctx context.Context, arg SetTOTPSecretParams) error {
 	_, err := q.db.Exec(ctx, setTOTPSecret, arg.ID, arg.TotpSecret)
 	return err
+}
+
+const useChallenge = `-- name: UseChallenge :execrows
+WITH expired AS (
+    DELETE FROM totp_used_challenges
+    WHERE id IN (
+        SELECT old.id
+        FROM totp_used_challenges AS old
+        WHERE old.expires_at < now() - interval '1 hour'
+        ORDER BY old.expires_at
+        LIMIT 100
+        FOR UPDATE SKIP LOCKED
+    )
+)
+INSERT INTO totp_used_challenges (id, expires_at)
+VALUES ($1, $2)
+ON CONFLICT (id) DO NOTHING
+`
+
+type UseChallengeParams struct {
+	ID        uuid.UUID `json:"id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// UseChallenge records nothing for a challenge that is already recorded.
+// Records stay for an hour after the challenge expires, in case the clocks of the
+// API and the database disagree. A concurrent request that removes the same
+// records is not waited for.
+func (q *Queries) UseChallenge(ctx context.Context, arg UseChallengeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useChallenge, arg.ID, arg.ExpiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

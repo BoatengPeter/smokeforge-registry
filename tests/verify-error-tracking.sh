@@ -5,7 +5,10 @@
 #      the project to be exactly what it was;
 #   2. runs contract/error_tracking.py against an app with the feature alone;
 #   3. runs it against an app that also has observability, whose events must
-#      carry the request's trace ID.
+#      carry the request's trace ID;
+#   4. for Go and Rust, runs it against a worker whose jobs fail and a scheduler
+#      whose queue goes away. This step (jobs) needs docker, for a throwaway
+#      RabbitMQ on a random port of 127.0.0.1.
 # The summaries of the stacks that run must be identical. Hermetic at run time:
 # no Sentry account, no database, no network beyond 127.0.0.1. Needs python3,
 # SMOKEFORGE_BIN, and go, cargo, or node with pnpm for the stacks that run.
@@ -15,13 +18,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_BIN="${SMOKEFORGE_BIN:?SMOKEFORGE_BIN must point to an executable smokeforge binary}"
 # ERROR_TRACKING_STACK picks the stacks, separated by spaces.
 read -ra STACKS <<<"${ERROR_TRACKING_STACK:-go/gin-flat rust/axum next}"
-# ERROR_TRACKING_STEPS picks the steps: remove, alone, traces.
-read -ra STEPS <<<"${ERROR_TRACKING_STEPS:-remove alone traces}"
+# ERROR_TRACKING_STEPS picks the steps: remove, alone, traces, jobs.
+read -ra STEPS <<<"${ERROR_TRACKING_STEPS:-remove alone traces jobs}"
 PORT="${ERROR_TRACKING_PORT:-18093}"
 # ERROR_TRACKING_WORKDIR keeps the generated projects and summaries for a rerun.
 TMP="${ERROR_TRACKING_WORKDIR:-$(mktemp -d)}"
 mkdir -p "$TMP"
-trap 'status=$?; if [[ $status -ne 0 ]]; then tail -n 20 "$TMP"/*.log >&2 || true; fi; [[ -n "${ERROR_TRACKING_WORKDIR:-}" ]] || rm -rf "$TMP"' EXIT
+rabbitmq=""
+remove_rabbitmq() {
+  if [[ -n "$rabbitmq" ]]; then docker rm -fv "$rabbitmq" >/dev/null 2>&1 || true; fi
+  rabbitmq=""
+}
+trap 'status=$?; remove_rabbitmq; if [[ $status -ne 0 ]]; then tail -n 20 "$TMP"/*.log >&2 || true; fi; [[ -n "${ERROR_TRACKING_WORKDIR:-}" ]] || rm -rf "$TMP"' EXIT
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMP/target}"
 export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 export PYTHONDONTWRITEBYTECODE=1
@@ -181,6 +189,57 @@ track() {
   cat "$TMP/$name.json"
 }
 
+# The generated copy's heartbeat job fails with an error, and with a panic when it is
+# retried. Its payload is marked, because no event may hold one.
+break_jobs_go() {
+  local job="$TMP/$1/internal/jobs/heartbeat/heartbeat.go"
+  sed -i -e '/^func (h \*Handler) Handle/,/^}/s|^\treturn nil$|\tif job.Attempt > 0 {\n\t\tpanic("no order")\n\t}\n\n\treturn fmt.Errorf("no order")|' \
+    -e 's|^\t}{ScheduledAt: now.UTC()})|\t\tNote string\n\t}{ScheduledAt: now.UTC(), Note: "planted-job-payload"})|' "$job"
+  grep -q 'panic("no order")' "$job" && grep -q planted-job-payload "$job"
+}
+
+break_jobs_rust() {
+  local handler="$TMP/$1/src/queue/rabbitmq.rs" scheduler="$TMP/$1/src/bin/scheduler.rs"
+  sed -i '/^impl Handler for HeartbeatHandler/,/^}/s|^        Ok(())$|        assert!(job.attempt == 0, "no order");\n\n        Err(QueueError::Message("no order".to_owned()))|' "$handler"
+  sed -i 's|serde_json::json!({})|serde_json::json!({"note": "planted-job-payload"})|' "$scheduler"
+  grep -q '"no order".to_owned' "$handler" && grep -q planted-job-payload "$scheduler"
+}
+
+compile_jobs_go() {
+  (cd "$TMP/$1" && export GOWORK=off && go mod tidy && go build -o worker ./cmd/worker && go build -o scheduler ./cmd/scheduler)
+}
+
+compile_jobs_rust() {
+  (cd "$TMP/$1" && cargo build --bin worker --bin scheduler)
+  cp "$CARGO_TARGET_DIR/debug/worker" "$CARGO_TARGET_DIR/debug/scheduler" "$TMP/$1/"
+}
+
+check_jobs() {
+  local name="$LANGUAGE-jobs" address deadline
+  if [[ ! -x "$TMP/$name/scheduler" || -z "${ERROR_TRACKING_WORKDIR:-}" ]]; then
+    generate "$name" --feature "$SENTRY" --feature observability --feature queue:rabbitmq
+    "break_jobs_$LANGUAGE" "$name"
+    "compile_jobs_$LANGUAGE" "$name" >>"$TMP/$name.log" 2>&1
+  fi
+  rabbitmq="errors-rabbitmq-$$"
+  docker run -d --name "$rabbitmq" -p 127.0.0.1::5672 -e RABBITMQ_DEFAULT_USER=app -e RABBITMQ_DEFAULT_PASS=app \
+    rabbitmq:4-alpine >/dev/null
+  address="$(docker port "$rabbitmq" 5672/tcp | head -n 1)"
+  # Three minutes: RabbitMQ boots slowly on a busy machine.
+  deadline=$((SECONDS + 180))
+  # As the server's user: a check by root that comes first creates the Erlang
+  # cookie, and the server cannot read it.
+  until docker exec -u rabbitmq "$rabbitmq" rabbitmq-diagnostics -q check_port_connectivity >/dev/null 2>&1; do
+    if ((SECONDS > deadline)); then echo "RabbitMQ did not start" >&2; return 1; fi
+    sleep 0.5
+  done
+  (cd "$TMP/$name" && RABBITMQ_URL="amqp://app:app@$address/" python3 "$ROOT/tests/contract/error_tracking.py" --jobs \
+    --worker ./worker --scheduler ./scheduler --stop-queue "docker stop $rabbitmq" "$PORT") \
+    >"$TMP/$name.json" 2>>"$TMP/$name.log" || { cat "$TMP/$name.json" >&2; return 1; }
+  cat "$TMP/$name.json"
+  remove_rabbitmq
+}
+
 # add then remove must restore every file, .smokeforge.json included. Only the
 # CLI's own backups in .smokeforge remain.
 check_removable() {
@@ -229,12 +288,14 @@ for STACK in "${STACKS[@]}"; do
     build "$LANGUAGE-traces" --feature "$SENTRY" --feature observability
     track "$LANGUAGE-traces" --traces
   fi
-  if selected alone || selected traces; then
+  # Next.js has no jobs.
+  if selected jobs && [[ "$LANGUAGE" != next ]]; then check_jobs; fi
+  if selected alone || selected traces || selected jobs; then
     echo "$STACK meets the error-tracking contract."
   fi
 done
 
-if ! selected alone && ! selected traces; then exit 0; fi
+if ! selected alone && ! selected traces && ! selected jobs; then exit 0; fi
 
 # Every stack is compared with the first one.
 first="${STACKS[0]%%/*}"
@@ -244,5 +305,8 @@ for STACK in "${STACKS[@]:1}"; do
       diff -u "$TMP/$first-$step.json" "$TMP/${STACK%%/*}-$step.json"
     fi
   done
+  if selected jobs && [[ "$first" != next && "$STACK" != next ]]; then
+    diff -u "$TMP/$first-jobs.json" "$TMP/${STACK%%/*}-jobs.json"
+  fi
   echo "$first and ${STACK%%/*} report errors identically."
 done

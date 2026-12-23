@@ -17,3 +17,17 @@ func TestRequestFromContext(t *testing.T) {
 		t.Errorf("RequestFromContext() outside a request = %+v, want a zero Request", got)
 	}
 }
+
+func TestJobFromContext(t *testing.T) {
+	t.Parallel()
+
+	job := Job{Type: "invoice.send", Attempt: 2}
+
+	if got, ok := JobFromContext(NewJobContext(t.Context(), job)); !ok || got != job {
+		t.Errorf("JobFromContext() = %+v, %t, want %+v", got, ok, job)
+	}
+
+	if got, ok := JobFromContext(t.Context()); ok {
+		t.Errorf("JobFromContext() outside a job = %+v, want none", got)
+	}
+}

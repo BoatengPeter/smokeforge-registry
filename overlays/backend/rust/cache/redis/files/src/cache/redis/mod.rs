@@ -7,6 +7,7 @@ use async_trait::async_trait;
 mod ratelimit;
 mod telemetry;
 
+pub use ratelimit::SharedLimits;
 pub use telemetry::Connection;
 
 use super::{CacheError, Store};
@@ -20,15 +21,25 @@ pub struct RedisCache {
 }
 
 impl RedisCache {
+    /// Connects, and fails when Redis cannot be reached.
     pub async fn connect(config: &Config) -> Result<Self, CacheError> {
-        let client = redis::Client::open(config.redis_url.as_str())
-            .map_err(|error| CacheError::Encode(error.to_string()))?;
-        let connection = Connection::connect(client).await?;
+        let connection = Connection::connect(client(config)?).await?;
 
-        Ok(Self {
+        Ok(Self::new(connection, config))
+    }
+
+    /// Returns a cache that connects when it is first used, so the application
+    /// starts without Redis and uses it as soon as it is reachable. Call it inside
+    /// the Tokio runtime.
+    pub fn lazy(config: &Config) -> Result<Self, CacheError> {
+        Ok(Self::new(Connection::lazy(client(config)?)?, config))
+    }
+
+    fn new(connection: Connection, config: &Config) -> Self {
+        Self {
             connection,
             prefix: config.redis_key_prefix.trim_end_matches(':').to_owned(),
-        })
+        }
     }
 
     pub async fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
@@ -75,6 +86,14 @@ impl RedisCache {
         Ok(())
     }
 
+    /// A handle whose further commands share `budget`.
+    fn within(&self, budget: Duration) -> Self {
+        Self {
+            connection: self.connection.clone().within(budget),
+            prefix: self.prefix.clone(),
+        }
+    }
+
     fn key(&self, key: &str) -> String {
         if self.prefix.is_empty() {
             key.to_owned()
@@ -82,6 +101,11 @@ impl RedisCache {
             format!("{}:{key}", self.prefix)
         }
     }
+}
+
+fn client(config: &Config) -> Result<redis::Client, CacheError> {
+    redis::Client::open(config.redis_url.as_str())
+        .map_err(|error| CacheError::Encode(error.to_string()))
 }
 
 #[async_trait]

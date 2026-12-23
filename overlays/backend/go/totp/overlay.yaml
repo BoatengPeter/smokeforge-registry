@@ -4,6 +4,7 @@ files: files
 ops:
   - addFiles:
       - {path: internal/database/migrator/migrations/00003_totp.sql, dest: internal/database/migrator/migrations/00003_totp.sql}
+      - {path: internal/database/migrator/migrations/00007_totp_used_challenges.sql, dest: internal/database/migrator/migrations/00007_totp_used_challenges.sql}
       - {path: internal/auth/totp/openapi.yaml, dest: internal/auth/totp/openapi.yaml}
       - {path: internal/auth/totp/oapi-codegen.yaml, dest: internal/auth/totp/oapi-codegen.yaml}
       - {path: internal/auth/totp/api.gen.go, dest: internal/auth/totp/api.gen.go}
@@ -16,6 +17,7 @@ ops:
       - {path: internal/auth/totp/db/models.go, dest: internal/auth/totp/db/models.go}
       - {path: internal/auth/totp/db/queries.sql.go, dest: internal/auth/totp/db/queries.sql.go}
       - {path: internal/auth/totp/recovery_test.go, dest: internal/auth/totp/recovery_test.go}
+      - {path: internal/auth/totp/service_integration_test.go.tmpl, dest: internal/auth/totp/service_integration_test.go}
       - {path: docs/TOTP.md, dest: docs/TOTP.md}
   - addDependency: {file: go.mod, module: github.com/pquerna/otp, version: v1.5.0}
   - patchYAML:

@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
 use async_trait::async_trait;
 
@@ -6,6 +9,7 @@ use super::*;
 use crate::{
     queue::{Job, Publisher, QueueError, Registry},
     search::{Document, Indexer, SearchError},
+    telemetry::error_type,
 };
 
 #[derive(Default)]
@@ -31,7 +35,9 @@ struct FakeIndexer {
 impl Indexer for FakeIndexer {
     async fn upsert(&self, documents: Vec<Document>) -> Result<(), SearchError> {
         if self.fail {
-            return Err(SearchError::Unavailable("engine down".to_owned()));
+            return Err(SearchError::Unavailable(
+                io::Error::from(io::ErrorKind::TimedOut).into(),
+            ));
         }
 
         *self.documents.lock().unwrap() = documents;
@@ -40,7 +46,9 @@ impl Indexer for FakeIndexer {
 
     async fn delete(&self, ids: Vec<String>) -> Result<(), SearchError> {
         if self.fail {
-            return Err(SearchError::Unavailable("engine down".to_owned()));
+            return Err(SearchError::Unavailable(
+                io::Error::from(io::ErrorKind::TimedOut).into(),
+            ));
         }
 
         *self.ids.lock().unwrap() = ids;
@@ -179,7 +187,7 @@ async fn registered_delete_handler_applies_ids() {
 }
 
 #[tokio::test]
-async fn handlers_return_errors_from_the_indexer() {
+async fn a_job_reports_the_timeout_of_the_search_engine() {
     let indexer = Arc::new(FakeIndexer {
         fail: true,
         ..FakeIndexer::default()
@@ -187,27 +195,22 @@ async fn handlers_return_errors_from_the_indexer() {
     let mut registry = Registry::new();
     register(&mut registry, Arc::clone(&indexer));
 
-    let upsert = registry.lookup(UPSERT_JOB_TYPE).unwrap();
-    assert!(
-        upsert
-            .handle(Job::new(
-                UPSERT_JOB_TYPE,
-                serde_json::json!({"documents": [{"id": "doc-1"}]}),
-            ))
+    for (kind, payload) in [
+        (
+            UPSERT_JOB_TYPE,
+            serde_json::json!({"documents": [{"id": "doc-1"}]}),
+        ),
+        (DELETE_JOB_TYPE, serde_json::json!({"ids": ["doc-1"]})),
+    ] {
+        let error = registry
+            .lookup(kind)
+            .unwrap()
+            .handle(Job::new(kind, payload))
             .await
-            .is_err()
-    );
+            .unwrap_err();
 
-    let delete = registry.lookup(DELETE_JOB_TYPE).unwrap();
-    assert!(
-        delete
-            .handle(Job::new(
-                DELETE_JOB_TYPE,
-                serde_json::json!({"ids": ["doc-1"]}),
-            ))
-            .await
-            .is_err()
-    );
+        assert_eq!(error_type(&error), "timeout", "{kind}: {error}");
+    }
 }
 
 #[tokio::test]

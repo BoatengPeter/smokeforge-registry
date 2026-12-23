@@ -190,7 +190,11 @@ code beside its route or component; do not create generic `utils/` dumps.
 - `client.address` is the connection's peer, recorded by
   `src/server/client-address.ts` from Node's `http.server.request.start`
   channel (Next.js does not expose it). `X-Forwarded-For` counts only when the
-  peer is listed in `TRUSTED_PROXIES`.
+  peer is listed in `TRUSTED_PROXIES`. The app hands the peer from that channel
+  to its handlers in two **internal request headers**, `x-peer-address` and
+  `x-peer-protocol`. Only the app sets them, and it replaces whatever a client
+  sent. Never set or forward them in a proxy, and never copy them onto a request
+  to the API.
 - Unexpected errors end in `toErrorResponse`, which logs them. With the
   `error-tracking` feature it also reports them to Sentry; an `AppError`, a Zod
   error, or a 5xx you answer on purpose is never reported. Never put a secret or

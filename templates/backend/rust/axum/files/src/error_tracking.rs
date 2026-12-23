@@ -1,6 +1,7 @@
-//! Where the application hands over the failures nobody handled: panics, and
-//! errors that end a request with a 500 `internal_error`. The base only calls
-//! [`report`]; the `error-tracking` feature adds the client that sends them.
+//! Where the application hands over the failures nobody handled: panics, errors
+//! that end a request with a 500 `internal_error`, and jobs that fail. The base
+//! only calls [`report`]; the `error-tracking` feature adds the client that sends
+//! them.
 //! Without the feature every call is a no-op.
 
 use std::{backtrace::Backtrace, sync::OnceLock};
@@ -21,9 +22,12 @@ pub enum Failure<'a> {
         detail: &'a str,
         stack: Option<&'a Backtrace>,
     },
+    /// The error of a queued job or scheduled run, reported inside its span.
+    Job(&'a str),
 }
 
-/// Sends failures somewhere. It must return quickly: it runs inside the request.
+/// Sends failures somewhere. It must return quickly: it runs inside the
+/// request or job.
 pub trait Reporter: Send + Sync {
     fn report(&self, failure: Failure<'_>);
 }
@@ -68,27 +72,55 @@ pub struct RequestInfo {
     pub route: Option<String>,
 }
 
+/// The queued job or scheduled run a failure belongs to. Its payload is left out:
+/// it can hold personal data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobInfo {
+    pub kind: String,
+    /// From 0, like the attempt of the job itself.
+    pub attempt: u32,
+}
+
 /// Remembers `request` on its span.
 pub(crate) fn set_request(span: &Span, request: RequestInfo) {
-    span.with_subscriber(|(id, subscriber)| {
-        if let Some(span) = subscriber
-            .downcast_ref::<Registry>()
-            .and_then(|registry| registry.span(id))
-        {
-            span.extensions_mut().replace(request);
-        }
-    });
+    remember(span, request);
 }
 
 /// The request the current span belongs to, at any depth.
 #[must_use]
 pub fn current_request() -> Option<RequestInfo> {
+    recall()
+}
+
+/// Remembers `job` on its span.
+pub fn set_job(span: &Span, job: JobInfo) {
+    remember(span, job);
+}
+
+/// The job the current span belongs to, at any depth.
+#[must_use]
+pub fn current_job() -> Option<JobInfo> {
+    recall()
+}
+
+fn remember(span: &Span, info: impl Send + Sync + 'static) {
+    span.with_subscriber(|(id, subscriber)| {
+        if let Some(span) = subscriber
+            .downcast_ref::<Registry>()
+            .and_then(|registry| registry.span(id))
+        {
+            span.extensions_mut().replace(info);
+        }
+    });
+}
+
+fn recall<T: Clone + Send + Sync + 'static>() -> Option<T> {
     Span::current()
         .with_subscriber(|(id, subscriber)| {
             let span = subscriber.downcast_ref::<Registry>()?.span(id)?;
 
             span.scope()
-                .find_map(|span| span.extensions().get::<RequestInfo>().cloned())
+                .find_map(|span| span.extensions().get::<T>().cloned())
         })
         .flatten()
 }
@@ -111,6 +143,22 @@ mod tests {
         assert_eq!(current_request(), None);
         let nested = span.in_scope(|| tracing::info_span!("query"));
         assert_eq!(nested.in_scope(current_request), Some(request));
+        assert_eq!(nested.in_scope(current_job), None);
+    }
+
+    #[test]
+    fn a_nested_span_belongs_to_its_job() {
+        let _default = tracing::subscriber::set_default(tracing_subscriber::registry());
+        let job = JobInfo {
+            kind: "invoice.send".to_owned(),
+            attempt: 2,
+        };
+        let span = tracing::info_span!("process");
+        set_job(&span, job.clone());
+
+        assert_eq!(current_job(), None);
+        let nested = span.in_scope(|| tracing::info_span!("query"));
+        assert_eq!(nested.in_scope(current_job), Some(job));
     }
 
     #[test]

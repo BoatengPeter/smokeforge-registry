@@ -19,6 +19,11 @@ type TotpRecoveryCode struct {
 	CreatedAt time.Time          `json:"created_at"`
 }
 
+type TotpUsedChallenge struct {
+	ID        uuid.UUID `json:"id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type User struct {
 	ID              uuid.UUID          `json:"id"`
 	Email           string             `json:"email"`

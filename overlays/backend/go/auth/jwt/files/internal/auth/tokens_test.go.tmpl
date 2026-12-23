@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -65,8 +67,38 @@ func TestTokensRejectMFAAsAccess(t *testing.T) {
 		t.Fatalf("parse mfa: %v", err)
 	}
 
-	if parsed != userID {
-		t.Fatalf("user id = %s", parsed)
+	if parsed.UserID != userID {
+		t.Fatalf("user id = %s", parsed.UserID)
+	}
+
+	if parsed.ID == uuid.Nil || time.Until(parsed.ExpiresAt) <= 0 {
+		t.Fatalf("challenge = %+v, want an ID and an expiry to record it by", parsed)
+	}
+}
+
+func TestParseMFARejectsAChallengeThatCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	tokens := NewTokenService(tokenTestConfig())
+	expiry := jwt.NewNumericDate(time.Now().Add(time.Minute))
+
+	for name, registered := range map[string]jwt.RegisteredClaims{
+		"no ID":     {ExpiresAt: expiry},
+		"no expiry": {ID: uuid.NewString()},
+	} {
+		registered.Issuer = tokens.issuer
+		registered.Audience = jwt.ClaimStrings{tokens.audience}
+		registered.Subject = uuid.NewString()
+		claims := Claims{TokenType: tokenTypeMFA, RegisteredClaims: registered}
+
+		raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(tokens.secret)
+		if err != nil {
+			t.Fatalf("%s: sign: %v", name, err)
+		}
+
+		if _, err := tokens.ParseMFA(raw); !errors.Is(err, ErrInvalidToken) {
+			t.Errorf("%s: error = %v, want %v", name, err, ErrInvalidToken)
+		}
 	}
 }
 

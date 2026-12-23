@@ -1,7 +1,7 @@
 //! Spans of calls to dependencies, through the OpenTelemetry API only. Every
 //! feature that talks to a dependency uses them, so the spans stay uniform.
 
-use std::{borrow::Cow, error::Error, io, iter};
+use std::{borrow::Cow, error::Error, io, iter, sync::Arc};
 
 use opentelemetry::{
     Context, KeyValue,
@@ -117,6 +117,8 @@ impl Drop for TracedCall {
 #[must_use]
 pub fn error_type(error: &(dyn Error + 'static)) -> &'static str {
     let timed_out = iter::successors(Some(error), |&error| error.source()).any(|error| {
+        let error = unshared(error);
+
         error.is::<tokio::time::error::Elapsed>()
             || error
                 .downcast_ref::<reqwest::Error>()
@@ -127,6 +129,15 @@ pub fn error_type(error: &(dyn Error + 'static)) -> &'static str {
     });
 
     if timed_out { "timeout" } else { "_OTHER" }
+}
+
+/// The error inside an `Arc`. The Redis client returns its cause that way, and an
+/// `Arc` never downcasts to the type of the error in it.
+fn unshared<'a>(error: &'a (dyn Error + 'static)) -> &'a (dyn Error + 'static) {
+    match error.downcast_ref::<Arc<dyn Error + Send + Sync>>() {
+        Some(shared) => &**shared,
+        None => error,
+    }
 }
 
 /// `server.address` and `server.port` of a URL. The port is the scheme's
@@ -331,6 +342,13 @@ mod tests {
             error_type(&Wrapped(io::ErrorKind::ConnectionRefused.into())),
             "_OTHER"
         );
+
+        let shared: Arc<dyn Error + Send + Sync> =
+            Arc::new(Wrapped(io::ErrorKind::TimedOut.into()));
+        assert_eq!(error_type(&shared), "timeout");
+        let shared: Arc<dyn Error + Send + Sync> =
+            Arc::new(io::Error::from(io::ErrorKind::TimedOut));
+        assert_eq!(error_type(&shared), "timeout");
     }
 
     #[test]

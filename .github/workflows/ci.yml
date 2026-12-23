@@ -1,9 +1,17 @@
 name: ci
 
-# Manual only, to save Actions minutes: run it from the Actions tab or with
-# `gh workflow run ci.yml --ref <branch>` (for example before a release).
+# Every pull request and every push to main. This is the gate: the full checks run
+# here, not on a developer's machine. A newer push cancels the run it replaces.
+# By hand: `gh workflow run ci.yml --ref <branch>`.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -11,7 +19,7 @@ permissions:
 jobs:
   verify-go-templates:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine
@@ -58,7 +66,7 @@ jobs:
 
   verify-rust-templates:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine
@@ -155,8 +163,177 @@ jobs:
         run: ./tests/verify-contract.sh
         working-directory: registry
 
+  verify-next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.4.0
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Lint, types, and unit tests of the Next.js features
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+        run: ./tests/verify-next.sh
+        working-directory: registry
+
+  # One job per scenario, not per stack: the script compares the stacks of one run.
+  # It starts the containers a scenario needs (PostgreSQL, MinIO, Redis, RabbitMQ,
+  # Meilisearch) itself, because the scenarios start and stop them on purpose.
+  verify-telemetry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: contract
+            stacks: go/gin-flat rust/axum next
+          - scenario: recovery
+            stacks: go/gin-flat rust/axum
+          - scenario: data
+            stacks: go/gin-flat rust/axum
+          - scenario: jobs
+            stacks: go/gin-flat rust/axum
+          - scenario: search
+            stacks: go/gin-flat rust/axum
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.4.0
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: matrix.scenario == 'contract'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - if: matrix.scenario == 'contract'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The stacks emit the same telemetry
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+          TELEMETRY_SCENARIOS: ${{ matrix.scenario }}
+          TELEMETRY_STACK: ${{ matrix.stacks }}
+        run: ./tests/verify-telemetry.sh
+        working-directory: registry
+
+  # The jobs step starts and stops its own RabbitMQ.
+  verify-error-tracking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: requests
+            steps: remove alone traces
+            stacks: go/gin-flat rust/axum next
+          - name: jobs
+            steps: jobs
+            stacks: go/gin-flat rust/axum
+    name: verify-error-tracking (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.4.0
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: matrix.name == 'requests'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - if: matrix.name == 'requests'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The stacks report the same failures
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+          ERROR_TRACKING_STEPS: ${{ matrix.steps }}
+          ERROR_TRACKING_STACK: ${{ matrix.stacks }}
+        run: ./tests/verify-error-tracking.sh
+        working-directory: registry
+
+  verify-propagation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.4.0
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: One trace spans web and API
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+        run: ./tests/verify-propagation.sh
+        working-directory: registry
+
   # The real-collector run: generated apps against the grafana/otel-lgtm their own
-  # Compose files start. The fake-receiver checks are in verify-contract.
+  # Compose files start. The fake-receiver checks are in verify-telemetry.
   verify-local-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -482,7 +659,7 @@ jobs:
         run: ./tests/verify-agent-docs.sh
         working-directory: registry
       - name: Workflow template contract
-        run: ./tests/check-workflows.sh
+        run: ./tests/check-workflows.sh "$GITHUB_WORKSPACE/registry"
         working-directory: registry
       - name: Verify workspace templates
         env:

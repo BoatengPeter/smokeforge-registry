@@ -1,7 +1,8 @@
 // Package errortracking is where the application hands over the failures nobody
-// handled: recovered panics, and errors that end a request with a 500
-// internal_error. The base only calls it; the error-tracking feature adds the
-// client that sends them. Without the feature every call is a no-op.
+// handled: recovered panics, errors that end a request with a 500
+// internal_error, and failed background jobs. The base only calls it; the
+// error-tracking feature adds the client that sends them. Without the feature
+// every call is a no-op.
 package errortracking
 
 import "context"
@@ -17,7 +18,19 @@ type Request struct {
 	Route string
 }
 
-type contextKey struct{}
+// Job identifies the queued job or scheduled run a failure belongs to. It holds
+// no payload and no ID of a person.
+type Job struct {
+	Type string
+	// Attempt counts from 0, like the attempt field of the worker's logs. A
+	// scheduled run is always attempt 0.
+	Attempt int
+}
+
+type (
+	contextKey    struct{}
+	jobContextKey struct{}
+)
 
 // report is set by the error-tracking feature.
 var report func(ctx context.Context, value any, isPanic bool)
@@ -34,6 +47,20 @@ func RequestFromContext(ctx context.Context) Request {
 	request, _ := ctx.Value(contextKey{}).(Request)
 
 	return request
+}
+
+// NewJobContext returns a copy of ctx that carries job, so a failure reported with
+// it names the job.
+func NewJobContext(ctx context.Context, job Job) context.Context {
+	return context.WithValue(ctx, jobContextKey{}, job)
+}
+
+// JobFromContext returns the job stored by NewJobContext. ok is false when ctx
+// does not belong to one.
+func JobFromContext(ctx context.Context) (job Job, ok bool) {
+	job, ok = ctx.Value(jobContextKey{}).(Job)
+
+	return job, ok
 }
 
 // ReportPanic reports a recovered panic. Call it from the deferred function that

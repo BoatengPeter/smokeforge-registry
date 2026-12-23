@@ -9,6 +9,9 @@ MODE is one of:
   exporting    the app has the observability feature;
   absent       it does not: it must behave as before and export nothing;
   store-errors it has the feature and its rate-limit store is unreachable;
+  store-recovery
+               as store-errors, until --start-store starts the store: the app
+               must then use it without a restart;
   dependencies it has the feature and the dependencies named by --dependency
                are running: each one must produce its client spans.
 
@@ -36,10 +39,8 @@ Options:
                      span may carry a query string.
   --no-hardening     the stack has no rate limiter and no JSON_UNKNOWN_FIELDS
                      setting, so their counters are not checked.
-  --redis-outage     store-errors only: serve a Redis stand-in while the app
-                     starts, pass its address as REDIS_URL, and take it down
-                     once the app is ready. For apps that choose their
-                     rate-limit store at startup.
+  --start-store COMMAND
+                     store-recovery only: starts Redis where REDIS_URL points.
   --dependency NAME  dependencies only: postgres, http, storage, redis, jobs, or
                      search; repeat it for each one. The app's own environment
                      variables point at them.
@@ -58,8 +59,8 @@ import argparse
 import http.client
 import json
 import os
+import shlex
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -96,13 +97,13 @@ parser.add_argument("--runtime-metric", action="append", default=[], dest="runti
 parser.add_argument("--probe", action="append", default=[], dest="probes")
 parser.add_argument("--framework", action="store_true")
 parser.add_argument("--no-hardening", action="store_true")
-parser.add_argument("--redis-outage", action="store_true")
+parser.add_argument("--start-store")
 parser.add_argument("--dependency", action="append", default=[], dest="dependencies",
                     choices=["postgres", "http", "storage", "redis", "jobs", "search"])
 parser.add_argument("--worker")
 parser.add_argument("--scheduler")
 parser.add_argument("--job-destination", default="smokeforge.jobs:smokeforge.jobs")
-parser.add_argument("mode", choices=["exporting", "absent", "store-errors", "dependencies"])
+parser.add_argument("mode", choices=["exporting", "absent", "store-errors", "store-recovery", "dependencies"])
 parser.add_argument("port", type=int)
 options = parser.parse_args(sys.argv[1:split])
 PORT = options.port
@@ -111,57 +112,7 @@ COMMAND = sys.argv[split + 1 :]
 problems = []
 
 
-# --- Rate-limit store ---------------------------------------------------------
-
 receiver = Receiver(problems)
-
-
-class RedisStandIn:
-    """Answers every Redis command with OK until close(), then refuses."""
-
-    def __init__(self):
-        self.listener = socket.create_server(("127.0.0.1", 0))
-        self.url = f"redis://127.0.0.1:{self.listener.getsockname()[1]}/0"
-        self.lock = threading.Lock()
-        self.connections = []
-        self.closed = False
-        threading.Thread(target=self._accept, daemon=True).start()
-
-    def _accept(self):
-        while True:
-            try:
-                connection, _ = self.listener.accept()
-            except OSError:
-                return
-            with self.lock:
-                if self.closed:
-                    connection.close()
-                    return
-                self.connections.append(connection)
-            threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
-
-    @staticmethod
-    def _serve(connection):
-        try:
-            commands = connection.makefile("rb")
-            # A command is "*<count>" followed by <count> bulk strings.
-            while header := commands.readline():
-                for _ in range(int(header[1:])):
-                    commands.read(int(commands.readline()[1:]) + 2)
-                connection.sendall(b"+OK\r\n")
-        except (OSError, ValueError):
-            pass
-
-    def close(self):
-        with self.lock:
-            self.closed = True
-            # shutdown() also wakes a blocked accept(), which close() does not.
-            for endpoint in [self.listener, *self.connections]:
-                try:
-                    endpoint.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                endpoint.close()
 
 
 # --- The app -----------------------------------------------------------------
@@ -564,6 +515,49 @@ def replica_ids(name, attributes=""):
     return instance_ids(spans, metrics) if spans and metrics else set()
 
 
+def resource_attributes():
+    """OTEL_RESOURCE_ATTRIBUTES adds attributes and may set the instance ID, also
+    to nothing, but replaces nothing else. Malformed entries are skipped."""
+    receiver.reset()
+    entries = [
+        "contract.team=core", "novalue", "contract.city=S%C3%A3o%20Paulo", "contract.bad=%zz", "service.instance.id=",
+        "service.name=x", "service.version=x", "deployment.environment.name=x", "telemetry.sdk.name=x",
+    ]
+    app = started("resource attributes", {
+        **FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false",
+        "OTEL_TRACES_SAMPLER_ARG": "1.0", "OTEL_RESOURCE_ATTRIBUTES": ",".join(entries),
+    })
+    if app is None:
+        return {}
+    call("GET", "/api/v1/ping")
+    receiver.wait(lambda spans, metrics: spans and metrics)
+    app.stop()
+    spans, metrics, _ = receiver.snapshot()
+    resources = [entry["resource"] for entry in [*spans, *metrics]]
+    versions = {line["version"] for line in app.lines if "version" in line}
+    ignored = app.messages("ignored malformed OTEL_RESOURCE_ATTRIBUTES entry")
+
+    def everywhere(**wanted):
+        return bool(spans and metrics) and all(
+            resource.get(key.replace("__", ".")) == value for resource in resources for key, value in wanted.items())
+
+    result = {
+        "added and percent-decoded": everywhere(contract__team="core", contract__city="São Paulo"),
+        "malformed entries are skipped": not any("novalue" in r or "contract.bad" in r for r in resources),
+        "an empty instance ID stays empty": everywhere(service__instance__id=""),
+        "the app's own attributes stay": everywhere(
+            service__name=options.service, deployment__environment__name="staging", telemetry__sdk__name="opentelemetry")
+        and {resource.get("service.version") for resource in resources} == versions,
+        "warnings": sorted((line.get("level"), line.get("position"), line.get("reason")) for line in ignored),
+        "warnings quote nothing": "novalue" not in json.dumps(ignored) and "%zz" not in json.dumps(ignored),
+    }
+    result["warnings"] = [list(warning) for warning in result["warnings"]]
+    return verdict("OTEL_RESOURCE_ATTRIBUTES", result, {
+        **{name: True for name in result},
+        "warnings": [["warn", 2, "not key=value"], ["warn", 4, "invalid percent-encoding"]],
+    })
+
+
 def service_instance(first):
     """Each process names itself with one random service.instance.id, so the
     metrics of replicas do not collide; OTEL_RESOURCE_ATTRIBUTES overrides it.
@@ -634,6 +628,7 @@ def exporting():
     app.stop()
     results["export routes"] = no_log_export()
     results["service.instance.id"] = service_instance(instance_ids(*receiver.snapshot()[:2]))
+    results["OTEL_RESOURCE_ATTRIBUTES"] = resource_attributes()
     if not results["startup features include observability"] or results["export enabled lines"] != 1:
         problems.append(f"startup: features {startup_features(app)}, enabled lines {results['export enabled lines']}")
     return results
@@ -669,14 +664,9 @@ def store_errors():
     """A rate-limit store outage fails open and counts the error by policy."""
     receiver.reset()
     env = {**FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false"}
-    redis = RedisStandIn() if options.redis_outage else None
-    if redis:
-        env["REDIS_URL"] = redis.url
     app = started("store errors", env)
     if app is None:
         return {}
-    if redis:
-        redis.close()
     statuses = [call("GET", "/api/v1/ping")[0] for _ in range(3)]
     counted = receiver.wait(
         lambda _, metrics: counter_value(metrics, "http.server.rate_limit.store_errors", {"policy": "anonymous"})
@@ -685,6 +675,54 @@ def store_errors():
     result = {"requests allowed": statuses == [200] * 3, "store errors counted by policy": bool(counted)}
     if not all(result.values()):
         problems.append(f"store errors: statuses {statuses}, {result}")
+    return result
+
+
+def store_recovery():
+    """An app that started without its store uses it once it is up."""
+    receiver.reset()
+    app = started("store recovery", {
+        **FAST_EXPORT, "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint, "OTEL_SDK_DISABLED": "false",
+        "OTEL_TRACES_SAMPLER_ARG": "1.0",
+    })
+    if app is None:
+        return {}
+
+    def errors(metrics):
+        return counter_value(metrics, "http.server.rate_limit.store_errors", {"policy": "anonymous"})
+
+    def shared(spans, _=None):
+        return any(s["attributes"].get("db.operation.name") == "EVALSHA" and s["status"] != SPAN_STATUS_ERROR for s in spans)
+
+    statuses = [call("GET", "/api/v1/ping")[0] for _ in range(3)]
+    counted = receiver.wait(lambda _, metrics: errors(metrics) >= 3)
+    before = shared(receiver.snapshot()[0])
+    warnings = [line for line in app.lines if str(line.get("msg")).startswith("cache unavailable")]
+
+    subprocess.run(shlex.split(options.start_store), check=True, stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 60
+    while not shared(receiver.snapshot()[0]) and time.monotonic() < deadline:
+        statuses.append(call("GET", "/api/v1/ping")[0])
+        time.sleep(0.5)
+    recovered = shared(receiver.snapshot()[0])
+    time.sleep(QUIET)
+    settled = errors(receiver.snapshot()[1])
+    statuses += [call("GET", "/api/v1/ping")[0] for _ in range(5)]
+    time.sleep(QUIET)
+    after = errors(receiver.snapshot()[1])
+    running = app.process.poll() is None
+    app.stop()
+    result = {
+        "every request allowed": set(statuses) == {200},
+        "each request counted while down": bool(counted),
+        "one warning at startup": [line.get("level") for line in warnings] == ["warn"],
+        "store not used while down": not before,
+        "store used once it is up": recovered,
+        "no store errors afterwards": after == settled,
+        "without a restart": running,
+    }
+    if not all(result.values()):
+        problems.append(f"store recovery: {result}, statuses {statuses}, errors {settled} then {after}, lines {app.lines[-10:]}")
     return result
 
 
@@ -1099,7 +1137,8 @@ def dependencies():
 
 def main():
     scenario = {
-        "exporting": exporting, "absent": absent, "store-errors": store_errors, "dependencies": dependencies,
+        "exporting": exporting, "absent": absent, "store-errors": store_errors,
+        "store-recovery": store_recovery, "dependencies": dependencies,
     }[options.mode]
     results = scenario()
     print(json.dumps(results, indent=2, sort_keys=True))

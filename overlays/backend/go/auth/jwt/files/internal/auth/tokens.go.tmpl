@@ -124,23 +124,36 @@ func (s *TokenService) ParseAccess(raw string) (Identity, error) {
 	return Identity{UserID: userID, Role: claims.Role}, nil
 }
 
-// ParseMFA verifies a second-factor challenge token.
-func (s *TokenService) ParseMFA(raw string) (uuid.UUID, error) {
+// MFAChallenge is a verified second-factor challenge token.
+type MFAChallenge struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	ExpiresAt time.Time
+}
+
+// ParseMFA verifies a second-factor challenge token. It does not know whether
+// the challenge was used before; SecondFactor.ConsumeChallenge does.
+func (s *TokenService) ParseMFA(raw string) (MFAChallenge, error) {
 	claims, err := s.parse(raw)
 	if err != nil {
-		return uuid.Nil, err
+		return MFAChallenge{}, err
 	}
 
-	if claims.TokenType != tokenTypeMFA {
-		return uuid.Nil, ErrInvalidToken
+	if claims.TokenType != tokenTypeMFA || claims.ExpiresAt == nil {
+		return MFAChallenge{}, ErrInvalidToken
+	}
+
+	id, err := uuid.Parse(claims.ID)
+	if err != nil {
+		return MFAChallenge{}, ErrInvalidToken
 	}
 
 	userID, err := uuid.Parse(claims.Subject)
 	if err != nil {
-		return uuid.Nil, ErrInvalidToken
+		return MFAChallenge{}, ErrInvalidToken
 	}
 
-	return userID, nil
+	return MFAChallenge{ID: id, UserID: userID, ExpiresAt: claims.ExpiresAt.Time}, nil
 }
 
 func (s *TokenService) parse(raw string) (*Claims, error) {

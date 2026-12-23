@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/logging"
@@ -21,14 +22,15 @@ const traceContextName = "trace"
 var errInvalidDSN = errors.New("SENTRY_DSN is not a valid Sentry DSN")
 
 func init() {
+	install = installClient
 	report = capture
 }
 
-// Start installs the Sentry client for this process. Nothing is sent, and the
+// installClient installs the Sentry client for this process. Nothing is sent, and the
 // SDK stays idle, while SENTRY_DSN is empty; one info line says so. The returned
 // stop sends what is pending, within SHUTDOWN_TIMEOUT. Call it once, after the
-// server has stopped.
-func Start(cfg config.Config, logger *zap.Logger) (stop func(), err error) {
+// server, worker, or scheduler has stopped.
+func installClient(cfg config.Config, logger *zap.Logger) (stop func(), err error) {
 	if cfg.SentryDSN == "" {
 		logger.Info("error tracking disabled", zap.String("reason", "SENTRY_DSN is empty"))
 
@@ -74,7 +76,8 @@ func newClient(cfg config.Config, transport sentry.Transport) (*sentry.Client, e
 // capture sends one event for a panic or an unexpected error. It takes the
 // Sentry hub from ctx when the code put one there, for example to add context.
 func capture(ctx context.Context, value any, isPanic bool) {
-	// The request was cancelled or ran out of time; the error is a symptom.
+	// The request was cancelled or ran out of time, or the worker is stopping;
+	// the error is a symptom.
 	if !isPanic && ctx.Err() != nil {
 		return
 	}
@@ -101,6 +104,13 @@ func capture(ctx context.Context, value any, isPanic bool) {
 	if request.Route != "" {
 		event.Tags["http.route"] = request.Route
 		event.Transaction += " " + request.Route
+	}
+
+	if job, ok := JobFromContext(ctx); ok {
+		// The names of the span attributes of a job.
+		event.Tags["app.job.type"] = job.Type
+		event.Tags["app.job.attempt"] = strconv.Itoa(job.Attempt)
+		event.Transaction = job.Type
 	}
 
 	scope := hub.Scope().Clone()

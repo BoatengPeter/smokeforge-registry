@@ -77,6 +77,8 @@ pub fn hash_refresh(raw: &str) -> String {
 /// JWT claims for a short-lived second-factor challenge.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MfaClaims {
+    /// Names this challenge, so it can be refused once it was used.
+    pub jti: Uuid,
     pub sub: Uuid,
     pub exp: usize,
     pub iat: usize,
@@ -94,6 +96,7 @@ pub fn mfa_token(
 ) -> Result<String, AppError> {
     let now = OffsetDateTime::now_utc();
     let claims = MfaClaims {
+        jti: Uuid::new_v4(),
         sub: user_id,
         exp: (now.unix_timestamp() + ttl_seconds) as usize,
         iat: now.unix_timestamp() as usize,
@@ -108,13 +111,14 @@ pub fn mfa_token(
         .map_err(|_| AppError::internal("token signing failed"))
 }
 
-/// Verifies a second-factor challenge and returns the user ID.
+/// Verifies the signature and expiry of a second-factor challenge and returns its
+/// claims. It does not know whether the challenge was used before.
 pub fn verify_mfa(
     token: &str,
     secret: &str,
     issuer: &str,
     audience: &str,
-) -> Result<Uuid, AppError> {
+) -> Result<MfaClaims, AppError> {
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_issuer(&[issuer]);
     validation.set_audience(&[audience]);
@@ -123,6 +127,11 @@ pub fn verify_mfa(
         .map_err(|_| AppError::internal("token verification key failed"))?;
 
     decode::<MfaClaims>(token, &key, &validation)
-        .map(|data| data.claims.sub)
-        .map_err(|_| AppError::unauthorized("The second-factor challenge is invalid or expired."))
+        .map(|data| data.claims)
+        .map_err(|_| invalid_challenge())
+}
+
+/// The answer to a challenge that is malformed, expired, or already used.
+pub fn invalid_challenge() -> AppError {
+    AppError::unauthorized("The second-factor challenge is invalid or expired.")
 }

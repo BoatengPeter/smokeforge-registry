@@ -3,6 +3,8 @@ fake Sentry ingest endpoint inside this script receives, the app's stdout, and
 its HTTP responses. It prints a summary that must be identical for every stack.
 
 Usage: error_tracking.py [OPTIONS] PORT -- COMMAND...
+       error_tracking.py --jobs --worker COMMAND --scheduler COMMAND
+                         --stop-queue COMMAND PORT
 
 COMMAND starts the app. It must read its listen port from HTTP_PORT or PORT,
 which are both set to PORT, and its DSN from SENTRY_DSN.
@@ -18,13 +20,21 @@ Options:
                      receiver (otlp.py) runs too, and events must carry the
                      trace ID of the request.
 
+With --jobs it checks the worker and the scheduler of an app that also has
+observability and a running queue. The app's copy must fail each heartbeat job
+with an error first and with a panic when it is retried, and the job's payload
+must hold the text of PLANTED_PAYLOAD. --stop-queue stops the queue, so that a
+scheduled run fails.
+
 Everything listens on 127.0.0.1, so the run is hermetic.
 """
 
 import argparse
+import collections
 import http.client
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -41,19 +51,25 @@ TRACEPARENT = f"00-{TRACE_ID}-00f067aa0ba902b7-01"
 ENVIRONMENT = "staging"
 PLANTED = f"planted-{uuid.uuid4().hex}-credential"
 CLIENT = "203.0.113.7"
+PLANTED_PAYLOAD = "planted-job-payload"
+JOB_TYPE = "system.heartbeat"
 # Time without an event after which an app that should send nothing is believed.
 QUIET = 1.5
 # Everything a client may send for errors alone. Transactions, spans, sessions,
 # logs, metrics, profiles, and replays must stay off.
 ALLOWED_ITEMS = {"event", "client_report"}
 
-split = sys.argv.index("--")
+split = sys.argv.index("--") if "--" in sys.argv else len(sys.argv)
 parser = argparse.ArgumentParser()
-parser.add_argument("--panic", required=True)
-parser.add_argument("--error", required=True)
-parser.add_argument("--deliberate", required=True)
-parser.add_argument("--probe", required=True)
+parser.add_argument("--panic")
+parser.add_argument("--error")
+parser.add_argument("--deliberate")
+parser.add_argument("--probe")
 parser.add_argument("--traces", action="store_true")
+parser.add_argument("--jobs", action="store_true")
+parser.add_argument("--worker")
+parser.add_argument("--scheduler")
+parser.add_argument("--stop-queue")
 parser.add_argument("port", type=int)
 options = parser.parse_args(sys.argv[1:split])
 PORT = options.port
@@ -66,7 +82,7 @@ receiver = Receiver(problems)
 class App:
     """A running app whose stdout and stderr lines are kept."""
 
-    def __init__(self, **env):
+    def __init__(self, command=None, **env):
         settings = {
             **os.environ,
             "HTTP_PORT": str(PORT),
@@ -75,14 +91,15 @@ class App:
             "TRUSTED_PROXIES": "127.0.0.1",
             **env,
         }
-        if options.traces:
+        if options.traces or options.jobs:
             settings |= {
                 "OTEL_EXPORTER_OTLP_ENDPOINT": receiver.endpoint,
                 "OTEL_BSP_SCHEDULE_DELAY": "100",
                 "OTEL_METRIC_EXPORT_INTERVAL": "300",
             }
         self.process = subprocess.Popen(
-            COMMAND, env=settings, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True
+            command or COMMAND, env=settings, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True,
         )
         self.lines = []
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -331,8 +348,99 @@ def reporting():
     return summary
 
 
+def tags_of(event):
+    tags = event.get("tags") or {}
+    return dict(tags) if isinstance(tags, list) else tags
+
+
+def trace_of(event):
+    return ((event.get("contexts") or {}).get("trace") or {}).get("trace_id")
+
+
+def until(condition, timeout=60):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return condition()
+
+
+def job_processes(dsn):
+    # Go and Rust name the schedule differently. One retry shows both attempts.
+    env = {
+        "SENTRY_DSN": dsn, "SCHEDULER_HEARTBEAT": "@every 1s", "SCHEDULER_INTERVAL_SECONDS": "1",
+        "RABBITMQ_MAX_RETRIES": "1", "OTEL_TRACES_SAMPLER_ARG": "1.0",
+    }
+    return App([options.worker], **env), App([options.scheduler], **env)
+
+
+def failures(worker):
+    return [line for line in worker.lines if str(line.get("msg")).startswith("job failed")]
+
+
+def silent_jobs():
+    """No DSN: jobs fail, and nothing is sent."""
+    ingest.reset()
+    worker, scheduler = job_processes("")
+    failed = until(lambda: len(failures(worker)) >= 2)
+    time.sleep(QUIET)
+    scheduler.stop()
+    worker.stop()
+    return expect("jobs without a DSN", {
+        "jobs failed": failed or worker.lines[-5:],
+        "requests sent": not ingest.requests or ingest.requests,
+    })
+
+
+def failing_jobs():
+    """One event for each failed attempt, and for each failed scheduled run."""
+    ingest.reset()
+    worker, scheduler = job_processes(ingest.dsn)
+    until(lambda: {tags_of(e["payload"]).get("app.job.attempt") for e in ingest.events()} >= {"0", "1"})
+    # The worker first: the scheduler goes on alone.
+    worker.stop()
+    events = [item["payload"] for item in ingest.wait(0, QUIET)]
+    failed = failures(worker)
+    # The Rust SDK leaves the level out when it is the default, error.
+    kinds = {(tags_of(event).get("app.job.attempt"), event.get("level", "error")) for event in events}
+    results = {"jobs": expect("failed jobs", {
+        "one event per failed attempt": len(events) == len(failed) >= 2 or (len(events), failed),
+        "an error, then a panic": kinds == {("0", "error"), ("1", "fatal")} or kinds,
+        "app.job.type tag": {tags_of(event).get("app.job.type") for event in events} == {JOB_TYPE},
+        "transaction is the job type": {event.get("transaction") for event in events} == {JOB_TYPE},
+        "trace IDs are the jobs'": collections.Counter(map(trace_of, events))
+        == collections.Counter(line.get("trace_id") for line in failed) or [trace_of(event) for event in events],
+        "no request tags": not any("request_id" in tags_of(event) for event in events),
+        "release and environment": {(event.get("release"), event.get("environment")) for event in events}
+        == {(line["version"], ENVIRONMENT) for line in failed},
+    })}
+
+    ingest.reset()
+    subprocess.run(shlex.split(options.stop_queue), check=True, stdout=subprocess.DEVNULL)
+    ingest.wait(1, QUIET)
+    # The Rust scheduler stops at the first failed run; Go logs each and goes on.
+    stopped = scheduler.process.poll() is not None
+    scheduler.stop()
+    events = [item["payload"] for item in ingest.events()]
+    runs = 1 if stopped else len(scheduler.messages("scheduled run failed"))
+    traces = [trace_of(event) for event in events]
+    results["scheduled runs"] = expect("failed scheduled runs", {
+        "one event per failed run": len(events) == runs >= 1 or (len(events), runs, scheduler.lines[-5:]),
+        "tags": {(tags_of(e).get("app.job.type"), tags_of(e).get("app.job.attempt")) for e in events} == {(JOB_TYPE, "0")},
+        "each has the trace ID of its run": len(set(traces)) == len(events) and None not in traces or traces,
+    })
+    exported, _, _ = receiver.snapshot()
+    named = {span["trace_id"] for span in exported if span["name"] == f"run {JOB_TYPE}"}
+    results["process"] = expect("jobs", {
+        "the runs' traces are exported": set(traces) <= named or (traces, named),
+        "one enabled line each": [len(app.messages("error tracking enabled")) for app in (worker, scheduler)] == [1, 1],
+        "only error items": ingest.kinds <= ALLOWED_ITEMS or sorted(ingest.kinds),
+        "no payload": not ingest.contains(PLANTED_PAYLOAD),
+    })
+    return results
+
+
 def main():
-    results = {
+    results = {"without a DSN": silent_jobs(), "with a DSN": failing_jobs()} if options.jobs else {
         "without a DSN": silent_without_dsn(),
         "invalid DSN": invalid_dsn(),
         "with a DSN": reporting(),
