@@ -47,6 +47,9 @@ to the version and date, and start a new one.
 - With the `observability` feature: every process reports its own
   `service.instance.id`, a random UUID by default, so the metrics of replicas do
   not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.
+- `OTEL_RESOURCE_ATTRIBUTES` works the same in every stack: values are
+  percent-decoded, a malformed entry is skipped with a warning, and only
+  `service.instance.id` can replace an attribute the app sets.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 - With the `error-tracking:sentry` feature: panics and unexpected errors are
@@ -54,6 +57,9 @@ to the version and date, and start a new one.
   environment, `request_id`, and route, and the trace ID when `observability` is
   on. Request headers, bodies, and query strings are never sent, and secrets are
   redacted as in the logs. See `docs/ERROR_TRACKING.md`.
+- With the `error-tracking:sentry` and `queue:rabbitmq` features: each failed job
+  attempt and each failed scheduled run is one Sentry event, with the job's type,
+  attempt, and trace ID, and never its payload.
 - The `request failed` line of an unexpected error carries `trace_id` and
   `span_id` while a trace is active, like the request's other lines.
 
@@ -66,5 +72,14 @@ to the version and date, and start a new one.
   `latency`, and `client_ip`.
 - The `panic recovered` line logs `http.route` instead of the raw path, once,
   without Zap's duplicate `stacktrace`.
+- With the `queue:rabbitmq` feature: a job handler that panics fails its job, which
+  is then retried or dead-lettered. It used to stop the worker.
+
+### Security
+
+- With the `totp` feature: a login challenge is good for one checked code. After a
+  right or a wrong code it is refused, on every instance. Run the new migration
+  before you deploy; sign-ins that are waiting for a code during the deploy have to
+  start again.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

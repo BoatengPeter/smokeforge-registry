@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/jobs/heartbeat"
 	"{{.module_path}}/internal/logging"
 	"{{.module_path}}/internal/queue"
@@ -54,6 +55,13 @@ func run() error {
 
 	// Deferred first, so it flushes after every other component has stopped.
 	defer stopTelemetry()
+
+	stopErrorTracking, err := errortracking.Start(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("start error tracking: %w", err)
+	}
+
+	defer stopErrorTracking()
 
 	manager, err := rabbitmq.NewConnectionManager(ctx, cfg, logger)
 	if err != nil {

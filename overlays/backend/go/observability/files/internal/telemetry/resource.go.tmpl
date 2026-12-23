@@ -1,0 +1,93 @@
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"unicode/utf8"
+
+	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/version"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	"go.uber.org/zap"
+)
+
+const resourceAttributesEnv = "OTEL_RESOURCE_ATTRIBUTES"
+
+// newResource describes this process on every span and metric. Later options
+// win: WithService generates a random service.instance.id, so that the metrics of
+// replicas do not collide, and OTEL_RESOURCE_ATTRIBUTES can replace it. It cannot
+// replace anything else the application sets.
+//
+// The SDK merges its own reading of the variable into every provider, and keeps
+// the entries this one skips. So newResource takes the variable out of the
+// process environment; nothing else reads it.
+func newResource(ctx context.Context, cfg config.Config, logger *zap.Logger) (*resource.Resource, error) {
+	attributes := resourceAttributes(os.Getenv(resourceAttributesEnv), logger)
+
+	if err := os.Unsetenv(resourceAttributesEnv); err != nil {
+		return nil, fmt.Errorf("unset %s: %w", resourceAttributesEnv, err)
+	}
+
+	return resource.New(
+		ctx,
+		resource.WithService(),
+		resource.WithAttributes(attributes...),
+		resource.WithTelemetrySDK(),
+		resource.WithAttributes(
+			semconv.ServiceName(cfg.TelemetryServiceName()),
+			semconv.ServiceVersion(version.Version()),
+			semconv.DeploymentEnvironmentNameKey.String(cfg.AppEnv),
+		),
+		resource.WithSchemaURL(semconv.SchemaURL),
+	)
+}
+
+// resourceAttributes parses "key=value,key=value" with percent-encoded values. A
+// malformed entry is skipped with a warning that gives its position, not its
+// text: one typo must not stop the application or lose the other attributes.
+func resourceAttributes(list string, logger *zap.Logger) []attribute.KeyValue {
+	var attributes []attribute.KeyValue
+
+	for index, entry := range strings.Split(list, ",") {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+
+		parsed, err := resourceAttribute(entry)
+		if err != nil {
+			logger.Warn(
+				"ignored malformed OTEL_RESOURCE_ATTRIBUTES entry",
+				zap.Int("position", index+1),
+				zap.String("reason", err.Error()),
+			)
+
+			continue
+		}
+
+		attributes = append(attributes, parsed)
+	}
+
+	return attributes
+}
+
+func resourceAttribute(entry string) (attribute.KeyValue, error) {
+	key, value, found := strings.Cut(entry, "=")
+	key = strings.TrimSpace(key)
+
+	if !found || key == "" {
+		return attribute.KeyValue{}, errors.New("not key=value")
+	}
+
+	decoded, err := url.PathUnescape(strings.TrimSpace(value))
+	if err != nil || !utf8.ValidString(decoded) {
+		return attribute.KeyValue{}, errors.New("invalid percent-encoding")
+	}
+
+	return attribute.String(key, decoded), nil
+}

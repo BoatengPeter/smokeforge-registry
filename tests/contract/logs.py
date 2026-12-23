@@ -53,6 +53,7 @@ GRACE = 0.4
 REQUEST_LINE = "http request"
 PEER = "127.0.0.1"
 FORWARDED = "203.0.113.7"
+FORGED = "198.51.100.9"
 PLANTED = f"planted-{uuid.uuid4().hex}-credential"
 
 split = sys.argv.index("--")
@@ -280,6 +281,18 @@ def request_line(app):
     return {"fields": seen, "level": line.get("level"), "status": status}
 
 
+def forged_peer(app):
+    """Next.js hands the connection's address to the app in these headers. A client
+    that sends them itself must not choose its address, in any stack."""
+    headers = {"X-Peer-Address": FORGED, "X-Peer-Protocol": FORGED}
+    _, _, _, lines = observed(app, "GET", PATH, headers)
+    line = one_request_line("forged peer address", lines)
+    result = {"client.address is the peer": line.get("client.address") == PEER, "forged value logged": FORGED in json.dumps(lines)}
+    if not result["client.address is the peer"] or result["forged value logged"]:
+        problems.append(f"forged peer address: {lines}")
+    return result
+
+
 def route_pattern(app):
     """http.route holds the route pattern, never the raw path."""
     method, path, pattern = options.route
@@ -477,6 +490,7 @@ def main():
         return 1
     results["request id"] = request_ids(app)
     results["request line"] = request_line(app)
+    results["forged peer address"] = forged_peer(app)
     results["route pattern"] = route_pattern(app)
     results["probes"] = probes(app)
     results["panic"] = panics(app)

@@ -9,7 +9,7 @@ This repository is the versioned template registry used by
 M3 has Next.js, the Go/Gin backend, the Rust/Axum backend, the Android Compose
 and iOS SwiftUI bases, the desktop bases, and the composable `workspace` root
 implemented. The manifest, base files, overlays, and project-scoped skills
-exist; contract/build-matrix automation is the remaining work.
+exist, and CI runs the contract tests and the build matrix.
 
 ## Non-negotiables
 
@@ -52,9 +52,17 @@ tests/
 
 ## Commands
 
-Contract tests and the build matrix will be added with the manifest. Until then,
-changes are validated against the CLI's local fixture workflow and Next's
-`pnpm install && pnpm build` path.
+CI is the gate: `.github/workflows/ci.yml` runs the contract tests and the build
+matrix on every pull request and every push to `main`. Open a pull request and read
+its jobs; do not run the builds locally. Before you push, run only the light checks:
+
+```bash
+bash -n tests/<changed script>.sh
+tests/check-workflows.sh .   # needs actionlint
+```
+
+[tests/README.md](tests/README.md) says what each script checks. A new script needs a
+job in `ci.yml`.
 
 ## Related repositories
 

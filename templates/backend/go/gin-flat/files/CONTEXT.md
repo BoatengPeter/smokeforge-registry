@@ -190,8 +190,9 @@ Rules:
   `telemetry.Fail`. Record names and outcomes, never values, keys, or messages.
 - Every command calls `telemetry.Start` before it connects to anything; it does
   nothing without the feature.
-- `internal/telemetry/deps.go` (build tag `tools`) pins the SDK and exporter
-  versions, so adding or removing the feature never edits `go.mod`. Keep it.
+- The feature adds the OTLP exporters and the runtime metrics to `go.mod`, and
+  removing it takes them out again. The SDK itself stays: the base's tests record
+  spans and metrics with it. No binary links it without the feature.
 
 ## Database (when the Postgres overlay is present)
 

@@ -55,6 +55,10 @@ pub enum StoreError {
     /// The store was called and failed.
     #[error("rate limit store: {0}")]
     Failed(String),
+    /// The shared store has not been reachable yet, and in-process limits decided
+    /// instead. The request follows the decision, and the outage is counted.
+    #[error("rate limit store not reachable yet; limits are in-process")]
+    Fallback(Decision),
 }
 
 /// Takes one request from the bucket identified by `key`.
@@ -187,7 +191,8 @@ impl Store for Breaker {
         }
 
         let result = self.store.take(key, policy).await;
-        self.record(result.is_err());
+        // A fallback has cost nothing, so there is no reason to stop calling.
+        self.record(matches!(result, Err(StoreError::Failed(_))));
 
         result
     }
@@ -254,6 +259,35 @@ mod tests {
 
         let size: usize = store.shards.iter().map(|s| s.lock().unwrap().len()).sum();
         assert!(size <= SHARDS * MAX_SHARD_ENTRIES);
+    }
+
+    struct NotReachableYet(Memory);
+
+    #[async_trait]
+    impl Store for NotReachableYet {
+        async fn take(&self, key: &str, policy: &Policy) -> Result<Decision, StoreError> {
+            self.0
+                .take(key, policy)
+                .await
+                .and_then(|decision| Err(StoreError::Fallback(decision)))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn breaker_never_opens_for_in_process_decisions() {
+        let breaker = Breaker::new(Arc::new(NotReachableYet(Memory::default())));
+        let policy = Policy {
+            name: "test",
+            per_second: 1.0,
+            burst: 2,
+        };
+
+        for request in 0..3 * BREAKER_THRESHOLD {
+            let Err(StoreError::Fallback(decision)) = breaker.take("client", &policy).await else {
+                panic!("want an in-process decision");
+            };
+            assert_eq!(decision.allowed, request < 2);
+        }
     }
 
     #[tokio::test(start_paused = true)]

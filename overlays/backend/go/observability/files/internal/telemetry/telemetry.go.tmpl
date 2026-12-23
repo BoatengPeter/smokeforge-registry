@@ -6,16 +6,13 @@ import (
 	"fmt"
 
 	"{{.module_path}}/internal/config"
-	"{{.module_path}}/internal/version"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.uber.org/zap"
 )
 
@@ -42,7 +39,7 @@ func installSDK(ctx context.Context, cfg config.Config, logger *zap.Logger) (sto
 		return func() {}, nil
 	}
 
-	res, err := newResource(ctx, cfg)
+	res, err := newResource(ctx, cfg, logger)
 	if err != nil {
 		return nil, fmt.Errorf("build telemetry resource: %w", err)
 	}
@@ -102,23 +99,6 @@ func disabledReason(cfg config.Config) string {
 	default:
 		return ""
 	}
-}
-
-// newResource describes this process on every span and metric. Later options
-// win: WithService generates a random service.instance.id, so that the metrics of
-// replicas do not collide, and OTEL_RESOURCE_ATTRIBUTES can replace it.
-func newResource(ctx context.Context, cfg config.Config) (*resource.Resource, error) {
-	return resource.New(
-		ctx,
-		resource.WithService(),
-		resource.WithFromEnv(),
-		resource.WithAttributes(
-			semconv.ServiceName(cfg.TelemetryServiceName()),
-			semconv.ServiceVersion(version.Version()),
-			semconv.DeploymentEnvironmentNameKey.String(cfg.AppEnv),
-		),
-		resource.WithSchemaURL(semconv.SchemaURL),
-	)
 }
 
 // sampler builds OTEL_TRACES_SAMPLER with OTEL_TRACES_SAMPLER_ARG as the

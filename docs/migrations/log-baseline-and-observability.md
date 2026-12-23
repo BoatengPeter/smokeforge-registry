@@ -132,6 +132,12 @@ Things that change for whoever reads the logs:
 
 ### Observability
 
+- **Go modules.** The base no longer lists the OTLP exporters and the runtime
+  instrumentation: the `observability` overlay adds them to `go.mod`. A new reference
+  with the feature has them, so the merge brings them. If you ported an earlier
+  release, delete `internal/telemetry/deps.go`, which only kept them in `go.mod`, and
+  run `go mod tidy`. In a generated project, `smokeforge remove observability` needs
+  smokeforge 0.4.0 or newer.
 - **Dependencies.** PostgreSQL, Redis, RabbitMQ, Meilisearch, object storage, and
   Google sign-in are traced by the ported overlay code. A client you added
   yourself needs its own span: `docs/OBSERVABILITY.md` in the API shows how.
@@ -157,6 +163,34 @@ Things that change for whoever reads the logs:
   the port first and turn telemetry on later. Give the two apps different
   `OTEL_SERVICE_NAME` values, and read the production checklist in
   `docs/OBSERVABILITY.md` before you do.
+
+- **`OTEL_RESOURCE_ATTRIBUTES`.** Values are percent-decoded, a malformed entry is
+  skipped with a warning, and only `service.instance.id` can replace an attribute the
+  app sets. If you set `service.name` or `deployment.environment.name` there, use
+  `OTEL_SERVICE_NAME` and `APP_ENV` instead.
+
+### Two-factor sign-in (`totp`)
+
+Only for a project that has this feature. A login challenge is now good for one
+checked code, and the API records used ones in the table `totp_used_challenges`.
+
+- **Run the new migration before the new API starts**: `00007_totp_used_challenges.sql`
+  in Go, `0006_totp_used_challenges.sql` in Rust. Without the table every second-factor
+  login fails with a 500. If you already have a migration with that number, give the
+  new file the next free one; nothing refers to its name.
+- **Deploying interrupts sign-ins.** In Rust, challenges and Google sign-ins that were
+  started before the deploy are refused, and the user starts again.
+- **Your own `SecondFactor`** needs the new method: `ConsumeChallenge` in Go,
+  `consume_challenge` in Rust.
+
+### Background jobs (`queue:rabbitmq`)
+
+- **Panics.** A handler that panics now fails its job instead of stopping the worker.
+- **Rust errors.** Replace `QueueError::Message(error.to_string())` in your handlers
+  with `QueueError::caused("what you did", error)`, or a timed-out job is recorded as
+  `_OTHER`. A `match` over all variants needs an arm for `Caused`.
+- **Rust and Redis.** In `src/main.rs` take the template's `RedisCache::lazy` and
+  `SharedLimits::start`. `cache` is no longer an `Option`.
 
 ### PostgreSQL backups (`backup:wal-g`)
 
@@ -189,8 +223,10 @@ client, its dependency, and `docs/ERROR_TRACKING.md`. The hooks it uses are in e
 new project, so they arrive with the log baseline either way.
 
 - **Find the other ways out.** Only failures that pass the shared code are reported:
-  panics, `response.WriteInternalError` in Go, `AppError::internal` in Rust, and
-  `toErrorResponse` or an uncaught error in Next.js. Search for handlers that answer
+  panics, `response.WriteInternalError` in Go, `AppError::internal` in Rust,
+  `toErrorResponse` or an uncaught error in Next.js, and in Go and Rust each failed
+  job attempt and scheduled run. Set `SENTRY_DSN` for the worker and the scheduler
+  too. Search for handlers that answer
   500 themselves and let them use it.
 - **Error messages are sent as they are.** Redaction covers keys, not text. Search for
   messages built from data (`fmt.Errorf` with a name or an email address, for

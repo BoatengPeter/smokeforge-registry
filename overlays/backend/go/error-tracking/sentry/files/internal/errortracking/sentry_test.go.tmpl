@@ -163,6 +163,31 @@ func TestReportError(t *testing.T) {
 	})
 }
 
+func TestReportJobFailure(t *testing.T) {
+	t.Parallel()
+
+	_, hub, transport := tracked(t)
+	ctx := sentry.SetHubOnContext(t.Context(), hub)
+	ctx = NewJobContext(ctx, Job{Type: "invoice.send", Attempt: 2})
+	span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})
+
+	// The job ran out of its own time; the worker did not stop.
+	ReportError(trace.ContextWithSpanContext(ctx, span), fmt.Errorf("send: %w", context.DeadlineExceeded))
+
+	event := onlyEvent(t, transport)
+	if event.Tags["app.job.type"] != "invoice.send" || event.Tags["app.job.attempt"] != "2" {
+		t.Errorf("tags = %v, want the job's type and attempt", event.Tags)
+	}
+
+	if _, ok := event.Tags["request_id"]; ok || event.Transaction != "invoice.send" {
+		t.Errorf("transaction %q, tags %v, want no request", event.Transaction, event.Tags)
+	}
+
+	if got := fmt.Sprint(event.Contexts["trace"]["trace_id"]); got != "01000000000000000000000000000000" {
+		t.Errorf("trace ID = %s, want the job's", got)
+	}
+}
+
 func TestReportErrorTraceID(t *testing.T) {
 	t.Parallel()
 

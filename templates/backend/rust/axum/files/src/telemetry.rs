@@ -10,8 +10,9 @@
 //! `proxy-authorization`) are dropped, and secret-looking keys (`password`,
 //! `token`, `access_token`, `refresh_token`, `secret`, `otp`, `api_key`) are
 //! censored, in any case and at any depth. A dotted key such as
-//! `user.password` matches on its last segment, and `-` matches `_`. Never log query strings or
-//! request and response bodies.
+//! `user.password` matches on its last segment, and `-` matches `_`. This covers
+//! log fields, not serialised JSON: a JSON text in one field is a plain string.
+//! Never log query strings or request and response bodies.
 //!
 //! [`spans`] is the other half of the subscriber: it hands `tracing` spans to
 //! OpenTelemetry. Log events never leave through it. [`TracedCall`] is the span

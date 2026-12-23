@@ -49,33 +49,22 @@ ops:
       file: src/main.rs
       anchor: import-cache
       marker: cache-import
-      content: 'use {{.crate_name}}::{cache::redis::RedisCache, ratelimit};'
+      content: 'use {{.crate_name}}::cache::redis::{RedisCache, SharedLimits};'
   - insertAfter:
       file: src/main.rs
       anchor: main-cache
       marker: cache-main
       content: |-
-        let cache = match RedisCache::connect(&config).await {
-            Ok(cache) => Some(cache),
-            Err(error) => {
-                tracing::warn!(error = %error, "cache unavailable; continuing");
-                None
-            }
-        };
-
-        if let Some(cache) = &cache
-            && let Err(error) = cache.ping().await
-        {
-            tracing::warn!(error = %error, "cache ping failed; continuing");
-        }
+        let cache = RedisCache::lazy(&config)?;
   - insertAfter:
       file: src/main.rs
       anchor: router-cache
       marker: cache-rate-limit
       content: |-
-        features.share_rate_limits(
-            cache.map(|cache| std::sync::Arc::new(cache) as std::sync::Arc<dyn ratelimit::Store>),
-        );
+        let timeout = Duration::from_secs(config.redis_timeout_seconds);
+        features.share_rate_limits(Some(std::sync::Arc::new(
+            SharedLimits::start(cache, timeout).await,
+        )));
   - insertAfter:
       file: Makefile
       anchor: cache-phony

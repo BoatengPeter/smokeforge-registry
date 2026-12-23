@@ -35,6 +35,9 @@ to the version and date, and start a new one.
 - With the `observability` feature: every process reports its own
   `service.instance.id`, a random UUID by default, so the metrics of replicas do
   not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.
+- `OTEL_RESOURCE_ATTRIBUTES` works the same in every stack: values are
+  percent-decoded, a malformed entry is skipped with a warning, and only
+  `service.instance.id` can replace an attribute the app sets.
 - The `server started` line's `features` also lists the smokeforge features the
   project was generated with.
 - Unexpected Route Handler errors are logged as `panic recovered` with their

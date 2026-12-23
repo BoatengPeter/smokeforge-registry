@@ -1,7 +1,13 @@
 """Runs one set of HTTP scenarios against a generated API and prints what a
 client can observe. The Go and Rust outputs must be identical.
 
-Usage: run.py BASE_URL LOCK_COMMAND
+Usage: run.py sign-up BASE_URL ACCOUNT_FILE
+       run.py scenarios BASE_URL ACCOUNT_FILE LOCK_COMMAND
+sign-up registers an account, signs in, and writes both to ACCOUNT_FILE. Each
+hashes a password, which can take seconds on a busy machine, so run it against an
+API with the default request timeout. scenarios uses that account and hashes
+nothing it waits for; run it against an API with a two-second request timeout, the
+same JWT_SECRET, and the same database.
 LOCK_COMMAND must hold an exclusive lock on library_items for three seconds; it
 makes a real request slow without adding test routes to the templates.
 """
@@ -16,8 +22,9 @@ import time
 import urllib.parse
 import uuid
 
-BASE = urllib.parse.urlparse(sys.argv[1])
-LOCK = shlex.split(sys.argv[2])
+MODE, ACCOUNT_FILE = sys.argv[1], sys.argv[3]
+BASE = urllib.parse.urlparse(sys.argv[2])
+LOCK = shlex.split(sys.argv[4]) if MODE == "scenarios" else []
 LIBRARY = "/api/v1/library"
 LOGIN = "/api/v1/auth/login"
 
@@ -71,13 +78,25 @@ def while_locked(action):
         holder.wait()
 
 
-def main():
-    email = f"{uuid.uuid4()}@example.com"
-    password = "Correct-horse-battery-9"
-    account = {"email": email, "password": password}
-    results = {"register": observe(call("POST", "/api/v1/auth/register", account))}
-    _, tokens = call("POST", LOGIN, account)
-    auth = {"Authorization": f"Bearer {tokens['access_token']}"}
+def sign_up():
+    account = {"email": f"{uuid.uuid4()}@example.com", "password": "Correct-horse-battery-9"}
+    registered = observe(call("POST", "/api/v1/auth/register", account))
+    response, tokens = call("POST", LOGIN, account)
+    if registered["status"] != 201 or response.status != 200:
+        print(f"sign-up: register {registered}, login {response.status} {tokens}", file=sys.stderr)
+        return 1
+    with open(ACCOUNT_FILE, "w") as file:
+        json.dump({"account": account, "register": registered, "access_token": tokens["access_token"]}, file)
+    return 0
+
+
+def scenarios():
+    with open(ACCOUNT_FILE) as file:
+        saved = json.load(file)
+    account = saved["account"]
+    password = account["password"]
+    results = {"register": saved["register"]}
+    auth = {"Authorization": f"Bearer {saved['access_token']}"}
 
     def item(title="item"):
         return {"id": str(uuid.uuid4()), "title": title, "description": "", "status": "draft", "tags": []}
@@ -153,4 +172,4 @@ def main():
     return 1 if wrong else 0
 
 
-sys.exit(main())
+sys.exit(sign_up() if MODE == "sign-up" else scenarios())

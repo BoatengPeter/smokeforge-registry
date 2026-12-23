@@ -24,7 +24,7 @@ sent to it.
 | `OTEL_TRACES_SAMPLER_ARG` | `1.0` | The ratio, from 0 to 1. Keep 1.0 locally; about 0.1 suits busy production. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
 | `OTEL_BSP_SCHEDULE_DELAY` | `5000` | Milliseconds between span exports. |
-| `OTEL_RESOURCE_ATTRIBUTES` | empty | More resource attributes for every span and metric, as `key=value,key=value`. A `service.instance.id` here replaces the default, a random UUID that each process generates when it starts. |
+| `OTEL_RESOURCE_ATTRIBUTES` | empty | More resource attributes for every span and metric, as `key=value,key=value` with percent-encoded values (`%2C` is a comma). A `service.instance.id` here replaces the default, a random UUID that each process generates when it starts; an empty one stays empty. Nothing else the app sets can be replaced: use the settings above for the service name, `APP_ENV` for the environment. A malformed entry is skipped with a warning that gives its position. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | The only supported protocol. Startup fails on any other value. |
 
 The exporters also read the standard `OTEL_EXPORTER_OTLP_HEADERS`,

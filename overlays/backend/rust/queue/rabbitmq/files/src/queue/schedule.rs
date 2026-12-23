@@ -3,11 +3,14 @@
 use opentelemetry::KeyValue;
 
 use super::QueueError;
-use crate::telemetry::{TracedCall, error_type};
+use crate::{
+    error_tracking::{self, Failure, JobInfo},
+    telemetry::{TracedCall, error_type},
+};
 
 /// Runs one scheduled job in a root span named `run {kind}`, so everything it
 /// does belongs to one trace. `schedule` is written like a cron schedule, for
-/// example `@every 60s`.
+/// example `@every 60s`. A failed run is reported to error tracking once.
 ///
 /// # Errors
 ///
@@ -26,6 +29,22 @@ pub async fn run_scheduled<T>(
     call.set_attribute(KeyValue::new("app.job.type", kind.to_owned()));
     call.set_attribute(KeyValue::new("app.job.schedule", schedule.to_owned()));
     crate::telemetry::log_trace_ids(call.span());
+    error_tracking::set_job(
+        call.span(),
+        JobInfo {
+            kind: kind.to_owned(),
+            attempt: 0,
+        },
+    );
+
+    let work = async {
+        let result = work.await;
+        if let Err(error) = &result {
+            error_tracking::report(Failure::Job(&error.to_string()));
+        }
+
+        result
+    };
 
     call.run(work, |error| error_type(error)).await
 }

@@ -39,7 +39,7 @@ use {{.crate_name}}::{
     Features, app_with_features,
     config::Config,
     json::ValidJson,
-    ratelimit::{Decision, Policy, Store, StoreError},
+    ratelimit::{Decision, Memory, Policy, Store, StoreError},
     state::AppState,
     telemetry::{self, JsonLines},
 };
@@ -74,6 +74,20 @@ struct Broken;
 impl Store for Broken {
     async fn take(&self, _: &str, _: &Policy) -> Result<Decision, StoreError> {
         Err(StoreError::Failed("down".to_owned()))
+    }
+}
+
+/// A shared store that has not been reachable yet.
+#[derive(Default)]
+struct NotReachableYet(Memory);
+
+#[async_trait]
+impl Store for NotReachableYet {
+    async fn take(&self, key: &str, policy: &Policy) -> Result<Decision, StoreError> {
+        self.0
+            .take(key, policy)
+            .await
+            .and_then(|decision| Err(StoreError::Fallback(decision)))
     }
 }
 
@@ -481,6 +495,21 @@ async fn store_errors_are_counted_even_while_the_breaker_is_open() {
     let (status, _) = app.send((0..8).map(|_| request("GET", "/items/1"))).await;
 
     assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        app.series("http.server.rate_limit.store_errors"),
+        BTreeMap::from([(pairs(&[("policy", "anonymous")]), 8)])
+    );
+}
+
+#[tokio::test]
+async fn in_process_limits_apply_and_count_as_store_errors() {
+    let mut app = Recorded::new();
+    app.config.rate_limit_per_second = 0.001;
+    app.config.rate_limit_burst = 2;
+    app.store = Some(Arc::new(NotReachableYet::default()));
+    let (status, _) = app.send((0..8).map(|_| request("GET", "/items/1"))).await;
+
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(
         app.series("http.server.rate_limit.store_errors"),
         BTreeMap::from([(pairs(&[("policy", "anonymous")]), 8)])

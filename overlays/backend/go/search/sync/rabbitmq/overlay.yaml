@@ -14,8 +14,8 @@ ops:
       anchor: import-search-sync
       marker: search-sync:rabbitmq-import
       content: |
-        searchsync "{{.module_path}}/internal/search/sync"
         syncrabbit "{{.module_path}}/internal/queue/rabbitmq"
+        searchsync "{{.module_path}}/internal/search/sync"
   - insertAfter:
       file: cmd/api/main.go
       anchor: search-indexer

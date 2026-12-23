@@ -49,6 +49,9 @@ to the version and date, and start a new one.
 - With the `observability` feature: every process reports its own
   `service.instance.id`, a random UUID by default, so the metrics of replicas do
   not collide. `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=...` overrides it.
+- `OTEL_RESOURCE_ATTRIBUTES` works the same in every stack: values are
+  percent-decoded, a malformed entry is skipped with a warning, and only
+  `service.instance.id` can replace an attribute the app sets.
 - The `server started` line's `features` also lists the smokeforge features
   the project was generated with.
 - With the `error-tracking:sentry` feature: panics and unexpected errors are
@@ -56,6 +59,9 @@ to the version and date, and start a new one.
   environment, `request_id`, and route, and the trace ID when `observability` is
   on. Request headers, bodies, and query strings are never sent, and secrets are
   redacted as in the logs. See `docs/ERROR_TRACKING.md`.
+- With the `error-tracking:sentry` and `queue:rabbitmq` features: each failed job
+  attempt and each failed scheduled run is one Sentry event, with the job's type,
+  attempt, and trace ID, and never its payload.
 
 ### Changed
 
@@ -68,6 +74,17 @@ to the version and date, and start a new one.
   replaces them.
 - The development console format is the log baseline's own `key=value` format,
   without colours, so it is redacted too.
+- With the `queue:rabbitmq` feature: a job handler that panics fails its job, which
+  is then retried or dead-lettered. It used to stop the worker.
+- `QueueError` has a new variant, `Caused`, which keeps the error behind a failed
+  job. Build it with `QueueError::caused("what you did", error)`. Code that matches
+  every variant needs a new arm. With `search:meilisearch`,
+  `SearchError::Unavailable` holds the error too instead of its text:
+  `SearchError::Unavailable("engine down".into())`.
+- `StoreError` of the rate limiter has a new variant, `Fallback`: a decision made
+  with in-process limits.
+- With the `cache:redis` feature: a `REDIS_URL` that cannot be parsed stops the
+  startup.
 
 ### Fixed
 
@@ -80,5 +97,17 @@ to the version and date, and start a new one.
   enabled, as SQLx does after a query. The next span on that thread was dropped.
 - Object storage works on a port that is not the default, as in local
   development. The port was missing from the signature, so uploads got a 403.
+- A job that ran out of time has `error.type=timeout` on its span instead of
+  `_OTHER`.
+- With the `cache:redis` feature: an API that started without Redis shares its rate
+  limits as soon as Redis is reachable. It used to need a restart. Until then its
+  in-process limits count in `http.server.rate_limit.store_errors`.
+
+### Security
+
+- With the `totp` feature: a login challenge is good for one checked code. After a
+  right or a wrong code it is refused, on every instance. Run the new migration
+  before you deploy; sign-ins that are waiting for a code during the deploy have to
+  start again.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

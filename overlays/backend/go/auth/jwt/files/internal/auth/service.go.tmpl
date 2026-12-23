@@ -138,22 +138,28 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 	return LoginResult{Tokens: &pair}, nil
 }
 
-// CompleteMFA verifies a TOTP or recovery code and issues tokens.
+// CompleteMFA verifies a TOTP or recovery code and issues tokens. A challenge is
+// good for one code: it is used up before the code is checked, so neither a wrong
+// code nor two requests at once give a second try.
 func (s *Service) CompleteMFA(ctx context.Context, challenge, code string) (TokenPair, error) {
 	if s.secondFactor == nil {
 		return TokenPair{}, ErrMFAUnavailable
 	}
 
-	userID, err := s.tokens.ParseMFA(challenge)
+	parsed, err := s.tokens.ParseMFA(challenge)
 	if err != nil {
 		return TokenPair{}, ErrInvalidToken
 	}
 
-	if err := s.secondFactor.Verify(ctx, userID, code); err != nil {
+	if err := s.secondFactor.ConsumeChallenge(ctx, parsed); err != nil {
 		return TokenPair{}, err
 	}
 
-	user, err := s.store.GetUserByID(ctx, userID)
+	if err := s.secondFactor.Verify(ctx, parsed.UserID, code); err != nil {
+		return TokenPair{}, err
+	}
+
+	user, err := s.store.GetUserByID(ctx, parsed.UserID)
 	if err != nil {
 		return TokenPair{}, err
 	}

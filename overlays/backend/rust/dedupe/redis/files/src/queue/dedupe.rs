@@ -19,10 +19,10 @@ pub struct RedisDeduplicator {
 impl RedisDeduplicator {
     pub async fn connect(config: &Config) -> Result<Self, QueueError> {
         let client = redis::Client::open(config.redis_url.as_str())
-            .map_err(|error| QueueError::Message(format!("redis configuration: {error}")))?;
+            .map_err(|error| QueueError::caused("redis configuration", error))?;
         let connection = Connection::connect(client)
             .await
-            .map_err(|error| QueueError::Message(format!("redis connection: {error}")))?;
+            .map_err(|error| QueueError::caused("redis connection", error))?;
 
         Ok(Self {
             connection,
@@ -45,7 +45,7 @@ impl Deduplicator for RedisDeduplicator {
             .arg(key)
             .query_async(&mut connection)
             .await
-            .map_err(|error| QueueError::Message(format!("check dedupe marker: {error}")))?;
+            .map_err(|error| QueueError::caused("check dedupe marker", error))?;
 
         Ok(exists > 0)
     }
@@ -60,7 +60,7 @@ impl Deduplicator for RedisDeduplicator {
             .arg(self.ttl_seconds)
             .query_async(&mut connection)
             .await
-            .map_err(|error| QueueError::Message(format!("write dedupe marker: {error}")))?;
+            .map_err(|error| QueueError::caused("write dedupe marker", error))?;
 
         Ok(())
     }
@@ -84,8 +84,21 @@ fn dedupe_key(prefix: &str, job_id: Uuid) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{dedupe_key, key_prefix};
+    use std::io;
+
+    use super::{QueueError, dedupe_key, key_prefix};
+    use crate::telemetry::error_type;
     use uuid::Uuid;
+
+    #[test]
+    fn a_redis_timeout_stays_a_timeout() {
+        let timeout = redis::RedisError::from(io::Error::from(io::ErrorKind::TimedOut));
+
+        assert_eq!(
+            error_type(&QueueError::caused("check dedupe marker", timeout)),
+            "timeout"
+        );
+    }
 
     #[test]
     fn uses_service_name_when_prefix_is_blank() {

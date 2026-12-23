@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH expired AS (\n                 DELETE FROM totp_used_challenges\n                 WHERE id IN (\n                     SELECT old.id\n                     FROM totp_used_challenges AS old\n                     WHERE old.expires_at < now() - interval '1 hour'\n                     ORDER BY old.expires_at\n                     LIMIT 100\n                     FOR UPDATE SKIP LOCKED\n                 )\n             )\n             INSERT INTO totp_used_challenges (id, expires_at)\n             VALUES ($1, $2)\n             ON CONFLICT (id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f4b2ce0a82175667d16fc177b3454ff706974360687adf4faef5ce515707d452"
+}

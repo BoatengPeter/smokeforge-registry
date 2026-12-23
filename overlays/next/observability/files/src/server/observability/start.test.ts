@@ -48,7 +48,10 @@ describe("resource", () => {
   it("names the process with a random UUID", () => {
     delete process.env.OTEL_RESOURCE_ATTRIBUTES;
 
-    expect(buildResource(settings).attributes).toEqual({
+    expect(buildResource(settings, capture().logger).attributes).toEqual({
+      "telemetry.sdk.language": "nodejs",
+      "telemetry.sdk.name": "opentelemetry",
+      "telemetry.sdk.version": expect.any(String),
       "service.name": "shop-web",
       "service.version": "1.0.0",
       "deployment.environment.name": "staging",
@@ -56,10 +59,25 @@ describe("resource", () => {
     });
   });
 
-  it("takes the instance ID from OTEL_RESOURCE_ATTRIBUTES", () => {
-    process.env.OTEL_RESOURCE_ATTRIBUTES = "service.instance.id=replica-7";
+  it.each(["replica-7", ""])("takes the instance ID %j from OTEL_RESOURCE_ATTRIBUTES", (id) => {
+    process.env.OTEL_RESOURCE_ATTRIBUTES = `service.instance.id=${id}`;
 
-    expect(buildResource(settings).attributes["service.instance.id"]).toBe("replica-7");
+    expect(buildResource(settings, capture().logger).attributes["service.instance.id"]).toBe(id);
+  });
+
+  it("lets OTEL_RESOURCE_ATTRIBUTES add attributes but not replace the app's own", () => {
+    process.env.OTEL_RESOURCE_ATTRIBUTES =
+      "service.name=x,service.version=x,deployment.environment.name=x,telemetry.sdk.name=x,oops,team=core";
+    const { lines, logger } = capture();
+
+    expect(buildResource(settings, logger).attributes).toMatchObject({
+      "service.name": "shop-web",
+      "service.version": "1.0.0",
+      "deployment.environment.name": "staging",
+      "telemetry.sdk.name": "opentelemetry",
+      team: "core",
+    });
+    expect(lines).toEqual([expect.objectContaining({ level: "warn", position: 5 })]);
   });
 });
 

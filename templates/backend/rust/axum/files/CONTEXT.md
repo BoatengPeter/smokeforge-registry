@@ -26,8 +26,10 @@ before changing code.
   `set-cookie`, `x-api-key`, or `proxy-authorization` are dropped, and
   `password`, `token`, `access_token`, `refresh_token`, `secret`, `otp`, and
   `api_key` become `[REDACTED]`, in any case and at any depth (dotted names
-  such as `user.password` match on their last segment; `-` matches `_`). It is
-  a safety net: never log query strings, headers, or request and response
+  such as `user.password` match on their last segment; `-` matches `_`). It
+  covers **log fields, not serialised JSON**: a JSON text in one field, such as
+  `body = %value`, is a plain string to it, and secrets inside stay readable. Log
+  the parts you need as fields of their own. Redaction is a safety net: never log query strings, headers, or request and response
   bodies.
 - `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
   stops startup with a config error.
@@ -70,7 +72,8 @@ before changing code.
   every line of the request carries `trace_id` and `span_id`.
 - `src/metrics.rs` creates every instrument once. The rate limiter counts
   `http.server.rate_limit.decisions` (`policy`, `outcome`) and
-  `http.server.rate_limit.store_errors` (`policy`); the JSON extractors count
+  `http.server.rate_limit.store_errors` (`policy`), also for a decision made with
+  in-process limits because the shared store is not reachable yet; the JSON extractors count
   `http.server.unknown_json_fields` (`outcome`).
 - Metric attributes stay low-cardinality: route patterns and fixed outcomes,
   never raw paths, IDs, or user input. Never record secrets in span fields or

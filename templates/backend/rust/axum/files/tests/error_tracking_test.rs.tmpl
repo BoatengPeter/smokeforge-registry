@@ -33,6 +33,7 @@ impl Reporter for Recorder {
                 assert!(stack.is_some(), "an error is reported with its stack");
                 format!("error: {detail}")
             }
+            Failure::Job(error) => format!("job: {error}"),
         };
         self.0
             .lock()

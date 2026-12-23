@@ -30,6 +30,9 @@ type EmailSender interface {
 // SecondFactor verifies a user's configured second factor.
 type SecondFactor interface {
 	Required(ctx context.Context, userID uuid.UUID) (bool, error)
+	// ConsumeChallenge records that a code is about to be checked for the
+	// challenge. It returns ErrInvalidToken when that has happened before.
+	ConsumeChallenge(ctx context.Context, challenge MFAChallenge) error
 	Verify(ctx context.Context, userID uuid.UUID, code string) error
 }
 

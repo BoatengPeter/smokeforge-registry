@@ -1,13 +1,23 @@
-use std::{sync::LazyLock, time::Duration};
+use std::{
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use redis::Script;
 
 use super::RedisCache;
-use crate::ratelimit::{Decision, Policy, Store, StoreError};
+use crate::ratelimit::{Decision, Memory, Policy, Store, StoreError};
 
 /// Keeps a slow Redis from eating into the request budget.
 const TIMEOUT: Duration = Duration::from_millis(250);
+
+/// The wait between two attempts to reach Redis at first, and at most.
+const RETRY_MIN: Duration = Duration::from_secs(1);
+const RETRY_MAX: Duration = Duration::from_secs(10);
 
 /// GCRA in one atomic step on the Redis clock, so instances with skewed clocks
 /// share one limit. Times are microseconds.
@@ -53,5 +63,64 @@ impl Store for RedisCache {
             retry_after: Duration::from_micros(retry_after),
             reset_after: Duration::from_micros(reset_after),
         })
+    }
+}
+
+/// Rate limits shared through Redis. Until Redis has answered for the first time
+/// they are in-process, and a background task keeps trying to reach it. A later
+/// outage is the business of the limiter, which lets requests through.
+pub struct SharedLimits {
+    redis: RedisCache,
+    answered: Arc<AtomicBool>,
+    memory: Memory,
+}
+
+impl SharedLimits {
+    /// Waits at most `timeout` for Redis, and does not fail without it.
+    pub async fn start(redis: RedisCache, timeout: Duration) -> Self {
+        let answered = Arc::new(AtomicBool::new(false));
+
+        match redis.within(timeout).ping().await {
+            Ok(()) => answered.store(true, Ordering::Release),
+            Err(error) => {
+                tracing::warn!(%error, "cache unavailable; rate limits are in-process until it answers");
+                tokio::spawn(wait_for(redis.clone(), timeout, Arc::clone(&answered)));
+            }
+        }
+
+        Self {
+            redis,
+            answered,
+            memory: Memory::default(),
+        }
+    }
+}
+
+async fn wait_for(redis: RedisCache, timeout: Duration, answered: Arc<AtomicBool>) {
+    let mut wait = RETRY_MIN;
+
+    loop {
+        tokio::time::sleep(wait).await;
+        if redis.within(timeout).ping().await.is_ok() {
+            break;
+        }
+        wait = (wait * 2).min(RETRY_MAX);
+    }
+
+    answered.store(true, Ordering::Release);
+    tracing::info!("cache available; rate limits are shared");
+}
+
+#[async_trait]
+impl Store for SharedLimits {
+    async fn take(&self, key: &str, policy: &Policy) -> Result<Decision, StoreError> {
+        if self.answered.load(Ordering::Acquire) {
+            return self.redis.take(key, policy).await;
+        }
+
+        self.memory
+            .take(key, policy)
+            .await
+            .and_then(|decision| Err(StoreError::Fallback(decision)))
     }
 }

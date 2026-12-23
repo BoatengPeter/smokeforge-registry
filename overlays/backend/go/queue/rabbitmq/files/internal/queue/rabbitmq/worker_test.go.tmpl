@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
+	"{{.module_path}}/internal/errortracking"
 	"{{.module_path}}/internal/queue"
 	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 type fakeAcknowledger struct {
@@ -155,5 +157,48 @@ func TestWorkerRequeuesWhenRetryPublishFails(t *testing.T) {
 
 	if !acknowledger.nacked || !acknowledger.requeue {
 		t.Fatalf("nacked=%t requeue=%t", acknowledger.nacked, acknowledger.requeue)
+	}
+}
+
+type handlerFunc func(context.Context, queue.Job) error
+
+func (f handlerFunc) Handle(ctx context.Context, job queue.Job) error { return f(ctx, job) }
+
+func TestWorkerRetriesPanickedJob(t *testing.T) {
+	t.Parallel()
+
+	acknowledger := &fakeAcknowledger{}
+	publisher := &fakeRetryPublisher{}
+	core, logs := observer.New(zap.ErrorLevel)
+	worker := testWorker(publisher, handlerFunc(func(context.Context, queue.Job) error { panic("no order") }))
+	worker.logger = zap.New(core)
+
+	worker.handleDelivery(t.Context(), testDelivery(t, 0, acknowledger))
+
+	if !publisher.retried || !acknowledger.acked {
+		t.Errorf("retried=%t acked=%t, want a retry", publisher.retried, acknowledger.acked)
+	}
+
+	panics := logs.FilterMessage("panic recovered")
+	if panics.Len() != 1 || panics.All()[0].ContextMap()["stack"] == "" {
+		t.Errorf("logged %v, want one panic with its stack", logs.All())
+	}
+}
+
+func TestWorkerNamesTheJobInTheHandlersContext(t *testing.T) {
+	t.Parallel()
+
+	var got errortracking.Job
+
+	worker := testWorker(&fakeRetryPublisher{}, handlerFunc(func(ctx context.Context, _ queue.Job) error {
+		got, _ = errortracking.JobFromContext(ctx)
+
+		return nil
+	}))
+
+	worker.handleDelivery(t.Context(), testDelivery(t, 2, &fakeAcknowledger{}))
+
+	if want := (errortracking.Job{Type: "test.job", Attempt: 2}); got != want {
+		t.Errorf("job = %+v, want %+v", got, want)
 	}
 }

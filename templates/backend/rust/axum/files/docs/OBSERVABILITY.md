@@ -22,7 +22,7 @@ no-op: nothing is recorded or exported, and the settings do nothing.
 | `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Follows the caller's sampling decision and samples new traces by ratio. Also accepted: `parentbased_always_on`, `parentbased_always_off`, `traceidratio`, `always_on`, `always_off`. |
 | `OTEL_TRACES_SAMPLER_ARG` | `1.0` | The ratio, from 0 to 1. Keep 1.0 locally; about 0.1 suits busy production. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
-| `OTEL_RESOURCE_ATTRIBUTES` | empty | More resource attributes for every span and metric, as `key=value,key=value`. A `service.instance.id` here replaces the default, a random UUID that each process generates when it starts. |
+| `OTEL_RESOURCE_ATTRIBUTES` | empty | More resource attributes for every span and metric, as `key=value,key=value` with percent-encoded values (`%2C` is a comma). A `service.instance.id` here replaces the default, a random UUID that each process generates when it starts; an empty one stays empty. Nothing else the app sets can be replaced: use the settings above for the service name, `APP_ENV` for the environment. A malformed entry is skipped with a warning that gives its position. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | The only supported protocol. Startup fails on any other value. |
 
 The exporters also read the standard `OTEL_EXPORTER_OTLP_HEADERS`,
@@ -65,8 +65,10 @@ Shutdown flushes pending spans and metrics within `SHUTDOWN_TIMEOUT_SECONDS`.
 - **Hardening counters**, with the same names and attributes in every stack:
   - `http.server.rate_limit.decisions`: `policy` (`anonymous`, `user`, `write`,
     `login`) and `outcome` (`allowed`, `limited`);
-  - `http.server.rate_limit.store_errors`: `policy`. Each one is a request let
-    through because the limiter store failed;
+  - `http.server.rate_limit.store_errors`: `policy`. Each one is a request that the
+    shared limiter store did not decide: it was let through because the store
+    failed, or decided with in-process limits because the store has not been
+    reachable since the start;
   - `http.server.unknown_json_fields`: `outcome` (`logged` or `rejected`).
     Keep `JSON_UNKNOWN_FIELDS=log` until the logged count stays at zero, then
     switch to `reject`.

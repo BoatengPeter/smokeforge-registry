@@ -1,9 +1,13 @@
 # Registry verification
 
-CI (`.github/workflows/ci.yml`) runs only when started by hand, to save
-Actions minutes: use the Actions tab or `gh workflow run ci.yml --ref <branch>`.
-Pushes and pull requests do not trigger it. Run the scripts below locally for
-the templates a change touches.
+CI (`.github/workflows/ci.yml`) is the gate. It runs every script below on each pull
+request and each push to `main`, and a newer push cancels the run it replaces. Start
+it by hand with `gh workflow run ci.yml --ref <branch>`.
+
+Do not run the builds locally: they need many gigabytes and many minutes. Before you
+push, run the light checks: `bash -n` on the scripts you changed and
+`tests/check-workflows.sh .`, which lints the registry's own workflows too. Run a
+single script locally only to debug a failed job.
 
 `verify-templates.sh` builds generated Go projects from this registry and
 validates them, including `golangci-lint run ./...` against each project's own
@@ -12,6 +16,9 @@ validates them, including `golangci-lint run ./...` against each project's own
 `verify-rust-templates.sh` builds `rust/axum` with the base and `api` presets,
 runs rustfmt, clippy, tests, and the release build, and checks database, auth,
 Docker, CI, and Rust skill files.
+
+`verify-next.sh` lints, type-checks, and unit-tests a generated Next.js app with
+`observability`, `error-tracking:sentry`, and `auth:bff`.
 
 `verify-android.sh` generates standalone and fullstack Android projects and runs
 their tests, lint, and debug APK builds. It requires `SMOKEFORGE_BIN`, an Android
@@ -58,7 +65,10 @@ ignores code blocks and the agent skills, which are pinned copies. Each run of
 
 `verify-contract.sh` starts a generated Go API and a generated Rust API, runs
 the scenarios in `contract/run.py` against both, and fails on any difference a
-client could see. It needs `DATABASE_SERVER`, a PostgreSQL URL without a
+client could see. Each API runs twice: first with the default request timeout, to
+register and sign in, because hashing a password can take seconds on a busy machine,
+and then with a two-second one for the scenarios, which must time out before the
+three-second lock ends. It needs `DATABASE_SERVER`, a PostgreSQL URL without a
 database name, and `psql` (or `PSQL` set to a command that runs it).
 
 It then checks the **log baseline** of the Go API, the Rust API, and a
@@ -91,6 +101,9 @@ scenario set: Next.js does not answer the API error-contract scenarios.
 - `LOG_REQUESTS=false` writes no request line;
 - `X-Forwarded-For` sets `client.address` only when the peer is in
   `TRUSTED_PROXIES`;
+- a client that sends `X-Peer-Address` and `X-Peer-Protocol`, the headers in which
+  the Next.js app hands itself the connection's address, does not choose its
+  `client.address`;
 - no value of a secret-looking environment variable appears in stdout, nor a
   secret planted in the `Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
   and `Proxy-Authorization` headers, the query string, and nested,
@@ -107,8 +120,9 @@ lines that are not JSON objects. It needs `node` and `pnpm` too.
 `verify-telemetry.sh` checks the **observability** contract with a fake
 OTLP/HTTP receiver (`contract/otlp.py`), driven by `contract/telemetry.py`. The receiver listens on
 127.0.0.1 and decodes OTLP protobuf itself, so the run is hermetic and needs no
-protobuf package, database, or collector. `verify-contract.sh` runs it at the
-end; run it alone with `SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the stacks,
+protobuf package, database, or collector. CI runs one job per scenario, each with all
+its stacks, because the script compares the stacks of one run. It needs
+`SMOKEFORGE_BIN` set (`TELEMETRY_STACK` picks the stacks,
 default `"go/gin-flat rust/axum next"`; `TELEMETRY_WORKDIR` keeps the generated
 projects and summaries for a rerun; `CARGO_TARGET_DIR` reuses a Rust build). It
 generates three APIs per stack (two for Next.js), adds test-only routes (a parameterised route, a
@@ -134,15 +148,16 @@ JSON-binding route, and a route that answers 500) to the copies, and checks:
     `app.ping.calls` example;
   - `http.server.unknown_json_fields{outcome="logged"}` and
     `http.server.rate_limit.decisions` (allowed and limited, by `policy`);
+  - `OTEL_RESOURCE_ATTRIBUTES` adds percent-decoded attributes and may set
+    `service.instance.id`, also to nothing, but replaces no other attribute of the
+    app; each malformed entry is one warning with its position, and is skipped;
   - only `/v1/traces` and `/v1/metrics` are used (no OTLP logs), as protobuf;
 - **without the feature:** an endpoint and a `traceparent` change nothing: no
   export, no `trace_id` on log lines, no telemetry lines;
 - **with `observability` and `cache:redis`, and Redis unreachable:** requests
   still succeed and `http.server.rate_limit.store_errors` counts them by
-  `policy`. Go is pointed at a closed port. The Rust API picks its store at
-  startup and falls back to in-process limits when Redis is down then, so
-  `telemetry.py` serves a Redis stand-in until the API is ready and then takes
-  it down.
+  `policy`. `REDIS_URL` names a closed port. Go lets the requests through; Rust
+  uses in-process limits.
 
 Each mode prints a summary with the name, type, unit, and attribute keys of
 every metric the app defines. The script diffs each stack's summaries with those
@@ -158,10 +173,13 @@ Next.js has these further exceptions, which `comparable` in the script leaves ou
   server span is found by walking up to the incoming `traceparent`, and the
   spans it emits are also checked for query strings.
 
-`verify-telemetry.sh` then checks the **dependency spans** of a generated Go and a
-generated Rust project. These scenarios need `docker` and `curl`. Each one starts only the
+`verify-telemetry.sh` then checks **Redis recovery** and the **dependency spans** of a
+generated Go and a generated Rust project. These scenarios need `docker` and `curl`. Each one starts only the
 containers it uses, on random ports of 127.0.0.1, and removes them when it ends:
 
+- **recovery** (Redis; `cache:redis`): the API starts while nothing listens on Redis's
+  port, answers, warns once, and counts store errors. Then Redis starts there, and
+  without a restart the shared limiter is used and no more errors are counted.
 - **data** (PostgreSQL, MinIO; `database:postgres`, `auth:jwt`, `media`): an
   account's `INSERT` is a client span under the request, with placeholders in
   the query text and the planted email and password nowhere in the trace; a
@@ -180,7 +198,7 @@ Each scenario also checks that nothing outside a request makes a client span. It
 summary is keyed by dependency and holds no addresses, and the Rust one must
 equal the Go one. The job destination is checked per stack and then left out of
 the diff: Go publishes to an exchange, Rust straight to the queue. `TELEMETRY_SCENARIOS` picks from `contract` (everything above
-that needs no container), `data`, `jobs`, and `search`; the default is all four,
+that needs no container), `recovery`, `data`, `jobs`, and `search`; the default is all,
 and `TELEMETRY_SCENARIOS=contract` runs without docker.
 
 `verify-propagation.sh` checks **trace propagation in a workspace**. It generates
@@ -189,7 +207,7 @@ and without `withApi`) that fetch the API and then a third party, and checks wit
 the same receiver that one request is one trace spanning both services, with and
 without an incoming `traceparent`, and that the third party receives no
 `traceparent`, `tracestate`, or `baggage`. It also checks that SIGTERM flushes
-pending spans and metrics. `verify-contract.sh` runs it last;
+pending spans and metrics.
 `PROPAGATION_WORKDIR` keeps the workspace for a rerun.
 
 `verify-error-tracking.sh` checks **`error-tracking:sentry`** with a fake Sentry
@@ -214,12 +232,17 @@ stack:
   - there is no trace ID, only events are sent (no transactions or sessions), and a
     panic right before SIGTERM still arrives;
 - **`traces`:** the same with `observability` on. Events and log lines carry the trace
-  ID of the incoming `traceparent`, and Sentry's own requests are not traced.
+  ID of the incoming `traceparent`, and Sentry's own requests are not traced;
+- **`jobs`** (Go and Rust; needs `docker` for a throwaway RabbitMQ): the heartbeat job
+  of the generated copy fails with an error, and with a panic when it is retried.
+  There is one event per `job failed` line, with the job's type, attempt, and trace ID
+  and without its payload. Then RabbitMQ stops, and each failed scheduled run is one
+  event. Without `SENTRY_DSN` the same jobs send nothing.
 
 The summaries of the stacks are diffed. `ERROR_TRACKING_STACK` picks the stacks
 (default `"go/gin-flat rust/axum next"`), `ERROR_TRACKING_STEPS` the steps, and
-`ERROR_TRACKING_WORKDIR` keeps the projects for a rerun. `verify-contract.sh` runs
-all three.
+`ERROR_TRACKING_WORKDIR` keeps the projects for a rerun. CI runs `jobs` in a job of its
+own.
 
 `verify-alert-rules.sh` checks the **monitoring files** without generating a
 project or needing `SMOKEFORGE_BIN`: `promtool` accepts every rule file, the unit
@@ -251,8 +274,7 @@ from it, runs the app as a process, and queries through Grafana
 `LOCAL_STACK_WORKDIR` keeps the generated projects for a rerun, and
 `LOCAL_STACK_KEEP=1` leaves Grafana running on port 13001 (`GRAFANA_PORT`) to look
 at. The image needs about 4 GB of free disk. In CI it is the
-`verify-local-stack` job, one runner per stack; like the whole workflow, it runs
-only when started by hand.
+`verify-local-stack` job, one runner per stack.
 
 `verify-postgres-backup.sh` archives to MinIO, checks the archiver metrics that the
 backup alerts read, drops a table, and restores to just before the drop by
@@ -268,7 +290,7 @@ The generated project's files are mounted into containers. Docker Desktop mounts
 folders it shares, which may not include `/tmp`: set `TMPDIR` to a folder in your home
 directory there.
 
-`verify-templates.sh` also runs the Go database tests when `TEST_DATABASE_URL`
+`verify-templates.sh` also runs the Go database, library, and TOTP replay tests when `TEST_DATABASE_URL`
 is set. The Rust tests use `TEST_DATABASE_URL` and `TEST_REDIS_URL` the same way.
 
 All other scripts require `SMOKEFORGE_BIN` pointing to a built smokeforge binary.

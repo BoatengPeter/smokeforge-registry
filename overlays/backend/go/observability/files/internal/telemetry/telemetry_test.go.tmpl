@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"{{.module_path}}/internal/config"
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -69,52 +67,6 @@ func TestStartWithoutExport(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestNewResource(t *testing.T) {
-	const instanceID = "service.instance.id"
-
-	resourceValue := func(t *testing.T, key attribute.Key) string {
-		t.Helper()
-
-		res, err := newResource(t.Context(), telemetryConfig())
-		if err != nil {
-			t.Fatalf("newResource() = %v", err)
-		}
-
-		value, _ := res.Set().Value(key)
-
-		return value.AsString()
-	}
-
-	t.Run("random instance id by default", func(t *testing.T) {
-		t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
-
-		first, second := resourceValue(t, instanceID), resourceValue(t, instanceID)
-		if id, err := uuid.Parse(first); err != nil || id.Version() != 4 {
-			t.Errorf("%s = %q, want a version 4 UUID", instanceID, first)
-		}
-
-		if first == second {
-			t.Errorf("two resources share %s %q, want one per process", instanceID, first)
-		}
-	})
-
-	t.Run("instance id from the environment", func(t *testing.T) {
-		t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=replica-7")
-
-		if got := resourceValue(t, instanceID); got != "replica-7" {
-			t.Errorf("%s = %q, want %q", instanceID, got, "replica-7")
-		}
-	})
-
-	t.Run("service name from the config", func(t *testing.T) {
-		t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
-
-		if got := resourceValue(t, "service.name"); got != "test-service" {
-			t.Errorf("service.name = %q, want %q", got, "test-service")
-		}
-	})
 }
 
 func TestSampler(t *testing.T) {

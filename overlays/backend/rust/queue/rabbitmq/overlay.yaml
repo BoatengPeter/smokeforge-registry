@@ -11,6 +11,7 @@ ops:
       - {path: src/config/config_queue.rs, dest: src/config/config_queue.rs}
       - {path: src/bin/worker.rs.tmpl, dest: src/bin/worker.rs}
       - {path: src/bin/scheduler.rs.tmpl, dest: src/bin/scheduler.rs}
+      - {path: tests/job_failures_test.rs.tmpl, dest: tests/job_failures_test.rs}
       - {path: compose.queue.yaml, dest: compose.queue.yaml}
       - {path: compose.override.queue.yaml, dest: compose.override.queue.yaml}
       - {path: docs/QUEUE.md, dest: docs/QUEUE.md}

@@ -27,6 +27,10 @@ locally and in your platform's secret manager in production.
 | `OTEL_TRACES_SAMPLER_ARG` | optional | Share of new traces to record, 0 to 1. About `0.1` suits busy production. |
 | `OTEL_SDK_DISABLED` | optional | `true` turns telemetry off completely. |
 
+The app sets the request headers `x-peer-address` and `x-peer-protocol` itself, for
+its own use. No proxy may add or forward them, and they must never be sent to the
+API. A copy that a client sends is replaced.
+
 Never commit `.env`. Confirm `.env` is gitignored.
 
 ## Pre-deploy checklist

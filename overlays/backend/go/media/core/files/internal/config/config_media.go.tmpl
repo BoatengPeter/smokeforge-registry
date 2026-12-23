@@ -71,13 +71,19 @@ func validateMediaContentTypes(c Config) error {
 	return nil
 }
 
+// URL schemes a storage endpoint may use.
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
 func validateHTTPURL(name, raw string) error {
 	parsed, err := url.ParseRequestURI(raw)
 	if err != nil {
 		return fmt.Errorf("%s %q: %w", name, raw, err)
 	}
 
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+	if parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS {
 		return fmt.Errorf("%s %q must use http or https", name, raw)
 	}
 

@@ -6,7 +6,9 @@ Redis.
 ## Behavior
 
 - Cache is an optimization. Redis downtime must not stop the API.
-- Startup performs one best-effort `Ping` and logs a warning on failure.
+- Startup performs one best-effort `Ping` and logs a warning on failure. The API
+  then uses Redis as soon as it is reachable, without a restart; until then rate
+  limits let requests through.
 - `/readyz` does not check Redis.
 - Every write requires a positive TTL.
 - Keys are namespaced as `<prefix>:<key>`. `REDIS_KEY_PREFIX` defaults to

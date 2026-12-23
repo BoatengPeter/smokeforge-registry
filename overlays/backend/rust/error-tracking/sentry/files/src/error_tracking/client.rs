@@ -1,6 +1,6 @@
-//! The Sentry client. It sends one event for each panic and for each error that
-//! ends a request with a 500 `internal_error`, and nothing while `SENTRY_DSN` is
-//! empty. See docs/ERROR_TRACKING.md.
+//! The Sentry client. It sends one event for each panic, for each error that ends
+//! a request with a 500 `internal_error`, and for each failed job, and nothing
+//! while `SENTRY_DSN` is empty. See docs/ERROR_TRACKING.md.
 
 use std::{collections::BTreeMap, fmt, time::Duration};
 
@@ -17,7 +17,7 @@ use thiserror::Error;
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
-use super::{Failure, Reporter, current_request};
+use super::{Failure, Reporter, current_job, current_request};
 use crate::{
     config::Config,
     telemetry::{self, VERSION},
@@ -145,6 +145,15 @@ fn event(failure: Failure<'_>) -> Event<'static> {
                 ..Exception::default()
             },
         ),
+        // It has no stack: an error does not record where it was created.
+        Failure::Job(error) => (
+            Level::Error,
+            Exception {
+                ty: "JobError".to_owned(),
+                value: Some(error.to_owned()),
+                ..Exception::default()
+            },
+        ),
     };
 
     Event {
@@ -155,7 +164,7 @@ fn event(failure: Failure<'_>) -> Event<'static> {
 }
 
 /// The last step before an event is sent, also for one the application captured
-/// itself. It names the request, links the trace, removes the HTTP request and
+/// itself. It names the request or job, links the trace, removes the HTTP request and
 /// response, and applies the log baseline's redaction to everything that holds
 /// keys. Exception messages are free text, like log messages: never put a secret
 /// or personal data in one.
@@ -177,6 +186,17 @@ fn complete(mut event: Event<'static>) -> Event<'static> {
         event
             .tags
             .extend(request.route.map(|route| ("http.route".to_owned(), route)));
+    }
+
+    if let Some(job) = current_job() {
+        // The names of the span attributes of a job.
+        event
+            .tags
+            .insert("app.job.type".to_owned(), job.kind.clone());
+        event
+            .tags
+            .insert("app.job.attempt".to_owned(), job.attempt.to_string());
+        event.transaction = Some(job.kind);
     }
 
     // The SDK makes up a trace ID when it has none. It would point nowhere.
@@ -239,7 +259,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        error_tracking::{RequestInfo, set_request},
+        error_tracking::{JobInfo, RequestInfo, set_job, set_request},
         telemetry::recorder::Recorder,
     };
 
@@ -350,6 +370,41 @@ mod tests {
         assert_eq!(
             trace.trace_id.to_string(),
             span.span_context.trace_id().to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_job_names_its_type_attempt_and_trace() {
+        let recorder = Recorder::install();
+        let sent = recorder
+            .in_request(async {
+                set_job(
+                    &Span::current(),
+                    JobInfo {
+                        kind: "invoice.send".to_owned(),
+                        attempt: 2,
+                    },
+                );
+                capture(|| Sentry.report(Failure::Job("queue: send: timed out")))
+            })
+            .await;
+
+        let event = sent.only_event();
+        assert_eq!(event.level, Level::Error);
+        assert_eq!(event.transaction.as_deref(), Some("invoice.send"));
+        assert_eq!(event.tags["app.job.type"], "invoice.send");
+        assert_eq!(event.tags["app.job.attempt"], "2");
+        assert!(!event.tags.contains_key("request_id"));
+        assert_eq!(
+            event.exception.values[0].value.as_deref(),
+            Some("queue: send: timed out")
+        );
+        let Some(Context::Trace(trace)) = event.contexts.get(TRACE_CONTEXT) else {
+            panic!("no trace in {:?}", event.contexts);
+        };
+        assert_eq!(
+            trace.trace_id.to_string(),
+            recorder.request_span().span_context.trace_id().to_string()
         );
     }
 

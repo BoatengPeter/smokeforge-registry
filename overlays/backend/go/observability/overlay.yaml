@@ -1,13 +1,19 @@
 id: observability
 name: Observability (OpenTelemetry)
 files: files
-# The base already instruments against the OpenTelemetry API and pins the SDK,
-# exporter, and runtime-instrumentation versions in internal/telemetry/deps.go
-# (build tag tools), so this overlay never edits go.mod and stays removable.
+# The base already instruments against the OpenTelemetry API, and its tests need
+# the SDK (otel/sdk and otel/sdk/metric), so those two stay in the base's go.mod.
+# This overlay adds the rest with addDependency. Taking that back needs
+# smokeforge 0.4.0 or newer; older ones refuse to remove the feature.
 ops:
+  - addDependency: {file: go.mod, module: go.opentelemetry.io/contrib/instrumentation/runtime, version: v0.73.0}
+  - addDependency: {file: go.mod, module: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp, version: v1.48.0}
+  - addDependency: {file: go.mod, module: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp, version: v1.48.0}
   - addFiles:
       - {path: internal/telemetry/telemetry.go.tmpl, dest: internal/telemetry/telemetry.go}
       - {path: internal/telemetry/telemetry_test.go.tmpl, dest: internal/telemetry/telemetry_test.go}
+      - {path: internal/telemetry/resource.go.tmpl, dest: internal/telemetry/resource.go}
+      - {path: internal/telemetry/resource_test.go.tmpl, dest: internal/telemetry/resource_test.go}
       - {path: internal/config/config_telemetry.go, dest: internal/config/config_telemetry.go}
       - {path: internal/config/config_telemetry_test.go, dest: internal/config/config_telemetry_test.go}
       - {path: compose.observability.yaml, dest: compose.observability.yaml}

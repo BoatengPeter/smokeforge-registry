@@ -3,30 +3,25 @@
 
 mod export;
 mod process;
+mod resource;
 
-use std::{sync::mpsc, thread, time::Duration};
+use std::{env, sync::mpsc, thread, time::Duration};
 
-use opentelemetry::{
-    KeyValue, global, metrics::MeterProvider, propagation::TextMapCompositePropagator,
-};
+use opentelemetry::{global, metrics::MeterProvider, propagation::TextMapCompositePropagator};
 use opentelemetry_otlp::{
     ExporterBuildError, MetricExporter, Protocol, SpanExporter, WithExportConfig,
 };
 use opentelemetry_sdk::{
-    Resource,
     metrics::SdkMeterProvider,
     propagation::{BaggagePropagator, TraceContextPropagator},
     trace::{Sampler, SdkTracerProvider},
 };
-use uuid::Uuid;
 
 use crate::{
-    config::Config, metrics::INSTRUMENTATION_SCOPE, observability::export::ReportFailures,
-    telemetry::VERSION,
+    config::Config,
+    metrics::INSTRUMENTATION_SCOPE,
+    observability::{export::ReportFailures, resource::Malformed},
 };
-
-/// Semantic conventions the resource attributes follow.
-const SCHEMA_URL: &str = "https://opentelemetry.io/schemas/1.45.0";
 
 /// Whether this process exports telemetry, and what to flush when it stops.
 #[derive(Debug)]
@@ -44,6 +39,8 @@ enum State {
         service_name: String,
         sampler: String,
         sampler_arg: f64,
+        /// Reported once logging works.
+        malformed_attributes: Vec<Malformed>,
     },
 }
 
@@ -69,7 +66,9 @@ impl Observability {
             return Ok(Self(State::Disabled { reason }));
         }
 
-        let resource = resource(config);
+        let attributes = env::var_os("OTEL_RESOURCE_ATTRIBUTES").unwrap_or_default();
+        let (attributes, malformed_attributes) = resource::parse(&attributes.to_string_lossy());
+        let resource = resource::build(config, attributes);
         let spans = SpanExporter::builder()
             .with_http()
             .with_protocol(Protocol::HttpBinary)
@@ -103,10 +102,12 @@ impl Observability {
             service_name: config.telemetry_service_name().to_owned(),
             sampler: config.otel_traces_sampler.clone(),
             sampler_arg: config.otel_traces_sampler_arg,
+            malformed_attributes,
         }))
     }
 
-    /// Writes the one startup line that says whether telemetry is exported.
+    /// Writes the one startup line that says whether telemetry is exported, and
+    /// a warning for each resource attribute that was ignored.
     pub fn log_state(&self) {
         match &self.0 {
             State::Disabled { reason } => tracing::info!(reason, "telemetry export disabled"),
@@ -114,13 +115,23 @@ impl Observability {
                 service_name,
                 sampler,
                 sampler_arg,
+                malformed_attributes,
                 ..
-            } => tracing::info!(
-                service.name = service_name,
-                sampler,
-                sampler_arg,
-                "telemetry export enabled"
-            ),
+            } => {
+                for Malformed { position, reason } in malformed_attributes {
+                    tracing::warn!(
+                        position,
+                        reason,
+                        "ignored malformed OTEL_RESOURCE_ATTRIBUTES entry"
+                    );
+                }
+                tracing::info!(
+                    service.name = service_name,
+                    sampler,
+                    sampler_arg,
+                    "telemetry export enabled"
+                );
+            }
         }
     }
 
@@ -164,23 +175,6 @@ fn disabled_reason(config: &Config) -> Option<&'static str> {
     }
 }
 
-/// Describes this process on every span and metric. Attributes passed with the
-/// schema URL rank below `OTEL_RESOURCE_ATTRIBUTES`, which can therefore replace
-/// the random `service.instance.id` that keeps the metrics of replicas apart.
-fn resource(config: &Config) -> Resource {
-    Resource::builder()
-        .with_schema_url(
-            [
-                KeyValue::new("service.instance.id", Uuid::new_v4().to_string()),
-                KeyValue::new("service.version", VERSION),
-                KeyValue::new("deployment.environment.name", config.app_env.clone()),
-            ],
-            SCHEMA_URL,
-        )
-        .with_service_name(config.telemetry_service_name().to_owned())
-        .build()
-}
-
 /// Builds `OTEL_TRACES_SAMPLER` with `OTEL_TRACES_SAMPLER_ARG` as the ratio.
 /// Config validation has already rejected any other name.
 fn sampler(config: &Config) -> Sampler {
@@ -198,10 +192,6 @@ fn sampler(config: &Config) -> Sampler {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process::Command};
-
-    use opentelemetry::Key;
-
     use super::*;
 
     #[test]
@@ -240,60 +230,5 @@ mod tests {
 
             assert_eq!(format!("{:?}", sampler(&config)), expected, "{name}");
         }
-    }
-
-    #[test]
-    fn each_resource_has_its_own_random_instance_id() {
-        let instance_id = || {
-            let id = resource(&Config::default()).get(&Key::new("service.instance.id"));
-            Uuid::parse_str(&id.expect("service.instance.id is set").as_str())
-                .expect("service.instance.id is a UUID")
-        };
-        let first = instance_id();
-
-        assert_eq!(first.get_version_num(), 4);
-        assert_ne!(first, instance_id());
-    }
-
-    /// The SDK reads the process environment, which a test cannot change safely
-    /// while others run, so this test runs itself again in a child process.
-    #[test]
-    fn the_environment_replaces_the_instance_id() {
-        const ATTRIBUTES: (&str, &str) =
-            ("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=replica-7");
-        const NAME: &str = "observability::tests::the_environment_replaces_the_instance_id";
-
-        if env::var(ATTRIBUTES.0).is_ok_and(|value| value == ATTRIBUTES.1) {
-            let id = resource(&Config::default()).get(&Key::new("service.instance.id"));
-            assert_eq!(id, Some("replica-7".into()));
-            return;
-        }
-
-        let child = Command::new(env::current_exe().expect("the test binary has a path"))
-            .args(["--exact", NAME])
-            .env(ATTRIBUTES.0, ATTRIBUTES.1)
-            .output()
-            .expect("the test binary runs again");
-        let output = String::from_utf8_lossy(&child.stdout);
-
-        assert!(output.contains("1 passed"), "{output}");
-    }
-
-    #[test]
-    fn the_resource_names_service_version_and_environment() {
-        let config = Config {
-            app_env: "staging".to_owned(),
-            otel_service_name: "orders-api".to_owned(),
-            ..Config::default()
-        };
-        let resource = resource(&config);
-        let value = |key| resource.get(&Key::new(key)).map(|value| value.to_string());
-
-        assert_eq!(value("service.name").as_deref(), Some("orders-api"));
-        assert_eq!(value("service.version").as_deref(), Some(VERSION));
-        assert_eq!(
-            value("deployment.environment.name").as_deref(),
-            Some("staging")
-        );
     }
 }

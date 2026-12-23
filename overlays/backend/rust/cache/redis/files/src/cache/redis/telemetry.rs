@@ -7,7 +7,7 @@ use std::{io, sync::Arc, time::Duration};
 use opentelemetry::KeyValue;
 use redis::{
     Arg, Client, Cmd, ConnectionAddr, Pipeline, RedisError, RedisFuture, RedisResult, Value,
-    aio::{ConnectionLike, ConnectionManager},
+    aio::{ConnectionLike, ConnectionManager, ConnectionManagerConfig},
 };
 use tokio::time::{Instant, timeout_at};
 use tracing::Instrument;
@@ -33,6 +33,20 @@ impl Connection {
         let attributes = attributes(&client);
 
         Ok(Self::new(ConnectionManager::new(client).await?, attributes))
+    }
+
+    /// Returns at once and connects with the first command. While Redis cannot be
+    /// reached commands fail, and each one starts the next attempt to connect.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the client's settings are invalid.
+    pub fn lazy(client: Client) -> RedisResult<Self> {
+        let attributes = attributes(&client);
+        let manager =
+            ConnectionManager::new_lazy_with_config(client, ConnectionManagerConfig::new())?;
+
+        Ok(Self::new(manager, attributes))
     }
 }
 

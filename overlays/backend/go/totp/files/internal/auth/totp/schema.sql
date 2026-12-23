@@ -17,3 +17,8 @@ CREATE TABLE totp_recovery_codes (
     used_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE totp_used_challenges (
+    id uuid PRIMARY KEY,
+    expires_at timestamptz NOT NULL
+);

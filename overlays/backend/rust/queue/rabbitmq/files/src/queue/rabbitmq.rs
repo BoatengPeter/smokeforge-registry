@@ -24,6 +24,7 @@ use crate::{
     queue::{
         Deduplicator, Handler, Job, QueueError, Registry,
         codec::{Codec, JsonCodec},
+        run_job,
     },
     telemetry::{TracedCall, error_type, log_trace_ids},
 };
@@ -168,7 +169,7 @@ impl Rabbit {
         };
         call.run(publish, |error| error_type(error))
             .await
-            .map_err(|error| QueueError::Message(error.to_string()))?;
+            .map_err(|error| QueueError::caused("publish", error))?;
 
         Ok(())
     }
@@ -304,7 +305,7 @@ impl Rabbit {
 
         let marker_job = job.clone();
 
-        match handler.handle(job.clone()).await {
+        match run_job(handler.as_ref(), job.clone()).await {
             Ok(()) => {
                 if let Some(deduplicator) = &self.deduplicator
                     && let Err(error) = deduplicator.mark(&marker_job).await

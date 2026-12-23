@@ -89,6 +89,9 @@ run_database_tests() {
   if [[ -d "$project/internal/library" ]]; then
     (cd "$project" && GOWORK=off go test -race -tags integration ./internal/library)
   fi
+  if [[ -d "$project/internal/auth/totp" ]]; then
+    (cd "$project" && GOWORK=off go test -race -tags integration ./internal/auth/totp)
+  fi
 }
 
 assert_auth_boundaries() {
@@ -146,6 +149,7 @@ for stack in "${stacks[@]}"; do
     --feature pagination \
     --feature sync:library \
     --feature observability \
+    --feature error-tracking:sentry \
     --feature backup:wal-g \
     --feature docker \
     --feature ci:github \

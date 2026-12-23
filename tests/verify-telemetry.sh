@@ -8,12 +8,13 @@
 # database, no Redis, no collector, no network beyond 127.0.0.1. Needs python3,
 # SMOKEFORGE_BIN, and go, cargo, or node with pnpm for the stacks that run.
 #
-# The dependency scenarios (Go and Rust) also need docker and curl. Each one
+# The other scenarios (Go and Rust) also need docker and curl. Each one
 # starts only the throwaway containers it uses, on random ports of 127.0.0.1, and
 # removes them when it ends:
-#   data    PostgreSQL and MinIO: SQL, outgoing HTTP, and object storage spans
-#   jobs    RabbitMQ and Redis: Redis, publish, worker, and scheduler spans
-#   search  Meilisearch: search spans
+#   recovery  Redis, started after the API: its rate limits become shared
+#   data      PostgreSQL and MinIO: SQL, outgoing HTTP, and object storage spans
+#   jobs      RabbitMQ and Redis: Redis, publish, worker, and scheduler spans
+#   search    Meilisearch: search spans
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +24,7 @@ read -ra STACKS <<<"${TELEMETRY_STACK:-go/gin-flat rust/axum next}"
 PORT="${TELEMETRY_PORT:-18091}"
 # TELEMETRY_SCENARIOS picks the scenarios; "contract" is everything that needs
 # no container, so TELEMETRY_SCENARIOS=contract runs without docker.
-read -ra SCENARIOS <<<"${TELEMETRY_SCENARIOS:-contract data jobs search}"
+read -ra SCENARIOS <<<"${TELEMETRY_SCENARIOS:-contract recovery data jobs search}"
 # TELEMETRY_WORKDIR keeps the generated projects and summaries for a rerun.
 TMP="${TELEMETRY_WORKDIR:-$(mktemp -d)}"
 mkdir -p "$TMP"
@@ -218,6 +219,20 @@ build_command() {
   done
 }
 
+# The API starts while nothing listens on the port that Redis gets later.
+recovery_scenario() (
+  trap remove_containers EXIT
+  local port name="telemetry-recovery-$$"
+  port="$(python3 -c 'import socket; s = socket.create_server(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  export REDIS_URL="redis://127.0.0.1:$port/0"
+  build "$LANGUAGE-store" --feature observability --feature cache:redis
+  # The same project under a second name, so each mode keeps its own summary.
+  ln -sfn "$LANGUAGE-store" "$TMP/$LANGUAGE-recovery"
+  containers+=("$name")
+  telemetry "$LANGUAGE-recovery" store-recovery \
+    --start-store "docker run -d --name $name -p 127.0.0.1:$port:6379 redis:7-alpine"
+)
+
 data_scenario() (
   trap remove_containers EXIT
   local postgres
@@ -270,6 +285,10 @@ search_scenario() (
   telemetry "$LANGUAGE-search" dependencies --dependency search
 )
 
+# Nothing listens on port 1, so every rate-limit decision hits a store error. Go and
+# Rust name the time they wait for Redis at startup differently.
+export REDIS_URL=redis://127.0.0.1:1/0 REDIS_DIAL_TIMEOUT=200ms REDIS_TIMEOUT_SECONDS=1
+
 for STACK in "${STACKS[@]}"; do
   LANGUAGE="${STACK%%/*}"
   prefix=""
@@ -278,18 +297,12 @@ for STACK in "${STACKS[@]}"; do
   case "$LANGUAGE" in
     go)
       runtime=(--runtime-metric go.goroutine.count --runtime-metric go.memory.used)
-      outage=()
-      # Nothing listens on port 1, so every rate-limit decision hits a store error.
-      export REDIS_URL=redis://127.0.0.1:1/0 REDIS_DIAL_TIMEOUT=200ms
       ;;
     rust)
       # The scenarios' databases are empty when the queries are compiled.
       export SQLX_OFFLINE=true
       runtime=(--runtime-metric process.cpu.time --runtime-metric process.memory.usage
         --runtime-metric process.unix.file_descriptor.count)
-      # The Rust API falls back to in-process limits when Redis is down at
-      # startup, so its store goes away once the API is ready.
-      outage=(--redis-outage)
       # Rust publishes to the queue through the default exchange.
       destination=(--job-destination smokeforge.jobs)
       ;;
@@ -314,21 +327,21 @@ for STACK in "${STACKS[@]}"; do
     # Next.js has no rate limiter, so no store to fail open from.
     if [[ "$LANGUAGE" != next ]]; then
       build "$LANGUAGE-store" --feature observability --feature cache:redis
-      telemetry "$LANGUAGE-store" store-errors "${outage[@]}"
+      telemetry "$LANGUAGE-store" store-errors
     fi
     echo "$STACK meets the observability contract."
   fi
 
   # Next.js calls no dependency of its own.
   if [[ "$LANGUAGE" == next ]]; then continue; fi
-  for scenario in data jobs search; do
+  for scenario in recovery data jobs search; do
     if ! selected "$scenario"; then continue; fi
     if ! docker info >/dev/null 2>&1; then
       echo "The $scenario scenario needs docker; TELEMETRY_SCENARIOS=contract runs without it." >&2
       exit 1
     fi
     "${scenario}_scenario"
-    echo "$STACK traces its $scenario dependencies."
+    echo "$STACK passes the $scenario scenario."
   done
 done
 
@@ -358,7 +371,7 @@ for STACK in "${STACKS[@]:1}"; do
     exceptions=next
   else
     if selected contract; then modes+=(store); fi
-    for scenario in data jobs search; do
+    for scenario in recovery data jobs search; do
       if selected "$scenario"; then modes+=("$scenario"); fi
     done
   fi

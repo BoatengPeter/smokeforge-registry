@@ -1,0 +1,87 @@
+//! Which job failures the worker and the scheduler hand to error tracking. The
+//! reporter is process-wide, so everything is in one test.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use tracing::Instrument;
+#[rustfmt::skip]
+use {{.crate_name}}::{
+    config::Config,
+    error_tracking::{self, Failure, JobInfo, Reporter},
+    queue::{Handler, Job, QueueError, run_job, schedule::run_scheduled},
+    telemetry,
+};
+
+type Reports = Arc<Mutex<Vec<(String, Option<JobInfo>)>>>;
+
+struct Recorder(Reports);
+
+impl Reporter for Recorder {
+    fn report(&self, failure: Failure<'_>) {
+        let text = match failure {
+            Failure::Panic(message) => format!("panic: {message}"),
+            Failure::Error { detail, .. } => format!("error: {detail}"),
+            Failure::Job(error) => format!("job: {error}"),
+        };
+        self.0
+            .lock()
+            .expect("reports lock")
+            .push((text, error_tracking::current_job()));
+    }
+}
+
+/// Does what the payload says.
+struct Scripted;
+
+#[async_trait]
+impl Handler for Scripted {
+    async fn handle(&self, job: Job) -> Result<(), QueueError> {
+        match job.payload["outcome"].as_str() {
+            Some("fail") => Err(QueueError::Message("no order".to_owned())),
+            Some("panic") => panic!("no order"),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_failure_is_reported_once_with_its_job() {
+    telemetry::init(&Config::default()).expect("start logging");
+    let reports = Reports::default();
+    error_tracking::install(Recorder(reports.clone()));
+
+    for (outcome, attempt) in [("succeed", 0), ("fail", 1), ("panic", 2)] {
+        let mut job = Job::new("invoice.send", serde_json::json!({"outcome": outcome}));
+        job.attempt = attempt;
+
+        let result = run_job(&Scripted, job)
+            .instrument(tracing::info_span!("process"))
+            .await;
+        assert_eq!(result.is_ok(), outcome == "succeed", "{outcome}");
+    }
+
+    run_scheduled("report.build", "@every 60s", async { Ok(()) })
+        .await
+        .expect("run");
+    let failed = run_scheduled("report.build", "@every 60s", async {
+        Err::<(), _>(QueueError::Message("no queue".to_owned()))
+    })
+    .await;
+    assert!(failed.is_err());
+
+    let job = |kind: &str, attempt| {
+        Some(JobInfo {
+            kind: kind.to_owned(),
+            attempt,
+        })
+    };
+    assert_eq!(
+        *reports.lock().expect("reports lock"),
+        [
+            ("job: queue: no order".to_owned(), job("invoice.send", 1)),
+            ("panic: no order".to_owned(), job("invoice.send", 2)),
+            ("job: queue: no queue".to_owned(), job("report.build", 0)),
+        ]
+    );
+}

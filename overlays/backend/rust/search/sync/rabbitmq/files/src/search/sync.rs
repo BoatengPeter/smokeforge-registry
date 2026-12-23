@@ -56,7 +56,7 @@ impl Indexer for QueueIndexer {
         self.publisher
             .publish(job)
             .await
-            .map_err(|error| SearchError::Unavailable(format!("publish search upsert: {error}")))
+            .map_err(|error| SearchError::Unavailable(error.into()))
     }
 
     async fn delete(&self, ids: Vec<String>) -> Result<(), SearchError> {
@@ -70,7 +70,7 @@ impl Indexer for QueueIndexer {
         self.publisher
             .publish(job)
             .await
-            .map_err(|error| SearchError::Unavailable(format!("publish search delete: {error}")))
+            .map_err(|error| SearchError::Unavailable(error.into()))
     }
 }
 
@@ -108,7 +108,7 @@ where
         self.indexer
             .upsert(payload.documents)
             .await
-            .map_err(|error| QueueError::Message(format!("apply search upsert: {error}")))
+            .map_err(|error| QueueError::caused("apply search upsert", error))
     }
 }
 
@@ -132,7 +132,7 @@ where
         self.indexer
             .delete(payload.ids)
             .await
-            .map_err(|error| QueueError::Message(format!("apply search delete: {error}")))
+            .map_err(|error| QueueError::caused("apply search delete", error))
     }
 }
 
