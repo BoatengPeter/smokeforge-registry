@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { createLogger } from "@/server/logger";
 import { parseResourceAttributes } from "@/server/observability/resource-attributes";
 

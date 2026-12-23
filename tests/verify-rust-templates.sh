@@ -42,7 +42,7 @@ check() {
   (cd "$target" \
     && "$CARGO_BIN" fmt --check \
     && "$CARGO_BIN" clippy --all-targets --all-features -- -D warnings \
-    && "$CARGO_BIN" test \
+    && "$CARGO_BIN" test --no-fail-fast \
     && "$CARGO_BIN" build)
 }
 

@@ -400,7 +400,8 @@ def failing_jobs():
     worker.stop()
     events = [item["payload"] for item in ingest.wait(0, QUIET)]
     failed = failures(worker)
-    kinds = {(tags_of(event).get("app.job.attempt"), event.get("level")) for event in events}
+    # The Rust SDK leaves the level out when it is the default, error.
+    kinds = {(tags_of(event).get("app.job.attempt"), event.get("level", "error")) for event in events}
     results = {"jobs": expect("failed jobs", {
         "one event per failed attempt": len(events) == len(failed) >= 2 or (len(events), failed),
         "an error, then a panic": kinds == {("0", "error"), ("1", "fatal")} or kinds,
