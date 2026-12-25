@@ -20,27 +20,26 @@ jobs:
           tar -czf dist/registry.tar.gz -C dist registry
           cd dist
           sha256sum registry.tar.gz > registry.sha256
+      - name: Read release notes from the tag message
+        # The notes are the body of the annotated tag (everything after its first
+        # line). Checkout does not keep the annotation, so fetch the tag object.
+        run: |
+          set -euo pipefail
+          git fetch --force --depth=1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > dist/notes.md
+          if [[ ! -s dist/notes.md || -z "$(tr -d '[:space:]' < dist/notes.md)" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME has no release notes. Create it with: git tag -a $GITHUB_REF_NAME -m \"smokeforge-registry $GITHUB_REF_NAME\" -m \"<notes>\""
+            exit 1
+          fi
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: >-
-            Go and Rust APIs share one hardened HTTP contract: time and size
-            budgets per route, rate limits by user or address (shared through
-            Redis when selected), unknown JSON fields logged or rejected, and one
-            table of error codes. Idempotency keys run once, with or without
-            Redis. New backup:wal-g feature: encrypted point-in-time PostgreSQL
-            backups with a tested restore runbook. Every stack ships CHANGELOG.md
-            and FEATURES.md for agents to maintain. Fixes: Rust feature routes
-            bypassed the base middleware; adding a feature could break Go
-            migrations; MinIO images are replaced because upstream withdrew them.
-            IMPORTANT for new projects: set TRUSTED_PROXIES behind a load
-            balancer or proxy (docs/DEPLOYMENT.md), and save the backup
-            encryption key off the server. Requires smokeforge 0.3.12+.
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" \
                  --title "smokeforge-registry $GITHUB_REF_NAME" \
-                 --notes "$NOTES"
+                 --notes-file dist/notes.md
           gh release upload "$GITHUB_REF_NAME" \
             dist/registry.tar.gz dist/registry.sha256 --clobber
-          gh release edit "$GITHUB_REF_NAME" --title "smokeforge-registry $GITHUB_REF_NAME" --notes "$NOTES"
+          gh release edit "$GITHUB_REF_NAME" --title "smokeforge-registry $GITHUB_REF_NAME" \
+            --notes-file dist/notes.md
