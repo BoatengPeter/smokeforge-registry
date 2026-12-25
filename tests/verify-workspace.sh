@@ -262,6 +262,9 @@ webs=("$TMP"/monitoring-web-*)
 for web in "$TMP"/*/apps/web; do webs+=("$web"); done
 "$ROOT/tests/lint-next.sh" "${webs[@]}"
 
+echo "== ESLint and the UI tests on the Electron apps"
+"$ROOT/tests/lint-electron.sh" "$all/apps/desktop" "$shape/apps/desktop"
+
 echo "== workflow contract and actionlint"
 "$ROOT/tests/check-workflows.sh" "$all" "$desktop" "$client" "$shape" "$fullstack" "$mobile"
 
