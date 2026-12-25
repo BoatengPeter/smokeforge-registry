@@ -87,6 +87,8 @@ generate fullstack --kind fullstack --backend go/gin-flat --frontend next "${aut
   --feature observability "${go[@]}" "${web[@]}" & pids+=($!)
 generate fullstack-rust --kind fullstack --backend rust/axum --frontend next "${auth[@]}" --feature auth:bff \
   "${rust[@]}" "${web[@]}" & pids+=($!)
+generate fullstack-desktop --kind fullstack --preset fullstack-api --backend go/gin-layered --frontend next \
+  --desktop electron "${go[@]}" "${web[@]}" --var bundle_id=com.example.links & pids+=($!)
 generate monorepo --kind workspace --backend go/gin-layered --frontend next --desktop electron \
   --mobile android/compose --mobile ios/swiftui "${go[@]}" "${web[@]}" \
   --var application_id=com.example.links --var package_name=com.example.links \

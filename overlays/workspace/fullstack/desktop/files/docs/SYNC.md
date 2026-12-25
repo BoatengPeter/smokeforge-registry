@@ -71,5 +71,5 @@ count, and next attempt.
 ## Related documents
 
 - [`CONFLICTS.md`](CONFLICTS.md) for conflict resolution.
-- [`docs/OFFLINE.md`](docs/OFFLINE.md) for the original outbox design.
+- [`docs/OFFLINE.md`](OFFLINE.md) for the original outbox design.
 - [`apps/api/docs/LIBRARY_SYNC.md`](../apps/api/docs/LIBRARY_SYNC.md) for the API contract.
