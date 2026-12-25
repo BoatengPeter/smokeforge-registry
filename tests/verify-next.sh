@@ -18,6 +18,6 @@ test -f "$TMP/next/src/server/observability/resource-attributes.test.ts"
 cd "$TMP/next"
 pnpm install --no-frozen-lockfile
 pnpm lint
-pnpm typecheck
 pnpm test
+pnpm typecheck
 echo "All Next.js template checks passed."
