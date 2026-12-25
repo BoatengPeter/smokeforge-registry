@@ -30,3 +30,23 @@ ops:
       anchor: config-features
       marker: totp-feature
       content: '"totp",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Two-factor sign-in | done | [docs/TOTP.md](docs/TOTP.md) | Codes from an authenticator app, and single-use recovery codes |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Two-factor sign-in
+
+        - [ ] **Copies of the database are guarded like passwords.** Each user's two-factor
+              secret is stored readable. Whoever has a copy or a backup can make valid codes.
+              Check: you can name everyone who can read the database and its backups.
+        - [ ] **The servers' clocks are right.** Codes depend on the time.
+              Check: `timedatectl` on each host says `System clock synchronized: yes`.
+        - [ ] **You decided how a user without phone and recovery codes gets back in.** There
+              is no built-in way.
+              Check: the people who answer users know the steps, and how to prove who is
+              asking.

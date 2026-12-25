@@ -36,3 +36,22 @@ ops:
   - env:
       key: API_URL
       example: http://localhost:8080
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Accounts and sign-in | done | [docs/AUTH-BFF.md](docs/AUTH-BFF.md) | Through the API, with tokens in `HttpOnly` cookies; asks for a second factor when the API has `totp` |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### Sign-in through the API
+
+        - [ ] **`API_URL` is the API's address for the web server.** A private address is
+              best. Browsers never call it.
+              Check: sign in on the public site.
+        - [ ] **The API trusts the web server's address.** Every sign-in reaches the API from
+              the web server. Add that address to `TRUSTED_PROXIES` **of the API**:
+              [why]({{.target_prefix}}docs/AUTH-BFF.md#visitor-addresses-and-rate-limits).
+              Check: sign in from your phone, and the API's request log shows the phone's
+              address as `client.address`.

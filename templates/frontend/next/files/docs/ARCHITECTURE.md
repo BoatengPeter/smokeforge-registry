@@ -90,4 +90,4 @@ flowchart LR
 - Request state never lives at module scope.
 
 [CONTEXT.md](../CONTEXT.md) holds the full engineering rules, and
-[DEPLOYMENT.md](../DEPLOYMENT.md) covers running the app in production.
+[HOSTING.md](HOSTING.md) covers running the app in production.

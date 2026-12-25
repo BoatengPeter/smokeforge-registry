@@ -68,5 +68,40 @@ Routes are named by pattern, for example `/api/v1/reports/{id}/export`.
   limits, and it shares them as soon as Redis answers, without a restart. If Redis
   fails later, requests are allowed and a warning is logged.
 - **Proxies.** Behind a load balancer you **must** set `TRUSTED_PROXIES`
-  ([DEPLOYMENT.md](DEPLOYMENT.md)). Until then every signed-out client shares the
+  ([how](#behind-a-load-balancer-or-proxy)). Until then every signed-out client shares the
   proxy's address and one limit.
+
+## Behind a load balancer or proxy
+
+If anything sits between visitors and this API (a load balancer, nginx, Caddy,
+Traefik, Cloudflare, or a Next.js server), set `TRUSTED_PROXIES`. While it is empty,
+the API sees one address for everybody, and all signed-out visitors share one rate
+limit. The API logs this warning once when it notices:
+
+```text
+requests arrive through a proxy but TRUSTED_PROXIES is not set
+```
+
+Set it to the addresses the **proxy connects from**, as IPs or CIDR ranges:
+
+| In front of the API | `TRUSTED_PROXIES` |
+| --- | --- |
+| nginx or Caddy on the same machine | `127.0.0.1,::1` |
+| A proxy or web app in the same Docker network | That network's subnet, from `docker network inspect <network>` |
+| AWS ALB | The CIDR ranges of the load balancer's subnets |
+| Cloudflare, then your proxy | Your proxy's address **and** Cloudflare's published ranges |
+
+Rules:
+
+- List every hop between the visitor and the API. The nearest address that is
+  not listed is taken as the visitor.
+- **Never use `0.0.0.0/0` or `::/0`.** Anyone could then claim any address and
+  avoid the limits.
+- Make the API reachable only through the proxy. Otherwise a caller inside a
+  trusted range can invent addresses.
+- The proxy must add `X-Forwarded-For`. nginx needs
+  `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Caddy, Traefik,
+  and ALB do it by default.
+
+[DEPLOYMENT.md](../DEPLOYMENT.md) says how to check it, with everything else to do
+before going live.

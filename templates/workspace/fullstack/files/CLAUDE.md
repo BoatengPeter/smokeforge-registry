@@ -18,7 +18,9 @@ Matt Pocock's planning and engineering skills live under `.claude/skills/`
 `implement` and the rest): see "Planning and engineering workflow" in
 `AGENTS.md`. Platform skills live in each app.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

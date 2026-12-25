@@ -1,7 +1,9 @@
-# Deployment
+# Hosting
 
-Deployment checklist for this Next.js app. Environment values live in `.env`
-locally and in your platform's secret manager in production.
+Every setting, and how to build, run, and roll back this app on Docker, Node, or
+Vercel. What to do and check before going live is in [DEPLOYMENT.md](../DEPLOYMENT.md).
+Environment values live in `.env` locally and in your platform's secret manager in
+production.
 
 ## Environment matrix
 
@@ -35,7 +37,7 @@ API. A copy that a client sends is replaced.
 
 Never commit `.env`. Confirm `.env` is gitignored.
 
-## Pre-deploy checklist
+## Release steps
 
 1. Use Node 24 LTS with the package manager declared in `package.json`.
 2. Install with the lockfile (`pnpm install --frozen-lockfile`, `npm ci`, or
@@ -135,14 +137,3 @@ installs; the workflow falls back to a normal install before one exists.
    with the restored schema; otherwise roll forward with a fix.
 3. Rotate secrets if auth or database credentials were exposed.
 4. Monitor `/api/health`, auth error rates, and PostHog opt-in metrics.
-
-## Post-deploy verification
-
-- [ ] Public URL and metadata render correctly.
-- [ ] `/api/health` is healthy.
-- [ ] Signup → email OTP → verify → login works.
-- [ ] Forgot password → reset OTP → new password works.
-- [ ] Session cookies are `Secure`, `HttpOnly`, and scoped correctly.
-- [ ] PostHog does not capture before consent.
-- [ ] Database backups and migration history are current.
-- [ ] CI is green on `main`.

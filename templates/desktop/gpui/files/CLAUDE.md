@@ -39,7 +39,9 @@ Before writing or changing any GPUI code or UI, you **MUST** invoke and read bot
 
 Do not start implementation until both are loaded and their Coding Guides and Design Guides have been read. If context is lost, reload both. Also invoke the matching Rust skills when changing async, patterns, tests, or review-sensitive code.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

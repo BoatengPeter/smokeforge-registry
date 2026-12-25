@@ -20,4 +20,4 @@ and metrics of both apps. See `apps/api/docs/OBSERVABILITY.md`.
 
 **Set `TRUSTED_PROXIES` in `apps/api/.env`** to the addresses that connect to the
 API: your load balancer or proxy. The web server also counts: the API sees every browser request coming from it. Without it all signed-out visitors share one
-rate limit. Steps: `apps/api/docs/DEPLOYMENT.md`.
+rate limit. Steps: [apps/api/docs/API.md](../apps/api/docs/API.md#behind-a-load-balancer-or-proxy).

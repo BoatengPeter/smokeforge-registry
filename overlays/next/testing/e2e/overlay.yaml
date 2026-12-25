@@ -38,3 +38,7 @@ ops:
       anchor: test-targets
       marker: testing:e2e-targets
       content: "e2e:\n\t$(RUN) test:e2e\n\ne2e-install:\n\t$(RUN) test:e2e:install\n"
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Browser tests | done | `playwright.config.ts` | Playwright; `make e2e` runs them |'

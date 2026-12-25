@@ -24,7 +24,7 @@ old reference ──► new reference     what the templates changed
 | From | You also get |
 | --- | --- |
 | v0.12.0 | Only the log baseline and observability |
-| v0.11.x or older | The v0.12.0 hardening too: request budgets, body limits, rate limits per policy, idempotency handling, and safe migrations. The telemetry counts rate-limit and unknown-field decisions, so port both together, and read the new `docs/API.md` and `docs/DEPLOYMENT.md` for changed answers and settings. |
+| v0.11.x or older | The v0.12.0 hardening too: request budgets, body limits, rate limits per policy, idempotency handling, and safe migrations. The telemetry counts rate-limit and unknown-field decisions, so port both together, and read the new `docs/API.md` and `DEPLOYMENT.md` for changed answers and settings. |
 
 ## 1. Prepare
 
@@ -85,8 +85,9 @@ files, the merged ones, and the conflicts. Resolve them with these rules:
 
 - **Your behaviour wins, the template's plumbing wins.** Keep your routes,
   handlers, and rules; take the new middleware order, logger, and startup code.
-- `CHANGELOG.md`, `FEATURES.md`, `AGENTS.md`, `CLAUDE.md`: keep yours, and add the
-  template's new entries.
+- `CHANGELOG.md`, `FEATURES.md`, `DEPLOYMENT.md`, `AGENTS.md`, `CLAUDE.md`: keep yours,
+  and add the template's new entries. An old `docs/DEPLOYMENT.md` is now `DEPLOYMENT.md`
+  at the root, and its proxy settings are in `docs/API.md`.
 - A file you deleted on purpose stays deleted.
 
 Then refresh the lockfiles and run what the project's CI runs:

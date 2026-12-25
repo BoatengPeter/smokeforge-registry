@@ -164,3 +164,34 @@ ops:
         The `db.client.connection.*` names have **Development** stability in the
         semantic conventions: an OpenTelemetry upgrade may rename them, so expect to
         update dashboards.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| PostgreSQL | done | [docs/DATABASE.md](docs/DATABASE.md) | Connection pool, migrations, timeouts, and readiness |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### PostgreSQL
+
+        - [ ] **`DATABASE_URL` uses a role of its own.** The role owns this app's database and
+              is not a superuser. Migrations run as the same role, so it must be allowed to
+              create tables.
+              Check: `psql "$DATABASE_URL" -c 'SELECT rolsuper FROM pg_roles WHERE rolname = current_user'`
+              answers `f`.
+        - [ ] **The connection is encrypted when the database is on another host.** End
+              `DATABASE_URL` with `sslmode=verify-full`, or `sslmode=require` when you cannot
+              check the certificate. Keep the database off the public internet.
+              Check: `psql "$DATABASE_URL" -c 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()'`
+              answers `t`.
+        - [ ] **Migrations run before each new version starts.** Run the `migrate` program as
+              a step of the release. Any number may start at once:
+              [DATABASE.md]({{.target_prefix}}docs/DATABASE.md#migrations-with-several-replicas).
+              Check: the release stops when a migration fails, and `/readyz` answers 200
+              afterwards.
+        - [ ] **The database has backups, and you restored one.** A managed database needs its
+              automatic backups turned on. If you host PostgreSQL yourself, add `backup:wal-g`
+              (Debian or Ubuntu image) or `backup:pgbackrest` (Alpine image) **before the
+              first real data**: a database stays with the C library it was created under.
+              Check: you restored a backup into another database and read a known row there.

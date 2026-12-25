@@ -107,7 +107,19 @@ tests/                                 # contract/build matrix
   `tests/verify-error-tracking.sh` checks the stacks with a fake ingest endpoint
   and diffs what they report. Next.js source maps are uploaded by the `ci:github`
   workflow, and only when `SENTRY_AUTH_TOKEN` is set.
-- Every stack ships `CHANGELOG.md` and `FEATURES.md`, which agents keep current.
+- Every stack ships `CHANGELOG.md`, `FEATURES.md`, and `DEPLOYMENT.md`, which agents keep
+  current. `FEATURES.md` lists finished features only; planned work lives elsewhere.
+- `DEPLOYMENT.md` ("Before you go live") is a checklist at the project root, and each item
+  has a `Check:` line. A workspace has one, with a section per app; the file in each app
+  only points there. The three workspace templates hold identical copies, and their base
+  items repeat those of the app templates, because a template cannot include another.
+- Each overlay adds a row to `FEATURES.md` (`insertRow` at the anchor `features`) and its
+  items to `DEPLOYMENT.md` (`insertBefore` with `scope: project`, at `deployment-api`,
+  `deployment-web`, `deployment-desktop`, or `deployment-project`; a warning that nobody may
+  miss goes to `deployment-callouts`). Paths start with `{{.target_prefix}}`. This needs
+  smokeforge 0.5.0. `smokeforge remove` takes both out again in a project with one app.
+  `tests/check-deployment-docs.py` compares the settings they name with the code that reads
+  them.
 - Presets: `api` (default backend: Postgres + JWT) and `api-custom` (choose features).
 - Frontend presets: `fullstack` (default) and `frontend`.
 - Mobile presets: `mobile` (client-only) and `mobile-api` (API + Postgres/JWT).

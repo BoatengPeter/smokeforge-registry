@@ -20,3 +20,10 @@ the API and imgproxy. Requests can use `width`, `height`, `fit`, `format`, and
 `quality`; transformations are signed and expire with `MEDIA_DOWNLOAD_TTL_SECONDS`.
 
 Configure bucket CORS for browser `PUT` uploads.
+
+## Licence
+
+The MinIO server is licensed under AGPL-3.0. Running it unchanged asks nothing of your own
+code, which only talks to it over the S3 API. If you change MinIO, everyone who uses it over
+the network must be able to get your changed source code. Cloudflare R2
+(`media-provider:r2`) or another S3 service avoids the question.

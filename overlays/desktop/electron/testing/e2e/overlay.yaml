@@ -33,3 +33,7 @@ ops:
       content: |-
         e2e:
         	$(RUN) test:e2e
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| End-to-end tests | done | `playwright.config.ts` | Playwright starts the built app; `make e2e` runs them |'

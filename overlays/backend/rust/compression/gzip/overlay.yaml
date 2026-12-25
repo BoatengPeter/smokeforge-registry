@@ -54,3 +54,7 @@ ops:
       anchor: config-features
       marker: compression:gzip-feature
       content: '"compression:gzip",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Job compression | done | [docs/COMPRESSION.md](docs/COMPRESSION.md) | Large job payloads are compressed with gzip |'

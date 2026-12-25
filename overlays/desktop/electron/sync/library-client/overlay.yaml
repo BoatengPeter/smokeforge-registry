@@ -25,3 +25,7 @@ ops:
       anchor: library-sync-imports
       marker: sync:row-status-import
       content: 'import { SyncRowStatus } from "@renderer/features/sync/sync-row-status";'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Library sync | done | `src/renderer/src/features/sync` | Shows the state of each record and lets the user settle conflicts |'

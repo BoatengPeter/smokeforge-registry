@@ -1,0 +1,68 @@
+{{if .target_prefix}}# Before you go live
+
+This app is part of a workspace, which has one checklist for all its apps: the section
+[Android app](../../DEPLOYMENT.md#android-app) of the file at the root. Read the start
+of that file too, and add new items there.
+{{else}}# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+> **Do not lose the Android signing key.** Without Play App Signing, an app whose key
+> is lost can never be updated again. Keep the keystore and its passwords in two
+> places, and never in Git.
+
+<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+
+## Android app
+
+- [ ] **Release builds call your production API.** Pass
+      `-PreleaseApiBaseUrl=https://…` to Gradle, or change the default in
+      `app/build.gradle.kts`. It is a placeholder until then. Staging has
+      `stagingApiBaseUrl`.
+      Check: install the release build on a phone and sign in.
+- [ ] **Release builds are signed with a key you keep.** The build reads
+      `SMOKE_KEYSTORE_PATH`, `SMOKE_KEYSTORE_PASSWORD`, `SMOKE_KEY_ALIAS`, and
+      `SMOKE_KEY_PASSWORD`. Turn on Play App Signing.
+      Check: `apksigner verify --print-certs <apk>` prints your certificate, and a
+      second person can open the saved copy of the key.
+- [ ] **The application ID is yours, for good.** Google Play never lets you change it.
+      Check: `applicationId` in `app/build.gradle.kts` is a domain you own, reversed.
+- [ ] **Each release has a higher `versionCode`.** Google Play refuses a number it has
+      seen.
+      Check: compare
+      `build-logic/convention/src/main/kotlin/smoke.android.application.gradle.kts`
+      with the last release.
+- [ ] **The store listing is complete.** Google asks for a privacy policy, the data
+      safety form, and a test account for the reviewers. An app with accounts must
+      also let people delete theirs, which this template does not have yet.
+      Check: the Play Console shows no open task.
+- [ ] **The release build was tested before everyone gets it.** It is shrunk, so it
+      can fail where the debug build works. Then roll out in stages:
+      [RELEASE.md](docs/RELEASE.md#release-checks).
+      Check: the internal test track has this exact build, and you used it.
+
+<!-- smokeforge:anchor deployment-android -->
+{{end}}

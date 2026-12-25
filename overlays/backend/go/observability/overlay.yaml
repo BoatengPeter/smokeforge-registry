@@ -158,3 +158,25 @@ ops:
   - env: {key: OTEL_TRACES_SAMPLER_ARG, example: "1.0"}
   - env: {key: OTEL_METRIC_EXPORT_INTERVAL, example: "60000"}
   - env: {key: OTEL_SDK_DISABLED, example: "false"}
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Traces and metrics | done | [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) | OpenTelemetry export, `trace_id` on log lines, SLO alerts, a dashboard, and a local Grafana |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Monitoring
+
+        - [ ] **Telemetry goes to a collector.** Set `OTEL_EXPORTER_OTLP_ENDPOINT`; nothing is
+              sent while it is empty. The local Grafana container is for development only:
+              [the production checklist]({{.target_prefix}}docs/OBSERVABILITY.md#production-checklist).
+              Check: the startup log says `telemetry export enabled`, and a request you made
+              shows up as a trace.
+        - [ ] **`OTEL_TRACES_SAMPLER_ARG` suits your traffic.** `1.0` records every request.
+              About `0.1` is enough for a busy service.
+              Check: the volume in your tracing tool is what you want to pay for.
+        - [ ] **Alerts reach a person.** Load `{{.target_prefix}}deploy/observability/rules`
+              into Prometheus, and send `page` and `critical` to whoever is on call.
+              Check: stop the app in staging, and the right phone rings.

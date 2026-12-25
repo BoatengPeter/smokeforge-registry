@@ -125,3 +125,25 @@ ops:
         # docs/ERROR_TRACKING.md.
   - env: {key: SENTRY_DSN, example: ""}
   - env: {key: NEXT_PUBLIC_SENTRY_DSN, example: ""}
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Error tracking | done | [docs/ERROR_TRACKING.md](docs/ERROR_TRACKING.md) | Unhandled server and browser errors are sent to Sentry |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### Error tracking
+
+        - [ ] **Both addresses are set.** `SENTRY_DSN` where the server runs, and
+              `NEXT_PUBLIC_SENTRY_DSN` where the app is built.
+              Check: [a test error]({{.target_prefix}}docs/ERROR_TRACKING.md#check-it) from
+              the server and one from the browser arrive in Sentry.
+        - [ ] **Stacks are readable.** Raise `version` in `package.json` for each release and
+              upload the source maps, but never deploy the build that contains them:
+              [the steps]({{.target_prefix}}docs/ERROR_TRACKING.md#readable-stacks).
+              Check: the browser error shows your file names, and `.map` files on the public
+              site answer 404.
+        - [ ] **Sentry tells a person.** Add an alert rule for new errors.
+              Check: the test error also reaches your mail or chat.

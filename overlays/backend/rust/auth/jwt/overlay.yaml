@@ -135,3 +135,35 @@ ops:
         | `error.type` | On failure: the status code from 400 up, or `timeout`, `canceled`, or `_OTHER`. |
 
         Neither is sent a `traceparent`. Addresses and message text are never recorded.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Accounts and sign-in | done | [docs/AUTH.md](docs/AUTH.md) | Registration, password and Google sign-in, rotating refresh tokens, email confirmation, and password reset |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Accounts
+
+        - [ ] **`JWT_SECRET` is a new random value.** Create it with `openssl rand -hex 32`.
+              The API also starts with the public example value, and then anybody can sign in
+              as anyone.
+              Check: the value in your secret store is not the one in `.env.example` or in
+              your own `.env`.
+        - [ ] **Email really arrives.** Set `RESEND_API_KEY` and `EMAIL_FROM`, an address on a
+              domain you verified with Resend. Without them the links are only written to the
+              log.
+              Check: register with an outside address and receive the message.
+        - [ ] **Only confirmed addresses can sign in.** `REQUIRE_EMAIL_VERIFICATION` is
+              `false` by default. Set it to `true`.
+              Check: a new account cannot sign in before its link is opened.
+        - [ ] **Google sign-in is set up, or left empty.** It needs `GOOGLE_CLIENT_ID`,
+              `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URL`, and the same redirect address
+              in the Google console.
+              Check: sign in with Google on the public address.
+        - [ ] **You know how the first administrator is made.** Nothing creates one. Every
+              account gets the role `user`, and the generated code gives no role extra rights.
+              Register the first account like any other, and change its `role` in the database
+              once your code uses roles.
+              Check: `SELECT email, role FROM users` shows only accounts you know.

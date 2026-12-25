@@ -34,3 +34,21 @@ ops:
   - env:
       key: NEXT_PUBLIC_POSTHOG_HOST
       example: https://us.i.posthog.com
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Analytics | done | `src/components/posthog-bootstrap.tsx` | PostHog, only after the visitor agrees |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### Analytics
+
+        - [ ] **`NEXT_PUBLIC_POSTHOG_KEY` and `NEXT_PUBLIC_POSTHOG_HOST` are set in the
+              build.** Choose the host in the region where the data may be kept. The key is
+              public.
+              Check: after you agree, your visit appears in PostHog.
+        - [ ] **Nothing is recorded before the visitor agrees.** The app starts opted out. It
+              needs a consent question and a privacy policy that names PostHog.
+              Check: on a first visit, the browser's network panel shows no captured event.

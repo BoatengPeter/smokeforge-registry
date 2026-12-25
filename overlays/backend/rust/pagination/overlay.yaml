@@ -52,3 +52,19 @@ ops:
       anchor: config-features
       marker: pagination-feature
       content: '"pagination",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Pagination | done | [docs/PAGINATION.md](docs/PAGINATION.md) | Offset and signed cursor pagination for lists |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Pagination
+
+        - [ ] **`PAGINATION_CURSOR_SECRET` is a new random value, the same on every
+              instance.** Create it with `openssl rand -hex 32`. A change makes the page links
+              that are in use invalid.
+              Check: the value is not the one in `.env.example`, and the second page of a list
+              loads each time you ask.

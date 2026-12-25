@@ -121,3 +121,25 @@ ops:
         restarts, the rate limiter's first `EVALSHA` fails with `NOSCRIPT`, and a
         `SCRIPT` and a second `EVALSHA` follow it; that is expected. Use
         `cache::redis::Connection` for any further Redis client you create.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Redis cache | done | [docs/CACHE.md](docs/CACHE.md) | Cache API that keeps working without Redis; rate limits are shared between instances |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Redis
+
+        - [ ] **`REDIS_URL` has a password, and Redis is private.** Use `rediss://` when Redis
+              is on another host.
+              Check: `redis-cli -u "$REDIS_URL" ping` answers `PONG`, and the port does not
+              answer from outside.
+        - [ ] **`REDIS_KEY_PREFIX` is set when another app uses the same Redis.** Otherwise
+              the two can overwrite each other's keys.
+              Check: `redis-cli -u "$REDIS_URL" --scan` shows keys with your prefix.
+        - [ ] **The licence of Redis suits you.** `compose.cache.yaml` runs Redis 8, which
+              comes under RSALv2, SSPLv1, or AGPL-3.0. Read the terms before you change Redis
+              or offer it to others as a service. A managed Redis has its own terms.
+              Check: you know which licence you use it under.

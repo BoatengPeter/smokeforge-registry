@@ -25,7 +25,9 @@ Read [AGENTS.md](AGENTS.md), [CONTEXT.md](CONTEXT.md), and
 - Run `make test` or `make ci` when changing more than one client.
 - Never persist or log tokens, passwords, or server secrets.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

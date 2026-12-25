@@ -7,3 +7,7 @@ ops:
         dest: compose.yaml
       - path: docs/DOCKER.md
         dest: docs/DOCKER.md
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Docker | done | [docs/DOCKER.md](docs/DOCKER.md) | `make docker-up` starts every service for development |'

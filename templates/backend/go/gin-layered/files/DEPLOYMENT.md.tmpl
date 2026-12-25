@@ -1,0 +1,84 @@
+{{if .target_prefix}}# Before you go live
+
+This app is part of a workspace, which has one checklist for all its apps: the section
+[API](../../DEPLOYMENT.md#api) of the file at the root. Read the start of that file
+too, and add new items there.
+{{else}}# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+> **Do not skip `TRUSTED_PROXIES`.** When a load balancer, a proxy, or a web server
+> sits in front of the API and this setting is empty, the API sees one address for
+> everybody. All signed-out visitors then share **one** rate limit, and one busy
+> visitor or attacker can block sign-in for everyone.
+> [How to set it](docs/API.md#behind-a-load-balancer-or-proxy).
+
+<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+
+## API
+
+- [ ] **`TRUSTED_PROXIES` lists every hop in front of the API.** The addresses the
+      proxy connects from, never `0.0.0.0/0`.
+      [The table and the rules](docs/API.md#behind-a-load-balancer-or-proxy) are in
+      the API guide.
+      Check: from two networks,
+      `curl -s -o /dev/null -D - https://api.example.com/api/v1/ping` counts
+      `RateLimit-Remaining` down separately, and the request log shows each visitor's
+      own `client.address`.
+- [ ] **The API has its own domain with TLS, and only the proxy can reach it.** Set
+      `PUBLIC_BASE_URL` to the public `https://` address.
+      Check: `curl -I https://api.example.com/healthz` answers 200, and the API's own
+      port does not answer from outside.
+- [ ] **`APP_ENV` is `production`.** It turns on the production rules: JSON logs, the
+      header that keeps browsers on HTTPS, and no public API documentation.
+      Check: `curl -sI https://api.example.com/healthz` shows
+      `Strict-Transport-Security`, and `/docs` answers 404.
+- [ ] **The proxy waits longer than the API.** Its timeout must be longer than
+      `WRITE_TIMEOUT`. Otherwise visitors get a dropped connection instead of a clear
+      error.
+      Check: compare the proxy's read timeout with the value of `WRITE_TIMEOUT`.
+- [ ] **`CORS_ALLOWED_ORIGINS` names only your own web origins.** Leave it empty when
+      no browser calls the API directly.
+      Check: a request with `Origin: https://other.example` gets no
+      `Access-Control-Allow-Origin` header back.
+- [ ] **Limits are shared when you run more than one instance.** Each process counts
+      on its own until you add the `cache:redis` feature.
+      Check: you run one instance, or `cache:redis` is in the `features` of the
+      `server started` log line.
+- [ ] **The platform watches the health checks.** `/healthz` says the process runs;
+      `/readyz` says it can serve requests.
+      Check: both answer 200, and the platform sends traffic only while `/readyz`
+      does.
+- [ ] **Somebody is told when the API is down.** Use an outside monitor on `/readyz`
+      at least. The `observability` feature adds metrics and alert rules, and
+      `error-tracking:sentry` reports unexpected errors.
+      Check: stop the API in staging and see the message arrive.
+- [ ] **You can go back.** Keep the previous release, and write migrations that it
+      still works with.
+      Check: you have put the previous release back once, in staging.
+
+<!-- smokeforge:anchor deployment-api -->
+{{end}}

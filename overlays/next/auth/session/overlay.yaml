@@ -193,3 +193,27 @@ ops:
   - env:
       key: EMAIL_FROM
       example: ""
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Accounts and sign-in | done | `src/server/auth.ts` | Better Auth: registration with a code by email, sign-in, and password reset |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### Accounts
+
+        - [ ] **`BETTER_AUTH_SECRET` is a new random value.** Create it with
+              `openssl rand -base64 32`. A change signs everyone out.
+              Check: the value is not the one in your own `.env`.
+        - [ ] **`BETTER_AUTH_URL` is the public `https://` address.** List other addresses of
+              the app in `BETTER_AUTH_TRUSTED_ORIGINS`, and nothing else.
+              Check: sign in on the public address; the session cookie is `Secure` and
+              `HttpOnly`.
+        - [ ] **Email really arrives.** Set `RESEND_API_KEY` and `EMAIL_FROM`, an address on a
+              domain you verified with Resend. Without them nobody can register.
+              Check: register with an outside address, and also reset a password.
+        - [ ] **You know how the first administrator is made.** Nothing creates one, and the
+              app has no roles. Register the first account like any other.
+              Check: the `user` table shows only accounts you know.

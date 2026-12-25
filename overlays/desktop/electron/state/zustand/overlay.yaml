@@ -22,3 +22,7 @@ ops:
       anchor: state-end
       marker: state:zustand-end
       content: '</AppStoreProvider>'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Client state | done | [docs/STATE.md](docs/STATE.md) | Zustand store in the renderer |'

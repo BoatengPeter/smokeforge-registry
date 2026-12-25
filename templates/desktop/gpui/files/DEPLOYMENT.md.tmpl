@@ -1,0 +1,67 @@
+{{if .target_prefix}}# Before you go live
+
+This app is part of a workspace, which has one checklist for all its apps: the section
+[Desktop app](../../DEPLOYMENT.md#desktop-app) of the file at the root. Read the start
+of that file too, and add new items there.
+{{else}}# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+> **An installed desktop app calls `http://localhost:8080`, if it calls an API at
+> all.** The address and the switch are defaults in `crates/app/src/lib.rs`: change
+> them before you ship.
+
+<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+
+## Desktop app
+
+- [ ] **The app calls your production API.** An installed app gets no environment from
+      you. Change the defaults of `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` in
+      `crates/app/src/lib.rs`. Skip this when the app only works locally.
+      Check: install the package on another computer and sign in.
+- [ ] **The bundle ID and the name are yours, for good.** `identifier` and `name` in
+      `Packager.toml`. A new ID later is a new app, and saved sign-ins are not found.
+      Check: the installed app shows your name, and `identifier` is a domain you own,
+      reversed.
+- [ ] **Every system you support has its own package.** The template builds AppImage
+      and `.deb` on Linux. Add the macOS and Windows formats and build them there:
+      [PACKAGING.md](docs/PACKAGING.md).
+      Check: `dist` has a package for each system.
+- [ ] **macOS builds are signed and notarized, and Windows installers are signed.**
+      Keep the certificates in CI secrets.
+      Check: on macOS, `spctl --assess --type execute --verbose <app>` answers
+      `accepted`; on Windows, the installer's properties have a Digital Signatures
+      tab.
+- [ ] **People can get a new version.** There is no automatic update
+      ([UPDATES.md](docs/UPDATES.md)). Raise `version` in `Cargo.toml` for each
+      release and tell people where to download it.
+      Check: installing the new package over the old one keeps the data.
+- [ ] **The packaged app works, not only `cargo run`.** Fonts, icons, and libraries
+      can be missing from a package.
+      Check: install it on a clean computer and open the app.
+
+<!-- smokeforge:anchor deployment-desktop -->
+{{end}}

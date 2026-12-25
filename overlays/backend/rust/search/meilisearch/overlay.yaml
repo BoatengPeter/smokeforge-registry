@@ -125,3 +125,27 @@ ops:
 
         The search term and the documents are never recorded. An index that does not
         exist yet answers 404 and is not an error.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Search | done | [docs/SEARCH.md](docs/SEARCH.md) | Public search endpoint on Meilisearch |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Search
+
+        - [ ] **`SEARCH_API_KEY` is a new key with few rights.** Start Meilisearch with a
+              master key and `MEILI_ENV=production`, and give the API a key for its own index
+              only.
+              Check: Meilisearch refuses a request without a key, and `SEARCH_API_KEY` is not
+              the master key.
+        - [ ] **Meilisearch is private.** Only the API talks to it, at `SEARCH_URL`.
+              Check: its port does not answer from outside.
+        - [ ] **The index holds only what everybody may read.** The search endpoint asks for
+              no sign-in.
+              Check: search as a signed-out visitor and look at the fields that come back.
+        - [ ] **You can fill the index again.** It is a copy of your data, and it can be lost
+              or need an upgrade.
+              Check: you emptied the index in staging and filled it from the database.

@@ -42,3 +42,7 @@ ops:
       anchor: config-features
       marker: state:zustand-feature
       content: '"state:zustand",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Client state | done | `src/lib/stores/app-store.ts` | Zustand store for preferences, which the browser keeps |'
