@@ -4,10 +4,40 @@ files: files
 ops:
   - addFiles:
       - {path: src/auth/totp.rs, dest: src/auth/totp.rs}
+      - {path: src/auth/totp/cipher.rs, dest: src/auth/totp/cipher.rs}
       - {path: migrations/0003_totp.sql, dest: migrations/0003_totp.sql}
       - {path: migrations/0006_totp_used_challenges.sql, dest: migrations/0006_totp_used_challenges.sql}
       - {path: docs/TOTP.md, dest: docs/TOTP.md}
   - addDependency: {file: Cargo.toml, module: sha1, version: "0.11.0"}
+  - addDependency: {file: Cargo.toml, module: aes-gcm, version: "0.11.1"}
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-fields
+      marker: totp-config
+      content: 'pub totp_encryption_key: String,'
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-defaults
+      marker: totp-defaults
+      content: 'totp_encryption_key: "replace-with-a-generated-32-byte-secret".to_owned(),'
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-validation
+      marker: totp-validation
+      content: |-
+        self.validate_secret(
+            "TOTP_ENCRYPTION_KEY",
+            &self.totp_encryption_key,
+            &Self::default().totp_encryption_key,
+        )?;
+  - env: {key: TOTP_ENCRYPTION_KEY, example: replace-with-a-generated-32-byte-secret, secret: true}
+  - insertAfter:
+      file: src/bin/migrate.rs
+      anchor: migrate-after
+      marker: totp-migrate
+      content: |-
+        let encrypted = {{.crate_name}}::auth::totp::migrate(&config).await?;
+        println!("TOTP secrets encrypted: {encrypted}");
   - insertAfter:
       file: src/auth/mod.rs
       anchor: auth-modules
@@ -18,8 +48,16 @@ ops:
       anchor: auth-second-factor
       marker: totp-second-factor
       content: |-
-        let totp_service = std::sync::Arc::new(auth::totp::TotpService::new(database.pool().clone()));
-        auth_service.set_second_factor(totp_service);
+        let totp_service = std::sync::Arc::new(auth::totp::TotpService::new(
+            database.pool().clone(),
+            &config,
+        ));
+        auth_service.set_second_factor(totp_service.clone());
+  - insertAfter:
+      file: src/main.rs
+      anchor: router-auth
+      marker: totp-router
+      content: 'features.add_routes(auth::totp::router(totp_service, auth_service.clone()));'
   - insertAfter:
       file: src/auth/routes.rs
       anchor: auth-openapi-extra
@@ -41,9 +79,12 @@ ops:
       content: |-
         ### Two-factor sign-in
 
-        - [ ] **Copies of the database are guarded like passwords.** Each user's two-factor
-              secret is stored readable. Whoever has a copy or a backup can make valid codes.
-              Check: you can name everyone who can read the database and its backups.
+        - [ ] **`TOTP_ENCRYPTION_KEY` is stored off the server, and apart from the backups.**
+              Create it with `openssl rand -hex 32`. It encrypts each user's two-factor secret
+              in the database. Whoever has it and a copy of the database can make valid codes;
+              if you lose it, only recovery codes still work.
+              Check: a second copy is in your password manager or secret store, and neither
+              the database backups nor their storage account hold one.
         - [ ] **The servers' clocks are right.** Codes depend on the time.
               Check: `timedatectl` on each host says `System clock synchronized: yes`.
         - [ ] **You decided how a user without phone and recovery codes gets back in.** There

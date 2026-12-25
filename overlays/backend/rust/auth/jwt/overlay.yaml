@@ -56,16 +56,33 @@ ops:
       anchor: config-validation
       marker: auth:jwt-validation
       content: |-
-        if self.jwt_secret.len() < 32 {
-            return Err(ConfigError::Invalid(
-                "JWT_SECRET must be at least 32 bytes".to_owned(),
-            ));
-        }
+        self.validate_secret("JWT_SECRET", &self.jwt_secret, &Self::default().jwt_secret)?;
 
         if self.access_token_ttl_seconds <= 0 || self.refresh_token_ttl_seconds <= 0 {
             return Err(ConfigError::Invalid(
                 "token TTLs must be positive".to_owned(),
             ));
+        }
+  - insertAfter:
+      file: src/config.rs
+      anchor: config-methods
+      marker: auth:jwt-secrets
+      content: |-
+        /// Refuses a secret that is short or, in production, the public example.
+        fn validate_secret(&self, name: &str, value: &str, example: &str) -> Result<(), ConfigError> {
+            if value.len() < 32 {
+                return Err(ConfigError::Invalid(format!(
+                    "{name} must be at least 32 characters"
+                )));
+            }
+
+            if self.is_production() && value == example {
+                return Err(ConfigError::Invalid(format!(
+                    "{name} is the public example value; create one with openssl rand -hex 32"
+                )));
+            }
+
+            Ok(())
         }
   - insertAfter:
       file: src/config.rs
@@ -181,8 +198,8 @@ ops:
         ### Accounts
 
         - [ ] **`JWT_SECRET` is a new random value.** Create it with `openssl rand -hex 32`.
-              The API also starts with the public example value, and then anybody can sign in
-              as anyone.
+              Whoever has it can sign in as anyone. In production the API does not start with
+              the public example value, but it cannot tell when you reuse another one.
               Check: the value in your secret store is not the one in `.env.example` or in
               your own `.env`.
         - [ ] **Email really arrives.** Set `RESEND_API_KEY` and `EMAIL_FROM`, an address on a

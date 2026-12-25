@@ -18,7 +18,7 @@ ops:
         COMPOSE_FILES := -f compose.yaml $(addprefix -f ,$(COMPOSE_OVERRIDES))
 
         docker-build:
-        	docker build -t {{quote .project_slug}} .
+        	docker build --build-arg NEXT_PUBLIC_APP_URL -t {{quote .project_slug}} .
         docker-up:
         	docker compose $(COMPOSE_FILES) up --build
         docker-down:
@@ -34,10 +34,11 @@ ops:
       content: |-
         ### Docker
 
-        - [ ] **The image is built with your public address.** The build does not see `.env`,
-              and the `Dockerfile` takes only the locale and the time zone. Add an `ARG` for
-              `NEXT_PUBLIC_APP_URL`, and for every other `NEXT_PUBLIC_` value you use, above
-              the build step, and pass it with `--build-arg`.
+        - [ ] **The image is built with your public address.** Pass it with
+              `--build-arg NEXT_PUBLIC_APP_URL=https://…`; the build stops without it.
+              Compose passes the value of `.env`, which is `http://localhost:3000` at first.
+              Add an `ARG` to the `Dockerfile` for every other `NEXT_PUBLIC_` value you use,
+              above the build step.
               Check: `curl -s http://localhost:3000/sitemap.xml` from the running image lists
               your own domain.
         - [ ] **You deploy one image per release.** The public address is fixed in it, so

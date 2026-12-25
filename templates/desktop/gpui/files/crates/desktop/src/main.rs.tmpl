@@ -14,6 +14,10 @@ use gpui_kit::*;
 
 fn main() {
     install_panic_hook();
+    if let Err(error) = {{.crate_name}}_app::configured_api_url() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
     if forward_to_running_instance() {
         return;
     }

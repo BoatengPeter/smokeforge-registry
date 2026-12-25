@@ -5,6 +5,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
 
     db::migrate(&config.database_url, sqlx::migrate!("./migrations")).await?;
+    // smokeforge:anchor migrate-after
 
     Ok(())
 }

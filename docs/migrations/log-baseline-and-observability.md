@@ -181,6 +181,9 @@ checked code, and the API records used ones in the table `totp_used_challenges`.
   new file the next free one; nothing refers to its name.
 - **Deploying interrupts sign-ins.** In Rust, challenges and Google sign-ins that were
   started before the deploy are refused, and the user starts again.
+- **Secrets are encrypted from now on.** Set `TOTP_ENCRYPTION_KEY` for every process, and
+  stop the previous API before you run the migrations: it cannot read the encrypted
+  secrets. The steps are in the API's `docs/TOTP.md`.
 - **Your own `SecondFactor`** needs the new method: `ConsumeChallenge` in Go,
   `consume_challenge` in Rust.
 

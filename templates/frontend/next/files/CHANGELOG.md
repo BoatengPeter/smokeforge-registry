@@ -72,6 +72,8 @@ to the version and date, and start a new one.
   A test fails when it does not match the Route Handler's folder.
 - The `started processing request` debug line is gone; the request line
   replaces it.
+- With the `docker` feature: the image build takes `NEXT_PUBLIC_APP_URL` and stops without
+  it. Compose passes it from `.env`; with `docker build` use `--build-arg`.
 
 ### Security
 

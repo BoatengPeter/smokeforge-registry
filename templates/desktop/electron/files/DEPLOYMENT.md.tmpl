@@ -12,8 +12,8 @@ Settings are named here, never their values.
 Keep this file true: a change that adds a setting, a secret, a service, or a step for
 whoever runs the app also adds or alters an item here.
 
-> **An installed desktop app does not read `.env`.** Until you change the default in
-> `src/main/infra/config.ts`, every copy you ship calls `http://localhost:8080`.
+> **An installed desktop app does not read `.env`.** The address of the API is built in:
+> set `DESKTOP_API_URL` when you package the app. A new address needs a new version.
 
 <!-- smokeforge:anchor deployment-callouts -->
 
@@ -37,9 +37,9 @@ whoever runs the app also adds or alters an item here.
 
 ## Desktop app
 
-- [ ] **The app calls your production API.** Change the default of `DESKTOP_API_URL`
-      in `src/main/infra/config.ts` to the public `https://` address. Skip this when
-      the app uses no API.
+- [ ] **The app calls your production API.** Set `DESKTOP_API_URL` to the public
+      `https://` address when you package it. The build stops while it is missing or
+      points at your computer; `none` means the app uses no API.
       Check: install the packaged app on another computer and sign in, or load data.
 - [ ] **The bundle ID and the name are yours, for good.** `appId` and `productName` in
       `electron-builder.yml`. A new ID later is a new app: it does not update the old

@@ -165,12 +165,16 @@ pub fn app_with_features(
     let unknown_fields: UnknownFields = config.json_unknown_fields.parse()?;
     let request_log = request_log::RequestLog::new(config)?;
 
-    // Layers run bottom to top: the last one added sees the request first.
-    let router = Router::new()
+    let mut routes = Router::new()
         .route("/healthz", get(health_check))
         .route("/readyz", get(ready_check))
-        .route("/api/v1/ping", get(ping))
-        .merge(SwaggerUi::new("/docs").url("/openapi.json", openapi()))
+        .route("/api/v1/ping", get(ping));
+    if config.docs_enabled() {
+        routes = routes.merge(SwaggerUi::new("/docs").url("/openapi.json", openapi()));
+    }
+
+    // Layers run bottom to top: the last one added sees the request first.
+    let router = routes
         .with_state(state)
         .merge(features.routes)
         .fallback(not_found)

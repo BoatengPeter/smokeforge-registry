@@ -1,5 +1,7 @@
 //! TOTP enrollment, recovery codes, and second-factor verification.
 
+mod cipher;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -16,9 +18,11 @@ use time::OffsetDateTime;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
+use self::cipher::SecretCipher;
 use super::{AuthService, CurrentUser, SecondFactor};
 use crate::{
-    db::{Pool, Transaction},
+    config::Config,
+    db::{Database, Pool, Transaction},
     error::AppError,
     json::ValidJson,
 };
@@ -32,16 +36,30 @@ const ISSUER: &str = "smokeforge";
 /// TOTP routes and persistence.
 pub struct TotpService {
     pool: Pool,
+    cipher: SecretCipher,
+}
+
+/// Encrypts the secrets that were stored before encryption existed, and returns how
+/// many. The `migrate` program runs it after the SQL migrations, which cannot see
+/// the key.
+pub async fn migrate(config: &Config) -> Result<u64, AppError> {
+    let database = Database::connect(config).await?;
+
+    TotpService::new(database.pool().clone(), config)
+        .encrypt_stored_secrets()
+        .await
 }
 
 /// Builds the TOTP router.
-pub fn router() -> Router {
+pub fn router(totp: Arc<TotpService>, auth: Arc<AuthService>) -> Router {
     Router::new()
         .route("/api/v1/auth/totp/status", get(status))
         .route("/api/v1/auth/totp/setup", post(setup))
         .route("/api/v1/auth/totp/enable", post(enable))
         .route("/api/v1/auth/totp/disable", post(disable))
         .route("/api/v1/auth/totp/verify", post(verify))
+        .layer(Extension(totp))
+        .layer(Extension(auth))
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -69,8 +87,48 @@ pub struct CodeRequest {
 
 impl TotpService {
     /// Creates a TOTP service backed by the shared database pool.
-    pub fn new(pool: impl Into<Pool>) -> Self {
-        Self { pool: pool.into() }
+    pub fn new(pool: impl Into<Pool>, config: &Config) -> Self {
+        Self {
+            pool: pool.into(),
+            cipher: SecretCipher::new(&config.totp_encryption_key),
+        }
+    }
+
+    /// Safe to repeat, and to run on several instances at once.
+    async fn encrypt_stored_secrets(&self) -> Result<u64, AppError> {
+        let failed = |_: sqlx::Error| AppError::internal("could not encrypt the TOTP secrets");
+        let mut encrypted = 0;
+
+        loop {
+            let rows: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT user_id, secret
+                 FROM user_totp
+                 WHERE secret NOT LIKE 'enc:%'
+                 ORDER BY user_id
+                 LIMIT 500",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .map_err(failed)?;
+
+            if rows.is_empty() {
+                return Ok(encrypted);
+            }
+
+            for (user_id, secret) in rows {
+                // A secret that changed in the meantime is left for the next round.
+                encrypted += sqlx::query(
+                    "UPDATE user_totp SET secret = $3 WHERE user_id = $1 AND secret = $2",
+                )
+                .bind(user_id)
+                .bind(&secret)
+                .bind(self.cipher.encrypt(user_id, &secret)?)
+                .execute(&self.pool)
+                .await
+                .map_err(failed)?
+                .rows_affected();
+            }
+        }
     }
 
     async fn status(&self, user_id: Uuid) -> Result<bool, AppError> {
@@ -92,6 +150,7 @@ impl TotpService {
         }
 
         let secret = generate_secret();
+        let stored = self.cipher.encrypt(user_id, &secret)?;
         let otpauth_url = format!(
             "otpauth://totp/{ISSUER}:{email}?secret={secret}&issuer={ISSUER}&digits={DIGITS}&period={PERIOD}"
         );
@@ -101,7 +160,7 @@ impl TotpService {
              VALUES ($1, $2, false)
              ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, enabled = false",
             user_id,
-            &secret
+            &stored
         )
         .execute(&self.pool)
         .await
@@ -125,7 +184,7 @@ impl TotpService {
         .map_err(|_| AppError::internal("could not load TOTP state"))?
         .map(|row| (row.secret, row.enabled));
 
-        let (secret, enabled) = state.ok_or_else(|| {
+        let (stored, enabled) = state.ok_or_else(|| {
             AppError::new(
                 StatusCode::CONFLICT,
                 "setup_required",
@@ -143,6 +202,7 @@ impl TotpService {
             ));
         }
 
+        let secret = self.cipher.decrypt(user_id, &stored)?;
         if !verify_code(&secret, code, unix_time())? {
             return Err(AppError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -198,7 +258,7 @@ impl TotpService {
     }
 
     async fn verify(&self, user_id: Uuid, code: &str) -> Result<(), AppError> {
-        let secret = sqlx::query_scalar!(
+        let stored = sqlx::query_scalar!(
             "SELECT secret FROM user_totp WHERE user_id = $1 AND enabled = true",
             user_id
         )
@@ -206,7 +266,7 @@ impl TotpService {
         .await
         .map_err(|_| AppError::internal("could not load TOTP secret"))?;
 
-        let secret = secret.ok_or_else(|| {
+        let stored = stored.ok_or_else(|| {
             AppError::new(
                 StatusCode::CONFLICT,
                 "totp_not_enabled",
@@ -220,6 +280,8 @@ impl TotpService {
             return Ok(());
         }
 
+        // Only now: a recovery code must work without the key.
+        let secret = self.cipher.decrypt(user_id, &stored)?;
         if !verify_code(&secret, code, unix_time())? {
             return Err(AppError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -286,10 +348,10 @@ impl SecondFactor for TotpService {
 )]
 async fn status(
     Extension(service): Extension<Arc<AuthService>>,
+    Extension(totp): Extension<Arc<TotpService>>,
     headers: HeaderMap,
 ) -> Result<Json<StatusResponse>, AppError> {
     let user = service.current_user(bearer(&headers)?).await?;
-    let totp = TotpService::new(service.pool().clone());
 
     Ok(Json(StatusResponse {
         enabled: totp.status(user.id).await?,
@@ -307,10 +369,10 @@ async fn status(
 )]
 async fn setup(
     Extension(service): Extension<Arc<AuthService>>,
+    Extension(totp): Extension<Arc<TotpService>>,
     headers: HeaderMap,
 ) -> Result<Json<SetupResponse>, AppError> {
     let user = service.current_user(bearer(&headers)?).await?;
-    let totp = TotpService::new(service.pool().clone());
 
     Ok(Json(totp.setup(user.id, &user.email).await?))
 }
@@ -328,11 +390,9 @@ async fn setup(
 )]
 async fn enable(
     CurrentUser(user): CurrentUser,
-    Extension(service): Extension<Arc<AuthService>>,
+    Extension(totp): Extension<Arc<TotpService>>,
     ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<Json<EnableResponse>, AppError> {
-    let totp = TotpService::new(service.pool().clone());
-
     Ok(Json(EnableResponse {
         codes: totp.enable(user.id, &input.code).await?,
     }))
@@ -351,10 +411,9 @@ async fn enable(
 )]
 async fn disable(
     CurrentUser(user): CurrentUser,
-    Extension(service): Extension<Arc<AuthService>>,
+    Extension(totp): Extension<Arc<TotpService>>,
     ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<StatusCode, AppError> {
-    let totp = TotpService::new(service.pool().clone());
     totp.disable(user.id, &input.code).await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -373,10 +432,9 @@ async fn disable(
 )]
 async fn verify(
     CurrentUser(user): CurrentUser,
-    Extension(service): Extension<Arc<AuthService>>,
+    Extension(totp): Extension<Arc<TotpService>>,
     ValidJson(input): ValidJson<CodeRequest>,
 ) -> Result<StatusCode, AppError> {
-    let totp = TotpService::new(service.pool().clone());
     totp.verify(user.id, &input.code).await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -590,7 +648,7 @@ mod tests {
     use time::Duration;
 
     use super::*;
-    use crate::{auth::LoginOutcome, config::Config};
+    use crate::auth::LoginOutcome;
 
     /// A migrated database, or `None` without `TEST_DATABASE_URL`.
     async fn database() -> Option<sqlx::PgPool> {

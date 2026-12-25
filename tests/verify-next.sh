@@ -92,7 +92,11 @@ if ! grep -q 'https://www.example.org' "$TMP/sitemap.xml" || grep -q localhost "
   exit 1
 fi
 echo "ok  the image uses the address it was built with"
-# Compose passes the address from .env.
-docker compose config | grep -q 'NEXT_PUBLIC_APP_URL: http://localhost:3000'
+# Compose passes the address from .env to the build as well as to the server.
+if [[ "$(docker compose config | grep -c 'NEXT_PUBLIC_APP_URL: http://localhost:3000')" -lt 2 ]]; then
+  docker compose config >&2
+  echo "Compose does not pass NEXT_PUBLIC_APP_URL to the build" >&2
+  exit 1
+fi
 
 echo "All Next.js template checks passed."

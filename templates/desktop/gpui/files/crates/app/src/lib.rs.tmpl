@@ -20,6 +20,7 @@ use gpui_kit::component::sidebar::{
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{Sizable as _, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder as _;
+mod api_config;
 pub mod credentials;
 pub mod go_to;
 pub mod keymap;
@@ -35,6 +36,24 @@ pub(crate) use {{.crate_name}}_ui as ui;
 use gpui_kit::*;
 
 rust_i18n::i18n!("locales");
+
+/// The address of the API, or `None` when the app works without one. The settings of
+/// the running app win over those it was built with, because an installed app gets no
+/// environment.
+///
+/// # Errors
+///
+/// Returns a message for the user when the API is on and its address is not usable.
+pub fn configured_api_url() -> Result<Option<String>, String> {
+    let mode = std::env::var("SMOKEFORGE_API_MODE").ok();
+    let url = std::env::var("SMOKEFORGE_API_URL").ok();
+
+    api_config::resolve(
+        mode.as_deref().or(option_env!("SMOKEFORGE_API_MODE")),
+        url.as_deref().or(option_env!("SMOKEFORGE_API_URL")),
+        !cfg!(debug_assertions),
+    )
+}
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -156,10 +175,10 @@ impl AppView {
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
         let tags_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("tags, comma separated"));
-        let api_mode = std::env::var("SMOKEFORGE_API_MODE")
-            .is_ok_and(|value| matches!(value.as_str(), "api" | "1" | "true"));
-        let api_base = std::env::var("SMOKEFORGE_API_URL")
-            .unwrap_or_else(|_| "http://localhost:8080".to_owned());
+        // `main` stops before the window opens when the address is not usable.
+        let api_url = configured_api_url().unwrap_or_default();
+        let api_mode = api_url.is_some();
+        let api_base = api_url.unwrap_or_default();
         let email_input = cx.new(|cx| InputState::new(window, cx).placeholder("Email"));
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -284,4 +303,19 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
 
 fn t(key: &str) -> String {
     rust_i18n::t!(key).to_string()
+}
+
+#[cfg(test)]
+mod api_url_tests {
+    /// `tests/verify-desktop-api-url.sh` of the registry builds with an address and
+    /// runs without one. Otherwise there is nothing to compare.
+    #[test]
+    fn built_in_address_is_used() {
+        let built = option_env!("SMOKEFORGE_API_URL").filter(|url| !url.is_empty());
+        if let Some(url) = built
+            && std::env::var_os("SMOKEFORGE_API_URL").is_none()
+        {
+            assert_eq!(super::configured_api_url(), Ok(Some(url.to_owned())));
+        }
+    }
 }

@@ -1,5 +1,10 @@
 import { app } from "electron";
 
+import { resolveApiUrl } from "./api-url";
+
+/** DESKTOP_API_URL when the app was built; see electron.vite.config.ts. */
+declare const __DESKTOP_API_URL__: string;
+
 export type AppConfig = {
   apiBaseUrl: string;
   syncEnabled: boolean;
@@ -8,7 +13,7 @@ export type AppConfig = {
 
 export function loadConfig(): AppConfig {
   return {
-    apiBaseUrl: process.env.DESKTOP_API_URL?.trim() || "http://localhost:8080",
+    apiBaseUrl: resolveApiUrl(process.env.DESKTOP_API_URL, __DESKTOP_API_URL__, app.isPackaged),
     syncEnabled: true,
     isDevelopment: !app.isPackaged,
   };

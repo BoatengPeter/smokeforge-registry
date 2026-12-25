@@ -82,5 +82,11 @@ to the version and date, and start a new one.
   right or a wrong code it is refused, on every instance. Run the new migration
   before you deploy; sign-ins that are waiting for a code during the deploy have to
   start again.
+- With the `auth:jwt` feature: the API does not start in production while
+  `JWT_SECRET` is the public value of `.env.example`.
+- With the `totp` feature: two-factor secrets are encrypted in the database, with
+  the new required setting `TOTP_ENCRYPTION_KEY`. `make db-migrate` encrypts the ones that
+  are there. The previous version cannot read them, so stop it first; see
+  `docs/TOTP.md`.
 
 <!-- Use these headings when they apply: Added, Changed, Deprecated, Removed, Fixed, Security. -->

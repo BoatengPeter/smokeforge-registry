@@ -12,9 +12,9 @@ Settings are named here, never their values.
 Keep this file true: a change that adds a setting, a secret, a service, or a step for
 whoever runs the app also adds or alters an item here.
 
-> **An installed desktop app calls `http://localhost:8080`, if it calls an API at
-> all.** The address and the switch are defaults in `crates/app/src/lib.rs`: change
-> them before you ship.
+> **An installed desktop app gets no settings from you.** Whether it uses an API, and at
+> which address, is built in: set `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` for the
+> build. A new address needs a new version.
 
 <!-- smokeforge:anchor deployment-callouts -->
 
@@ -38,9 +38,9 @@ whoever runs the app also adds or alters an item here.
 
 ## Desktop app
 
-- [ ] **The app calls your production API.** An installed app gets no environment from
-      you. Change the defaults of `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` in
-      `crates/app/src/lib.rs`. Skip this when the app only works locally.
+- [ ] **The app calls your production API.** Set `SMOKEFORGE_API_MODE=api` and
+      `SMOKEFORGE_API_URL`, the public `https://` address, when you build the package.
+      Without the first the app only works locally; without the second the build stops.
       Check: install the package on another computer and sign in.
 - [ ] **The bundle ID and the name are yours, for good.** `identifier` and `name` in
       `Packager.toml`. A new ID later is a new app, and saved sign-ins are not found.

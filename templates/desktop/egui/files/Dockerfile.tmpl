@@ -11,6 +11,9 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY . .
+# Built into the program. With SMOKEFORGE_API_MODE=api the address is required.
+ARG SMOKEFORGE_API_MODE
+ARG SMOKEFORGE_API_URL
 RUN cargo build --release -p {{.crate_name}}
 
 FROM debian:bookworm-slim AS runtime

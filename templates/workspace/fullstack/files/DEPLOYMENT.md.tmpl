@@ -17,13 +17,12 @@ whoever runs the app also adds or alters an item here.
 > and the others are fixed in the build. Without them the finished site has links to
 > `http://localhost:3000`, and setting them on the server later does not repair it.
 
-{{end}}{{if .workspace_desktop}}{{if eq .workspace_desktop "desktop/electron"}}> **An installed desktop app does not read `.env`.** Until you change the default in
-> `apps/desktop/src/main/infra/config.ts`, every copy you ship calls
-> `http://localhost:8080`.
+{{end}}{{if .workspace_desktop}}{{if eq .workspace_desktop "desktop/electron"}}> **An installed desktop app does not read `.env`.** The address of the API is built in:
+> set `DESKTOP_API_URL` when you package the app. A new address needs a new version.
 
-{{else}}> **An installed desktop app calls `http://localhost:8080`, if it calls an API at
-> all.** The address and the switch are defaults in
-> `apps/desktop/crates/app/src/lib.rs`: change them before you ship.
+{{else}}> **An installed desktop app gets no settings from you.** Whether it uses an API, and at
+> which address, is built in: set `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` for the
+> build. A new address needs a new version.
 
 {{end}}{{end}}{{if .workspace_android}}> **Do not lose the Android signing key.** Without Play App Signing, an app whose key
 > is lost can never be updated again. Keep the keystore and its passwords in two
@@ -66,14 +65,10 @@ whoever runs the app also adds or alters an item here.
       `PUBLIC_BASE_URL` to the public `https://` address.
       Check: `curl -I https://api.example.com/healthz` answers 200, and the API's own
       port does not answer from outside.
-- [ ] **`APP_ENV` is `production`.** It turns on the production rules: JSON logs and
-      the header that keeps browsers on HTTPS.
+- [ ] **`APP_ENV` is `production`.** It turns on the production rules: JSON logs, the
+      header that keeps browsers on HTTPS, and no public API documentation.
       Check: `curl -sI https://api.example.com/healthz` shows
-      `Strict-Transport-Security`.
-- [ ] **You decided who may read the API documentation.** The API serves `/docs` and
-      `/openapi.json` in production too. Block both at the proxy if they are not meant
-      for everyone.
-      Check: open `/docs` on the public address and see what you intended.
+      `Strict-Transport-Security`, and `/docs` answers 404.
 - [ ] **The proxy waits longer than the API.** Its timeout must be longer than
       `LONG_REQUEST_TIMEOUT_SECONDS`. Otherwise visitors get a dropped connection
       instead of a clear error.
@@ -171,9 +166,9 @@ whoever runs the app also adds or alters an item here.
 {{end}}{{if .workspace_desktop}}
 ## Desktop app
 
-{{if eq .workspace_desktop "desktop/electron"}}- [ ] **The app calls your production API.** Change the default of `DESKTOP_API_URL`
-      in `apps/desktop/src/main/infra/config.ts` to the public `https://` address.
-      Skip this when the app uses no API.
+{{if eq .workspace_desktop "desktop/electron"}}- [ ] **The app calls your production API.** Set `DESKTOP_API_URL` to the public
+      `https://` address when you package it. The build stops while it is missing or
+      points at your computer; `none` means the app uses no API.
       Check: install the packaged app on another computer and sign in, or load data.
 - [ ] **The bundle ID and the name are yours, for good.** `appId` and `productName` in
       `apps/desktop/electron-builder.yml`. A new ID later is a new app: it does not
@@ -195,9 +190,9 @@ whoever runs the app also adds or alters an item here.
       Check: an older signed build finds, downloads, and installs the new version.
 - [ ] **The packaged app works, not only the development one.** Build it on every
       system you support.
-      Check: install each file from `dist` on a clean computer and open the app.{{else}}- [ ] **The app calls your production API.** An installed app gets no environment from
-      you. Change the defaults of `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` in
-      `apps/desktop/crates/app/src/lib.rs`. Skip this when the app only works locally.
+      Check: install each file from `dist` on a clean computer and open the app.{{else}}- [ ] **The app calls your production API.** Set `SMOKEFORGE_API_MODE=api` and
+      `SMOKEFORGE_API_URL`, the public `https://` address, when you build the package.
+      Without the first the app only works locally; without the second the build stops.
       Check: install the package on another computer and sign in.
 - [ ] **The bundle ID and the name are yours, for good.** `identifier` and `name` in
       `apps/desktop/Packager.toml`. A new ID later is a new app, and saved sign-ins

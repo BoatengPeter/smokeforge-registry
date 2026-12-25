@@ -5,6 +5,16 @@ make package-dir
 make package
 ```
 
+An installed app has no `.env`, so the address of your API is built in. Both commands
+stop when `DESKTOP_API_URL` is missing or points at this computer:
+
+```bash
+DESKTOP_API_URL=https://api.example.com make package
+```
+
+Use `DESKTOP_API_URL=none` when the app uses no API. An app that was packaged another way
+without an address shows an error and closes.
+
 electron-builder produces:
 
 - macOS: `dmg` and `zip`

@@ -2,7 +2,7 @@ use figment::{
     Figment,
     providers::{Env, Serialized},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::{json::UnknownFields, ratelimit::Network};
@@ -16,6 +16,8 @@ pub struct Config {
     pub app_env: String,
     pub service_name: String,
     pub api_title: String,
+    #[serde(deserialize_with = "text_or_bool")]
+    pub api_docs_enabled: String,
     pub http_port: u16,
     pub public_base_url: String,
     pub log_level: String,
@@ -62,6 +64,7 @@ impl Default for Config {
             app_env: "development".to_owned(),
             service_name: "{{.project_slug}}".to_owned(),
             api_title: "{{.project_name}} API".to_owned(),
+            api_docs_enabled: "auto".to_owned(),
             http_port: {{.http_port}},
             public_base_url: "http://localhost:{{.http_port}}".to_owned(),
             log_level: "info".to_owned(),
@@ -122,11 +125,30 @@ impl Config {
             .collect()
     }
 
+    /// Reports whether the production rules apply.
+    pub fn is_production(&self) -> bool {
+        self.app_env == "production"
+    }
+
+    /// Reports whether `/docs` and `/openapi.json` are served. `auto` turns them
+    /// off in production.
+    pub fn docs_enabled(&self) -> bool {
+        match self.api_docs_enabled.as_str() {
+            "true" => true,
+            "false" => false,
+            _ => !self.is_production(),
+        }
+    }
+
     /// Lists the optional behaviours this configuration turns on, then the
     /// smokeforge features the project was generated with. The startup log line
     /// reports them; the list never holds setting values.
     pub fn enabled_features(&self) -> Vec<&'static str> {
-        let mut features = vec!["api_docs"];
+        let mut features = vec![];
+
+        if self.docs_enabled() {
+            features.push("api_docs");
+        }
 
         if !self.cors_origins().is_empty() {
             features.push("cors");
@@ -210,6 +232,12 @@ impl Config {
             ));
         }
 
+        if !matches!(self.api_docs_enabled.as_str(), "auto" | "true" | "false") {
+            return Err(ConfigError::Invalid(
+                "API_DOCS_ENABLED must be auto, true, or false".to_owned(),
+            ));
+        }
+
         if !LOG_LEVELS
             .iter()
             .any(|level| level.eq_ignore_ascii_case(&self.log_level))
@@ -244,6 +272,24 @@ impl Config {
 
         Ok(())
     }
+
+    // smokeforge:anchor config-methods
+}
+
+/// Reads a text setting whose value may be `true` or `false`, which the
+/// environment provider turns into a boolean.
+fn text_or_bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Bool(bool),
+        Text(String),
+    }
+
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Bool(value) => value.to_string(),
+        Value::Text(value) => value,
+    })
 }
 
 /// The smokeforge features this project was generated with; each feature's

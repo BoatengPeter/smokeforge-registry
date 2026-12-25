@@ -21,7 +21,8 @@ Docker, CI, and Rust skill files.
 `observability`, `error-tracking:sentry`, and `auth:bff`. The unit tests include the
 fixtures that prove each UI lint rule fires. It then lints every other combination of
 Next.js features that CI generates, and checks that an invalid `NEXT_PUBLIC_APP_LOCALE`
-or `NEXT_PUBLIC_APP_TIME_ZONE` stops the build. When a script starts to generate a new
+or `NEXT_PUBLIC_APP_TIME_ZONE` stops the build. It also builds the Docker image, which must
+fail without `NEXT_PUBLIC_APP_URL` and use it when it is given. When a script starts to generate a new
 combination, add it to the list there.
 
 `lint-next.sh PROJECT...` runs ESLint on generated Next.js projects, with one install for
@@ -32,13 +33,18 @@ all of them, and fails when the UI rules are missing from a project's config.
 template. On every standalone and fullstack combination that CI generates, it runs
 ESLint, the fixtures that prove each rule fires, and the formatter's tests. It checks
 that a valid `VITE_APP_LOCALE` and `VITE_APP_TIME_ZONE` reach the renderer, and that an
-invalid one stops the build and the development server. When the `verify-desktop` job
+invalid one stops the build and the development server. It also checks that `package` stops
+without a public `DESKTOP_API_URL` and builds it in. When the `verify-desktop` job
 starts to generate a new combination, add it to the list there. That job runs the full
 quality gate and the Playwright tests.
 
-`lint-electron.sh PROJECT...` runs ESLint and those two test files on generated Electron
+`lint-electron.sh PROJECT...` runs ESLint and three test files on generated Electron
 projects, with one install for all of them, and fails when a project has no UI rules.
 `verify-electron.sh` and `verify-workspace.sh` use it. It needs `node` and `pnpm`.
+
+`verify-desktop-api-url.sh PACKAGE` runs in a generated egui or GPUI project. A release
+build with API mode on must stop without `SMOKEFORGE_API_URL`, and the address must be
+built in when it is given. The `verify-egui` and `verify-gpui` jobs run it.
 
 `check-ui-rules.sh` fails when the Next.js and Electron copies of `lint/ui-rules.mjs`
 differ below the line that ends the project's own paths. `verify-electron.sh` runs it.

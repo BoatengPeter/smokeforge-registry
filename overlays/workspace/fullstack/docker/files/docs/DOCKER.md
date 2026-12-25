@@ -18,6 +18,9 @@ and metrics of both apps. See `apps/api/docs/OBSERVABILITY.md`.
 
 ## In production
 
+**Set `NEXT_PUBLIC_APP_URL` in the root `.env`** to the public `https://` address before you
+build. It is fixed in the web image, and the default here is `http://localhost:3000`.
+
 **Set `TRUSTED_PROXIES` in `apps/api/.env`** to the addresses that connect to the
 API: your load balancer or proxy. The web server also counts: the API sees every browser request coming from it. Without it all signed-out visitors share one
 rate limit. Steps: [apps/api/docs/API.md](../apps/api/docs/API.md#behind-a-load-balancer-or-proxy).

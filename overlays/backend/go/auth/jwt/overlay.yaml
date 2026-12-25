@@ -213,7 +213,8 @@ ops:
         ### Accounts
 
         - [ ] **`JWT_SECRET` is a new random value.** Create it with `openssl rand -hex 32`.
-              Whoever has it can sign in as anyone.
+              Whoever has it can sign in as anyone. In production the API does not start with
+              the public example value, but it cannot tell when you reuse another one.
               Check: the value in your secret store is not the one in `.env.example` or in
               your own `.env`.
         - [ ] **Refresh cookies travel over HTTPS only.** Set `COOKIE_SECURE=true`. In

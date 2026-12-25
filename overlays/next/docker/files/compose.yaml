@@ -3,6 +3,7 @@ services:
     build:
       context: .
       args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
         NEXT_PUBLIC_APP_LOCALE: ${NEXT_PUBLIC_APP_LOCALE:-en-US}
         NEXT_PUBLIC_APP_TIME_ZONE: ${NEXT_PUBLIC_APP_TIME_ZONE:-UTC}
     env_file:

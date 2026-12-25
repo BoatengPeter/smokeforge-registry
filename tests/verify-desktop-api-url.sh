@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # In a generated egui or GPUI project: a release build that turns API mode on without
-# an address must fail and name the setting. The build script decides, so nothing else
-# has to compile.
+# an address must fail and name the setting, and an address given at build time must be
+# in the program. The build script decides, so nothing else has to compile first.
 #   tests/verify-desktop-api-url.sh <package>
-# Needs cargo.
+# Needs cargo and python3.
 set -euo pipefail
 
 package="${1:?usage: verify-desktop-api-url.sh <package>}"
@@ -20,5 +20,13 @@ for url in "" "api.example.com"; do
   echo "ok  refused: '$url'"
 done
 
-# The addresses reach the program: the unit tests read them back.
-SMOKEFORGE_API_MODE=api SMOKEFORGE_API_URL=https://api.example.com cargo test -p "$package" built_in_address
+# An installed app gets no environment, so the address must be in the program: build
+# with it, then run without it.
+program="$(SMOKEFORGE_API_MODE=api SMOKEFORGE_API_URL=https://api.example.com \
+  cargo test -p "$package" --lib --no-run --message-format=json 2>"$log" |
+  python3 -c '
+import json, sys
+found = [message.get("executable") for message in map(json.loads, sys.stdin) if message.get("reason") == "compiler-artifact"]
+print([path for path in found if path][-1])')" || { cat "$log" >&2; exit 1; }
+"$program" built_in_address | tee "$log"
+grep -q ' 1 passed' "$log"

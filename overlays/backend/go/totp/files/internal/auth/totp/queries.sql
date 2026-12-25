@@ -8,6 +8,18 @@ UPDATE users
 SET totp_secret = $2, totp_enabled = false, updated_at = now()
 WHERE id = $1;
 
+-- name: ListPlaintextTOTPSecrets :many
+SELECT id, totp_secret
+FROM users
+WHERE totp_secret NOT LIKE 'enc:%'
+ORDER BY id
+LIMIT 500;
+
+-- name: EncryptTOTPSecret :execrows
+UPDATE users
+SET totp_secret = sqlc.arg(encrypted)
+WHERE id = sqlc.arg(id) AND totp_secret = sqlc.arg(plaintext);
+
 -- name: EnableTOTP :exec
 UPDATE users
 SET totp_enabled = true, updated_at = now()

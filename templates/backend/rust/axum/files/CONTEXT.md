@@ -31,6 +31,7 @@ before changing code.
   `body = %value`, is a plain string to it, and secrets inside stay readable. Log
   the parts you need as fields of their own. Redaction is a safety net: never log query strings, headers, or request and response
   bodies.
+- `API_DOCS_ENABLED=auto` serves `/docs` and `/openapi.json` everywhere but in production.
 - `LOG_LEVEL` is `debug`, `info`, `warn`, or `error` (any case); anything else
   stops startup with a config error.
 - `main.rs` writes one `server started` line (`address`, `features`, never

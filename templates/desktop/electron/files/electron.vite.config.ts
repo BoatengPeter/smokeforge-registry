@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
 
+import { releaseApiUrl } from "./src/main/infra/api-url";
 import { checkDateSettings } from "./src/renderer/src/lib/format/date-settings";
 import { rendererContentSecurityPolicy } from "./src/shared/csp";
 
@@ -36,8 +37,13 @@ export default defineConfig(({ mode }) => {
   // .env and the shell, as the renderer gets them. This stops `dev` and `build`.
   checkDateSettings(loadEnv(mode));
 
+  const apiUrl = loadEnv(mode, process.cwd(), "DESKTOP_").DESKTOP_API_URL;
+  // The scripts `package` and `package:dir` make the app you ship.
+  if (process.env.npm_lifecycle_event?.startsWith("package")) releaseApiUrl(apiUrl);
+
   return {
     main: {
+      define: { __DESKTOP_API_URL__: JSON.stringify(apiUrl ?? "") },
       plugins: [externalizeDepsPlugin({ exclude: ["p-queue"] })],
       build: {
         rollupOptions: {
