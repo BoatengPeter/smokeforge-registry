@@ -751,6 +751,9 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+      - name: A release build needs the address of its API
+        working-directory: /tmp/egui-desktop
+        run: '"$GITHUB_WORKSPACE/registry/tests/verify-desktop-api-url.sh" egui_desktop_ci_app'
 
   verify-gpui:
     runs-on: ubuntu-latest
@@ -803,3 +806,6 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+      - name: A release build needs the address of its API
+        working-directory: /tmp/gpui-desktop
+        run: '"$GITHUB_WORKSPACE/registry/tests/verify-desktop-api-url.sh" gpui_desktop_ci_app'

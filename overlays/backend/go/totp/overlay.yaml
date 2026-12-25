@@ -16,6 +16,8 @@ ops:
       - {path: internal/auth/totp/db/db.go, dest: internal/auth/totp/db/db.go}
       - {path: internal/auth/totp/db/models.go, dest: internal/auth/totp/db/models.go}
       - {path: internal/auth/totp/db/queries.sql.go, dest: internal/auth/totp/db/queries.sql.go}
+      - {path: internal/config/config_totp_test.go, dest: internal/config/config_totp_test.go}
+      - {path: internal/auth/totp/secret_test.go, dest: internal/auth/totp/secret_test.go}
       - {path: internal/auth/totp/recovery_test.go, dest: internal/auth/totp/recovery_test.go}
       - {path: internal/auth/totp/service_integration_test.go.tmpl, dest: internal/auth/totp/service_integration_test.go}
       - {path: docs/TOTP.md, dest: docs/TOTP.md}

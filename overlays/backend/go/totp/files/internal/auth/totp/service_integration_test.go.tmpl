@@ -3,8 +3,10 @@
 package totp
 
 import (
+	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"{{.module_path}}/internal/database/migrator"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pquerna/otp/totp"
 )
 
 // testPool migrates the test database and connects to it.
@@ -40,6 +43,96 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func newTestService(t *testing.T, pool *pgxpool.Pool, key string) *Service {
+	t.Helper()
+
+	service, err := NewService(pool, key)
+	if err != nil {
+		t.Fatalf("new service: %v", err)
+	}
+
+	return service
+}
+
+func TestStoredSecretsAreEncrypted(t *testing.T) {
+	t.Parallel()
+
+	pool := testPool(t)
+	service := newTestService(t, pool, testKey)
+	userID := uuid.New()
+	email := userID.String() + "@example.com"
+
+	if _, err := pool.Exec(t.Context(), "INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'none')", userID, email); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.WithoutCancel(t.Context()), "DELETE FROM users WHERE id = $1", userID)
+	})
+
+	secret, _, err := service.Begin(t.Context(), userID, email)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	checkStoredEncrypted(t, pool, userID)
+
+	// A secret stored before encryption existed works before and after it is migrated.
+	if _, err := pool.Exec(t.Context(), "UPDATE users SET totp_secret = $2 WHERE id = $1", userID, secret); err != nil {
+		t.Fatalf("store a readable secret: %v", err)
+	}
+
+	recovery, err := service.Enable(t.Context(), userID, currentCode(t, secret))
+	if err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+
+	encrypted, err := EncryptStored(t.Context(), os.Getenv("TEST_DATABASE_URL"), testKey)
+	if err != nil || encrypted < 1 {
+		t.Fatalf("EncryptStored() = %d, %v, want at least one", encrypted, err)
+	}
+
+	checkStoredEncrypted(t, pool, userID)
+
+	if err := service.Verify(t.Context(), userID, currentCode(t, secret)); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+
+	// Without the key only a recovery code gets the user in.
+	other := newTestService(t, pool, strings.Repeat("k", 32))
+	if err := other.Verify(t.Context(), userID, currentCode(t, secret)); err == nil {
+		t.Fatal("a code was accepted with another key")
+	}
+
+	if err := other.Verify(t.Context(), userID, recovery[0]); err != nil {
+		t.Fatalf("verify a recovery code: %v", err)
+	}
+}
+
+func checkStoredEncrypted(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) {
+	t.Helper()
+
+	var stored string
+	if err := pool.QueryRow(t.Context(), "SELECT totp_secret FROM users WHERE id = $1", userID).Scan(&stored); err != nil {
+		t.Fatalf("read the stored secret: %v", err)
+	}
+
+	if !strings.HasPrefix(stored, "enc:v1:") {
+		t.Fatalf("stored = %q, want it encrypted", stored)
+	}
+}
+
+func currentCode(t *testing.T, secret string) string {
+	t.Helper()
+
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatalf("generate code: %v", err)
+	}
+
+	return code
+}
+
 func TestConsumeChallenge(t *testing.T) {
 	t.Parallel()
 
@@ -51,7 +144,7 @@ func TestConsumeChallenge(t *testing.T) {
 func checkOneConcurrentUse(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
-	service := NewService(pool)
+	service := newTestService(t, pool, testKey)
 	challenge := auth.MFAChallenge{ID: uuid.New(), UserID: uuid.New(), ExpiresAt: time.Now().Add(time.Minute)}
 	results := make(chan error, 8)
 
@@ -78,7 +171,7 @@ func checkOneConcurrentUse(t *testing.T, pool *pgxpool.Pool) {
 func checkExpiredRecordsAreRemoved(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 
-	service := NewService(pool)
+	service := newTestService(t, pool, testKey)
 	expired := auth.MFAChallenge{ID: uuid.New(), ExpiresAt: time.Now().Add(-2 * time.Hour)}
 	recent := auth.MFAChallenge{ID: uuid.New(), ExpiresAt: time.Now().Add(-time.Minute)}
 

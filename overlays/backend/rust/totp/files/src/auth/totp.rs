@@ -614,7 +614,7 @@ mod tests {
             return;
         };
         let service = AuthService::new(pool.clone(), &Config::default());
-        let totp = Arc::new(TotpService::new(pool.clone()));
+        let totp = Arc::new(TotpService::new(pool.clone(), &Config::default()));
         service.set_second_factor(totp.clone());
 
         let email = format!("totp-{}@example.com", Uuid::new_v4());
@@ -656,11 +656,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn secrets_are_encrypted_and_older_ones_are_migrated() {
+        let Some(pool) = database().await else {
+            return;
+        };
+        let config = Config::default();
+        let totp = TotpService::new(pool.clone(), &config);
+        let email = format!("totp-{}@example.com", Uuid::new_v4());
+        let user = AuthService::new(pool.clone(), &config)
+            .register(email.clone(), "password-1234".to_owned())
+            .await
+            .expect("register");
+        let stored = || async {
+            sqlx::query_scalar::<_, String>("SELECT secret FROM user_totp WHERE user_id = $1")
+                .bind(user.id)
+                .fetch_one(&pool)
+                .await
+                .expect("stored secret")
+        };
+
+        let secret = totp.setup(user.id, &email).await.expect("setup").secret;
+        assert!(stored().await.starts_with("enc:v1:"));
+
+        // A secret stored before encryption existed works before and after it is migrated.
+        sqlx::query("UPDATE user_totp SET secret = $2 WHERE user_id = $1")
+            .bind(user.id)
+            .bind(&secret)
+            .execute(&pool)
+            .await
+            .expect("store a readable secret");
+        let code = || hotp(&secret, unix_time() / PERIOD).expect("code");
+        let recovery = totp.enable(user.id, &code()).await.expect("enable");
+        assert!(totp.encrypt_stored_secrets().await.expect("migrate") >= 1);
+        assert!(stored().await.starts_with("enc:v1:"));
+        totp.verify(user.id, &code()).await.expect("verify");
+
+        // Without the key only a recovery code gets the user in.
+        let other = Config {
+            totp_encryption_key: "another-key-another-key-another-key".to_owned(),
+            ..config
+        };
+        let other = TotpService::new(pool.clone(), &other);
+        assert!(other.verify(user.id, &code()).await.is_err());
+        other
+            .verify(user.id, &recovery[0])
+            .await
+            .expect("recovery code");
+
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.id)
+            .execute(&pool)
+            .await
+            .expect("clean up");
+    }
+
+    #[tokio::test]
     async fn one_of_many_concurrent_uses_wins_and_old_records_go() {
         let Some(pool) = database().await else {
             return;
         };
-        let totp = TotpService::new(pool.clone());
+        let totp = TotpService::new(pool.clone(), &Config::default());
         let now = OffsetDateTime::now_utc();
 
         let id = Uuid::new_v4();

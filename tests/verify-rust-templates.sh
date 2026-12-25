@@ -92,6 +92,8 @@ test -f "$TMP/api/tests/database_test.rs"
 test -f "$TMP/api/tests/redis_ratelimit_test.rs"
 test -f "$TMP/api/tests/job_failures_test.rs"
 test -d "$TMP/api/.sqlx"
+# The second-factor routes must be mounted, not only documented.
+grep -q 'auth::totp::router(' "$TMP/api/src/main.rs"
 for file in migrations/0001_init.sql migrations/0002_auth.sql migrations/0003_totp.sql migrations/0004_media.sql migrations/0006_totp_used_challenges.sql Dockerfile compose.yaml compose.db.yaml compose.cache.yaml compose.queue.yaml .github/workflows/ci.yml docs/QUEUE.md docs/COMPRESSION.md docs/PAGINATION.md docs/CACHE.md docs/TOTP.md docs/SEARCH.md docs/SEARCH_SYNC.md docs/MEDIA.md docs/MEDIA_MINIO.md docs/DEDUPE.md docs/SCHEDULER.md docs/OBSERVABILITY.md; do
   test -f "$TMP/api/$file"
 done

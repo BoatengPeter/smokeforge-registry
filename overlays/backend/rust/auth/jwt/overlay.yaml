@@ -68,6 +68,40 @@ ops:
             ));
         }
   - insertAfter:
+      file: src/config.rs
+      anchor: config-tests
+      marker: auth:jwt-config-tests
+      content: |-
+        #[test]
+        fn short_and_public_secrets_are_refused() {
+            let public = Config::default().jwt_secret;
+            let accepted = |app_env: &str, value: &str| {
+                let config = Config {
+                    app_env: app_env.to_owned(),
+                    ..Config::default()
+                };
+                config.validate_secret("JWT_SECRET", value, &public).is_ok()
+            };
+
+            assert!(accepted("development", &public));
+            assert!(!accepted("production", &public));
+            assert!(accepted("production", "0123456789abcdef0123456789abcdef"));
+            assert!(!accepted("development", "short"));
+
+            let mut config = Config {
+                jwt_secret: "short".to_owned(),
+                ..Config::default()
+            };
+            let error = config.validate().expect_err("a short secret must fail");
+            assert!(error.to_string().contains("JWT_SECRET"), "{error}");
+
+            config = Config {
+                app_env: "production".to_owned(),
+                ..Config::default()
+            };
+            assert!(config.validate().is_err());
+        }
+  - insertAfter:
       file: src/lib.rs
       anchor: lib-modules
       marker: auth:jwt-module
