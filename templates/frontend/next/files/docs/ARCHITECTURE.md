@@ -16,6 +16,8 @@ the UI, and `src/lib` holds what both sides share.
 | `src/components/` | Feature components; `ui/` holds the shadcn/ui primitives, `providers.tsx` the client providers. |
 | `src/lib/api/` | `withApi`, `AppError`, the response envelope, Zod parsing, and the typed browser client `apiFetch`. |
 | `src/lib/env.ts` | Validated public environment. |
+| `src/lib/format/date.ts` | The only date and time formatter, in the project's locale and time zone. |
+| `lint/ui-rules.mjs` | ESLint rules: no native controls, and dates only through the formatter. |
 | `src/server/` | Logger, redaction, request context, and telemetry. Features add their server code here. |
 | `next.config.ts` | Security headers, standalone output, and Turbopack rules. |
 
@@ -72,6 +74,7 @@ flowchart LR
 | Input validation | A Zod schema in `src/validations/`, parsed with `parseJson`. |
 | Browser data fetching | A hook in `src/lib/query/hooks.ts` and its key in `keys.ts`. |
 | UI primitive | Add it with the shadcn CLI. Read [DESIGN.md](../DESIGN.md) first. |
+| Date on a screen | `formatDate`, `formatTime`, `formatDateTime`, or `formatRelative` from `src/lib/format/date.ts`. |
 | Client provider | `src/components/providers.tsx`. |
 | Environment setting | `src/lib/env.ts` (public) or `src/server/env.ts` (server only), and `.env.example`. |
 | Response header | `next.config.ts`. |

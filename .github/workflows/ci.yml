@@ -460,10 +460,11 @@ jobs:
         run: |
           go mod tidy
           go test ./...
-      - name: Web install, typecheck, and tests
+      - name: Web install, lint, typecheck, and tests
         working-directory: /tmp/fullstack/apps/web
         run: |
           pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
+          pnpm lint
           pnpm typecheck
           pnpm test --runInBand
 
@@ -656,6 +657,12 @@ jobs:
       - name: Build smokeforge
         run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
         working-directory: cli
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Agent document contract

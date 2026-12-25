@@ -22,6 +22,8 @@ ops:
       - {path: src/components/auth/second-factor-form.tsx, dest: src/components/auth/second-factor-form.tsx}
       - {path: src/components/auth/signup-form.tsx, dest: src/components/auth/signup-form.tsx}
       - {path: src/components/auth/sign-out-button.tsx, dest: src/components/auth/sign-out-button.tsx}
+      - {path: src/components/ui/input.tsx, dest: src/components/ui/input.tsx}
+      - {path: src/components/ui/label.tsx, dest: src/components/ui/label.tsx}
       - {path: src/app/(auth)/login/page.tsx, dest: src/app/(auth)/login/page.tsx}
       - {path: src/app/(auth)/signup/page.tsx, dest: src/app/(auth)/signup/page.tsx}
       - {path: src/app/(app)/dashboard/page.tsx, dest: src/app/(app)/dashboard/page.tsx}

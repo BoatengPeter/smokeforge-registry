@@ -257,6 +257,11 @@ for backend in go/gin-layered rust/axum; do
   grep -q 'wildcard compose.override.\*.yaml' "$project/Makefile"
 done
 
+echo "== ESLint on the web apps"
+webs=("$TMP"/monitoring-web-*)
+for web in "$TMP"/*/apps/web; do webs+=("$web"); done
+"$ROOT/tests/lint-next.sh" "${webs[@]}"
+
 echo "== workflow contract and actionlint"
 "$ROOT/tests/check-workflows.sh" "$all" "$desktop" "$client" "$shape" "$fullstack" "$mobile"
 

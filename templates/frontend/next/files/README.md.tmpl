@@ -44,12 +44,14 @@ src/
     api/                envelope, validation, and typed fetch helpers
     query/              TanStack Query client, keys, and auth hooks
     env.ts              public environment validation
+    format/date.ts      the only date and time formatter
     site.ts             product/site metadata
   server/              server-only code: logger, auth, database, email
     telemetry.ts        the request span and HTTP metrics (OpenTelemetry API)
     observability/      OpenTelemetry SDK and OTLP export (observability feature)
   types/               shared TypeScript types
   validations/         Zod schemas for forms and API boundaries
+lint/                  ESLint rules: no native controls, one date formatter
 public/                static assets and generated images
 docs/                  ARCHITECTURE.md, and the docs of the selected features
 ```
@@ -104,6 +106,8 @@ The smokeforge generator writes `.env` from `.env.example`. Never commit
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_APP_URL` | yes | Metadata, OpenGraph, sitemap, robots | Absolute app URL. Defaults to `http://localhost:3000` for local development. |
 | `NEXT_PUBLIC_API_URL` | no | API client | External API origin for standalone apps. Leave unset for same-origin `/api` routes. Must be an absolute URL. |
+| `NEXT_PUBLIC_APP_LOCALE` | no | Dates and times | Locale such as `en-GB`; defaults to `en-US`. Fixed when the app is built; an invalid value stops the build. |
+| `NEXT_PUBLIC_APP_TIME_ZONE` | no | Dates and times | IANA time zone such as `Africa/Accra`; defaults to `UTC`. Fixed when the app is built; an invalid value stops the build. |
 | `DATABASE_URL` | database overlay | Drizzle | Postgres connection string. Use `@localhost` for local dev and `@db` inside Docker Compose. |
 | `BETTER_AUTH_SECRET` | auth overlay | Better Auth | Generate with `openssl rand -base64 32`. Never commit it. |
 | `BETTER_AUTH_URL` | auth overlay | Better Auth | Absolute app origin used for auth callbacks. |
@@ -298,6 +302,7 @@ Do not invent clients, testimonials, awards, or outcomes on the landing page.
 | Colors, type, spacing, radii | `src/app/globals.css`, `DESIGN.md` | Cream, charcoal, tide teal, signal coral; Manrope |
 | Page structure and sections | `src/app/page.tsx` | Full-bleed hero, editorial work cards, service list, contact block |
 | Product context | `PRODUCT.md` | Studio landing-page context |
+| Locale and time zone of dates | `.env` → `NEXT_PUBLIC_APP_LOCALE`, `NEXT_PUBLIC_APP_TIME_ZONE` | `en-US`, `UTC` |
 | UI primitives | `src/components/ui`, `components.json` | shadcn/ui; add with the shadcn CLI |
 | Image direction | `public/images/PROMPTS.md` | Documentary, warm developer/studio photography |
 | Fonts | `src/app/layout.tsx`, `src/app/globals.css` | Manrope as a Metropolis-like geometric sans |

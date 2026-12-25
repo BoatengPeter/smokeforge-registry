@@ -49,10 +49,19 @@ to the version and date, and start a new one.
   redacted as in the logs. See `docs/ERROR_TRACKING.md`.
 - With the `auth:bff` feature: accounts with two-factor authentication on can sign
   in. The sign-in screen asks for a code or a recovery code after the password.
+- `pnpm lint` fails on native controls (raw inputs, selects, textareas, checkboxes,
+  radios, file and date boxes, `<details>`, `<datalist>`) and on shadcn's
+  `native-select`. Each message names the shadcn component to use and its command.
+- One date and time formatter, `src/lib/format/date.ts`. `NEXT_PUBLIC_APP_LOCALE`
+  (default `en-US`) and `NEXT_PUBLIC_APP_TIME_ZONE` (default `UTC`) set its output
+  for the server and the browser. They are fixed at build time, and an invalid value
+  stops the build.
 - `docs/ARCHITECTURE.md`: code map, request flow, and change guide.
 
 ### Changed
 
+- With the `auth:bff` feature: the sign-in, sign-up, and second-factor forms and the
+  sign-out button use the shadcn/ui `Input`, `Label`, and `Button`.
 - With the `auth:bff` feature: when a second factor is needed, `/api/auth/login`
   answers `202` with `{ "data": { "status": "second_factor_required" } }` instead of
   a `401 mfa_required` error.

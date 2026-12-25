@@ -17,8 +17,16 @@ validates them, including `golangci-lint run ./...` against each project's own
 runs rustfmt, clippy, tests, and the release build, and checks database, auth,
 Docker, CI, and Rust skill files.
 
-`verify-next.sh` lints, type-checks, and unit-tests a generated Next.js app with
-`observability`, `error-tracking:sentry`, and `auth:bff`.
+`verify-next.sh` lints, unit-tests, and type-checks a generated Next.js app with
+`observability`, `error-tracking:sentry`, and `auth:bff`. The unit tests include the
+fixtures that prove each UI lint rule fires. It then lints every other combination of
+Next.js features that CI generates, and checks that an invalid `NEXT_PUBLIC_APP_LOCALE`
+or `NEXT_PUBLIC_APP_TIME_ZONE` stops the build. When a script starts to generate a new
+combination, add it to the list there.
+
+`lint-next.sh PROJECT...` runs ESLint on generated Next.js projects, with one install for
+all of them, and fails when the UI rules are missing from a project's config.
+`verify-next.sh` and `verify-workspace.sh` use it. It needs `node` and `pnpm`.
 
 `verify-android.sh` generates standalone and fullstack Android projects and runs
 their tests, lint, and debug APK builds. It requires `SMOKEFORGE_BIN`, an Android
@@ -33,7 +41,8 @@ all-client shape, API + desktop without web, client-only, and API-only. It check
 root agent files, skills, docs, Make targets, CI jobs, and selected-only app
 references. It also covers the `workspace/fullstack` and `workspace/mobile`
 roots, asserts that root CI renders exactly the selected targets' jobs, and
-runs `check-workflows.sh` on the generated workflows.
+runs `check-workflows.sh` on the generated workflows. It lints every web app it
+generates with `lint-next.sh`, so it needs `node` and `pnpm` too.
 
 `check-monitoring-files.sh` checks the files of the local observability stack in a
 generated project: exactly those of its features, identical across stacks, documented,

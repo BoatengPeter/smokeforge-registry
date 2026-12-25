@@ -18,7 +18,7 @@ These are hard boundaries, not suggestions:
 3. **Use the chosen component library.** This project uses shadcn/ui under
    `src/components/ui`. Prefer its primitives and add missing ones with the
    shadcn CLI. Do not replace them with native controls or another library
-   without explicit permission.
+   without explicit permission. `pnpm lint` fails on native controls.
 4. **Never run a production build until explicitly asked.** Do not run
    `pnpm build`, `npm run build`, `bun run build`, `make build`, or any
    deployment build unless the user requests it. Typechecking, linting, and
@@ -110,10 +110,24 @@ routing, data fetching, forms, and rendering. No barrel files or generic
   # bun: bunx shadcn@latest add <component> --yes
   ```
 
-- Do not replace shadcn components with native interactive elements. Use
+- **No native interactive controls**, except `<input type="hidden">`. Use
   `Button`, `Input`, `Textarea`, `Label`, `Card`, `Form`, and other
   `@/components/ui/*` primitives instead of raw `<button>`, `<input>`,
-  `<textarea>`, `<label>`, `<select>`, dialogs, or checkboxes.
+  `<textarea>`, `<label>`, `<select>`, dialogs, or checkboxes. `Input` with a
+  native type such as `date` or `checkbox` is still a native control.
+- For any control, search the shadcn registry first, then add what you find:
+
+  ```bash
+  pnpm dlx shadcn@latest search @shadcn -q "<control>"
+  pnpm dlx shadcn@latest view @shadcn/<component>
+  ```
+
+- Restyle every added component to this project's design system
+  ([DESIGN.md](DESIGN.md)): color tokens, radii, and focus rings, in light and in
+  dark where the project has a dark theme.
+- Compose your own control only where shadcn has nothing, from its primitives, in
+  `src/components/ui`.
+- **Never install shadcn's `native-select`.** It is a styled `<select>`.
 - Semantic layout elements (`main`, `section`, `nav`, `header`, `footer`,
   `form`, headings, lists) remain normal HTML.
 - Icons come from `lucide-react` only.
@@ -122,6 +136,56 @@ routing, data fetching, forms, and rendering. No barrel files or generic
 - Prefer composition and explicit variants over boolean prop proliferation.
 - When the auth/forms overlay is present, use shadcn `Form` with React Hook
   Form; do not build parallel form wrappers.
+
+### Which component to add
+
+None of these is installed until you need it.
+
+| Need | Use | Add |
+| --- | --- | --- |
+| A date | DatePicker: `Calendar` in a `Popover` | `pnpm dlx shadcn@latest add calendar popover` |
+| A time | `Select` with the times on offer, beside the DatePicker | `pnpm dlx shadcn@latest add select` |
+| A choice from a long list | Combobox: `Command` in a `Popover`. The user picks by name and never types an ID | `pnpm dlx shadcn@latest add command popover` |
+| A choice from a short list | `Select` | `pnpm dlx shadcn@latest add select` |
+| A file | A file field: `Attachment` shows the file, and a visually hidden `Input type="file"` with a `Label` picks it | `pnpm dlx shadcn@latest add attachment input label` |
+| Yes or no, or several of a few | `Checkbox` | `pnpm dlx shadcn@latest add checkbox` |
+| One of a few, all visible | `RadioGroup` | `pnpm dlx shadcn@latest add radio-group` |
+| A setting that applies at once | `Switch` | `pnpm dlx shadcn@latest add switch` |
+| One section that opens and closes | `Collapsible` | `pnpm dlx shadcn@latest add collapsible` |
+| Several such sections | `Accordion` | `pnpm dlx shadcn@latest add accordion` |
+| A sidebar or panel that scrolls | `ScrollArea` with a thin scrollbar | `pnpm dlx shadcn@latest add scroll-area` |
+
+The shadcn `Calendar` formats its own labels. Pass it the locale and time zone from
+`@/lib/env`, and show the chosen date with `formatDate`.
+
+### What the linter enforces
+
+`lint/ui-rules.mjs` fails `pnpm lint` on the native controls above, on
+`native-select`, and on date formatting outside `src/lib/format/date.ts`. Each
+message names the replacement and its command. `src/components/ui` is exempt,
+because the primitives wrap native elements. Never disable a rule to pass.
+Raw `<button>` and `<label>` break the rule too, but the linter does not report
+them.
+
+### Tables and scrolling
+
+- A long table lets the page scroll. Keep its header row and first column sticky.
+- Never nest a vertical scroll box inside the page.
+- Pad the last column, so that no scrollbar covers its content.
+
+## Dates and times
+
+- Format every date with `src/lib/format/date.ts`: `formatDate`, `formatTime`,
+  `formatDateTime`, and `formatRelative`. It is the only place that may call
+  `Intl.DateTimeFormat` or `toLocale*String`.
+- The locale and the time zone belong to the project, not to the visitor:
+  `NEXT_PUBLIC_APP_LOCALE` (default `en-US`) and `NEXT_PUBLIC_APP_TIME_ZONE`
+  (default `UTC`). So the server and the browser render the same text. They are
+  fixed when the app is built, and an invalid value stops the build and `pnpm dev`.
+- `formatRelative(value, now)` needs `now`. Take it once on the server and pass it
+  down: two clocks give two texts and a hydration error.
+- A date without a time (`"2026-03-01"`) keeps its day in every time zone.
+- Numbers: `new Intl.NumberFormat(env.NEXT_PUBLIC_APP_LOCALE)`.
 
 ## Code layout
 
