@@ -1,6 +1,20 @@
 // The UI rules of CONTEXT.md, as lint errors: no native controls, and one date
 // formatter. Every message names the shadcn replacement and how to add it.
-// src/components/ui is exempt, because shadcn primitives wrap native elements.
+
+const project = {
+  source: "src",
+  // Exempt, because shadcn primitives wrap native elements.
+  primitives: "src/components/ui",
+  formatter: "src/lib/format",
+  // Where code finds the locale for a number format.
+  locale: "env.NEXT_PUBLIC_APP_LOCALE",
+  // The landing page keeps its own buttons: their round and text shapes are part of its
+  // finished design, not of the shadcn Button. Every other rule applies to these files.
+  // Do not add a file here; use Button.
+  rawButtons: ["src/components/services-carousel.tsx", "src/components/site-menu.tsx"],
+};
+
+// The rules. They use only the names above.
 
 const add = (components) => `add it with \`pnpm dlx shadcn@latest add ${components}\``;
 
@@ -59,6 +73,11 @@ const nativeControls = [
   },
 ];
 
+const nativeButton = {
+  selector: 'JSXOpeningElement[name.name="button"]',
+  message: `Use the shadcn Button instead of a raw <button>; ${add("button")}.`,
+};
+
 const NATIVE_SELECT = `Never use shadcn's native-select. Use the shadcn Select; ${add("select")}.`;
 
 // no-restricted-imports covers imports and re-exports, but not import().
@@ -68,7 +87,7 @@ const nativeSelectImport = {
 };
 
 const SHARED_FORMATTER =
-  "Use formatDate, formatTime, formatDateTime, or formatRelative from @/lib/format/date, so the server and the browser render the same text.";
+  "Use formatDate, formatTime, formatDateTime, or formatRelative from @/lib/format/date, so every date has the project's locale and time zone.";
 
 const dateFormatting = [
   {
@@ -77,7 +96,7 @@ const dateFormatting = [
   },
   {
     selector: 'MemberExpression[property.name="toLocaleString"]',
-    message: `${SHARED_FORMATTER} For a number, use Intl.NumberFormat with env.NEXT_PUBLIC_APP_LOCALE.`,
+    message: `${SHARED_FORMATTER} For a number, use Intl.NumberFormat with ${project.locale}.`,
   },
   {
     selector: 'MemberExpression[object.name="Intl"][property.name="DateTimeFormat"]',
@@ -87,26 +106,36 @@ const dateFormatting = [
 
 const SOURCES = "{js,jsx,mjs,ts,tsx}";
 
+const restrict = (...rules) => ({ "no-restricted-syntax": ["error", ...rules] });
+
 const uiRules = [
   {
     name: "ui-rules",
-    files: [`src/**/*.${SOURCES}`],
-    ignores: ["src/components/ui/**"],
+    files: [`${project.source}/**/*.${SOURCES}`],
+    ignores: [`${project.primitives}/**`],
     rules: {
       "no-restricted-imports": [
         "error",
         { patterns: [{ group: ["**/native-select"], message: NATIVE_SELECT }] },
       ],
-      "no-restricted-syntax": ["error", ...nativeControls, nativeSelectImport, ...dateFormatting],
+      ...restrict(...nativeControls, nativeButton, nativeSelectImport, ...dateFormatting),
     },
   },
   {
     name: "ui-rules/shared-date-formatter",
-    files: [`src/lib/format/{date,date-settings}.${SOURCES}`],
-    rules: {
-      "no-restricted-syntax": ["error", ...nativeControls, nativeSelectImport],
-    },
+    files: [`${project.formatter}/{date,date-settings}.${SOURCES}`],
+    rules: restrict(...nativeControls, nativeButton, nativeSelectImport),
   },
+  // ESLint rejects an empty list of files.
+  ...(project.rawButtons.length > 0
+    ? [
+        {
+          name: "ui-rules/raw-buttons",
+          files: project.rawButtons,
+          rules: restrict(...nativeControls, nativeSelectImport, ...dateFormatting),
+        },
+      ]
+    : []),
 ];
 
 export default uiRules;

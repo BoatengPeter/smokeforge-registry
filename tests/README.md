@@ -28,6 +28,22 @@ combination, add it to the list there.
 all of them, and fails when the UI rules are missing from a project's config.
 `verify-next.sh` and `verify-workspace.sh` use it. It needs `node` and `pnpm`.
 
+`verify-electron.sh` checks the UI rules and the date formatter of the Electron
+template. On every standalone and fullstack combination that CI generates, it runs
+ESLint, the fixtures that prove each rule fires, and the formatter's tests. It checks
+that a valid `VITE_APP_LOCALE` and `VITE_APP_TIME_ZONE` reach the renderer, and that an
+invalid one stops the build and the development server. When the `verify-desktop` job
+starts to generate a new combination, add it to the list there. That job runs the full
+quality gate and the Playwright tests.
+
+`lint-electron.sh PROJECT...` runs ESLint and those two test files on generated Electron
+projects, with one install for all of them, and fails when a project has no UI rules.
+`verify-electron.sh` and `verify-workspace.sh` use it. It needs `node` and `pnpm`.
+
+`check-ui-rules.sh` fails when the Next.js and Electron copies of `lint/ui-rules.mjs`
+differ below the line that ends the project's own paths. `verify-electron.sh` runs it.
+It needs no tools, so run it before you push a change to either copy.
+
 `verify-android.sh` generates standalone and fullstack Android projects and runs
 their tests, lint, and debug APK builds. It requires `SMOKEFORGE_BIN`, an Android
 SDK, JDK 17, and `GRADLE_BIN` or the generated Gradle wrapper.
@@ -42,7 +58,8 @@ root agent files, skills, docs, Make targets, CI jobs, and selected-only app
 references. It also covers the `workspace/fullstack` and `workspace/mobile`
 roots, asserts that root CI renders exactly the selected targets' jobs, and
 runs `check-workflows.sh` on the generated workflows. It lints every web app it
-generates with `lint-next.sh`, so it needs `node` and `pnpm` too.
+generates with `lint-next.sh` and every Electron app with `lint-electron.sh`, so it
+needs `node` and `pnpm` too.
 
 `check-monitoring-files.sh` checks the files of the local observability stack in a
 generated project: exactly those of its features, identical across stacks, documented,

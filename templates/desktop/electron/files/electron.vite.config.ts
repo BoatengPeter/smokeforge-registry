@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
 
-import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { defineConfig, externalizeDepsPlugin, loadEnv } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
 
+import { checkDateSettings } from "./src/renderer/src/lib/format/date-settings";
 import { rendererContentSecurityPolicy } from "./src/shared/csp";
 
 const cspMeta = /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")[^"]*(")/;
@@ -31,31 +32,36 @@ function rendererCsp(): Plugin {
   };
 }
 
-export default defineConfig({
-  main: {
-    plugins: [externalizeDepsPlugin({ exclude: ["p-queue"] })],
-    build: {
-      rollupOptions: {
-        input: {
-          index: resolve("src/main/index.ts"),
-          "workers/activity-worker": resolve("src/main/workers/activity-worker.ts"),
+export default defineConfig(({ mode }) => {
+  // .env and the shell, as the renderer gets them. This stops `dev` and `build`.
+  checkDateSettings(loadEnv(mode));
+
+  return {
+    main: {
+      plugins: [externalizeDepsPlugin({ exclude: ["p-queue"] })],
+      build: {
+        rollupOptions: {
+          input: {
+            index: resolve("src/main/index.ts"),
+            "workers/activity-worker": resolve("src/main/workers/activity-worker.ts"),
+          },
+          output: { dynamicImportInCjs: true },
         },
-        output: { dynamicImportInCjs: true },
       },
     },
-  },
-  preload: {
-    plugins: [externalizeDepsPlugin({ exclude: ["zod"] })],
-  },
-  renderer: {
-    root: resolve("src/renderer"),
-    resolve: {
-      alias: {
-        "@": resolve("src/renderer/src"),
-        "@renderer": resolve("src/renderer/src"),
-        "@shared": resolve("src/shared"),
-      },
+    preload: {
+      plugins: [externalizeDepsPlugin({ exclude: ["zod"] })],
     },
-    plugins: [rendererCsp(), react(), tailwindcss()],
-  },
+    renderer: {
+      root: resolve("src/renderer"),
+      resolve: {
+        alias: {
+          "@": resolve("src/renderer/src"),
+          "@renderer": resolve("src/renderer/src"),
+          "@shared": resolve("src/shared"),
+        },
+      },
+      plugins: [rendererCsp(), react(), tailwindcss()],
+    },
+  };
 });

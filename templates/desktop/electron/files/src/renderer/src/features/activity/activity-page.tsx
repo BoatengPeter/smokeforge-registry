@@ -1,4 +1,3 @@
-import { formatDistanceToNow } from "date-fns";
 import { Play, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
+import { formatRelative } from "@renderer/lib/format/date";
 
 import { useActivity } from "./activity-context";
 
@@ -54,7 +54,7 @@ export function ActivityPage() {
           </div>
           {state?.finishedAt ? (
             <p className="text-xs text-muted-foreground">
-              {t("activity.lastRun")} {formatDistanceToNow(new Date(state.finishedAt), { addSuffix: true })}
+              {t("activity.lastRun")} {formatRelative(state.finishedAt)}
             </p>
           ) : null}
         </CardContent>

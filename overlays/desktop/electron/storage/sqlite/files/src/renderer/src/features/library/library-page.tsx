@@ -5,7 +5,6 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { formatDistanceToNow } from "date-fns";
 import { ArrowDown, ArrowUp, ExternalLink, Plus, Search, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import type { LibraryItem, LibraryListInput, LibraryStatus } from "@shared/ipc/library";
 import { DesktopApiError, invoke } from "@renderer/lib/desktop-api";
+import { formatRelative } from "@renderer/lib/format/date";
 // smokeforge:anchor library-sync-imports
 import { cn } from "@/lib/utils";
 
@@ -173,24 +173,26 @@ export function LibraryPage() {
         <ResizablePanel defaultSize={62} minSize={34}>
           <div className="flex h-full min-h-0 flex-col">
             <div
-              className="grid shrink-0 grid-cols-[minmax(0,1fr)_110px_140px] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground"
+              className="grid shrink-0 grid-cols-[minmax(0,1fr)_110px_140px] gap-3 border-b border-border px-4 py-1 text-xs font-medium text-muted-foreground"
               role="row"
             >
               {table.getHeaderGroups()[0]?.headers.map((header) => {
                 const key = header.column.id === "title" ? "title" : header.column.id === "status" ? "status" : "updated";
                 const active = (key === "title" && sort === "title") || (key === "updated" && sort === "updated");
                 return (
-                  <button
-                    className="flex items-center gap-1 text-left"
+                  <Button
+                    className="-ml-2 justify-self-start has-[>svg]:px-2"
                     key={header.id}
                     onClick={() => toggleSort(key as LibraryListInput["sort"])}
+                    size="xs"
                     type="button"
+                    variant="ghost"
                   >
                     {typeof header.column.columnDef.header === "string"
                       ? t(header.column.columnDef.header)
                       : flexRender(header.column.columnDef.header, header.getContext())}
                     {active ? direction === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" /> : null}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -242,7 +244,7 @@ export function LibraryPage() {
                         </div>
                         <div role="cell"><StatusBadge status={item.status} /></div>
                         <div className="text-xs text-muted-foreground" role="cell">
-                          {formatDistanceToNow(new Date(item.updatedAt), { addSuffix: true })}
+                          {formatRelative(item.updatedAt)}
                         </div>
                       </div>
                     );
@@ -261,7 +263,7 @@ export function LibraryPage() {
                 <div className="mb-4 flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold">{creating ? t("library.newItem") : t("library.editItem")}</h2>
-                    {selected ? <p className="mt-1 text-xs text-muted-foreground">{t("common.updated")} {formatDistanceToNow(new Date(selected.updatedAt), { addSuffix: true })}</p> : null}
+                    {selected ? <p className="mt-1 text-xs text-muted-foreground">{t("common.updated")} {formatRelative(selected.updatedAt)}</p> : null}
                   </div>
                   {selected ? (
                     <div className="flex items-center gap-1">
@@ -279,7 +281,7 @@ export function LibraryPage() {
                   <>
                     <Separator className="my-5" />
                     <div className="grid gap-2 text-xs text-muted-foreground">
-                      <p>{t("common.created")} {formatDistanceToNow(new Date(selected.createdAt), { addSuffix: true })}</p>
+                      <p>{t("common.created")} {formatRelative(selected.createdAt)}</p>
                       <p>{t("common.id")} {selected.id.slice(0, 8)}</p>
                     </div>
                   </>

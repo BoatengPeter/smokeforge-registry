@@ -4,6 +4,8 @@ Read [CONTEXT.md](CONTEXT.md) and [README.md](README.md). Use the project-scoped
 skills under `.agents/skills` or `.claude/skills`; `electron-best-practices` is
 mandatory for Electron changes. Keep the renderer sandboxed, validate every IPC
 payload, and run `make lint typecheck test build` before reporting completion.
+In the renderer, use shadcn/ui instead of native controls, and format dates with
+`@/lib/format/date`; `make lint` fails otherwise.
 
 ## Changelog and features
 

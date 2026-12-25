@@ -57,6 +57,34 @@ to refresh the component-engineering skill. Read it before writing renderer
 components; keep feature files modular and avoid one-file screens that mix
 routing, data, forms, and presentation.
 
+## UI rules
+
+`make lint` enforces these in the renderer; [CONTEXT.md](CONTEXT.md#ui-components-shadcn-first)
+has the details.
+
+- No native interactive controls, except hidden inputs. That includes a raw
+  `<button>`, `Input` with `type="date"`, and shadcn's `native-select`, which is never
+  installed.
+- For any control, look in `src/renderer/src/components/ui`, then search the shadcn
+  registry (`pnpm dlx shadcn@latest search` and `view`) and add it with `shadcn add`.
+  Compose your own only where shadcn has nothing.
+- Restyle it to the project's design system: tokens, radii, focus rings, light and
+  dark.
+- The window never scrolls. A page has one vertical scroll area: the shell's content
+  area, or each pane of a split view. Never nest another inside it. A long table keeps
+  its header in view and renders only its visible rows.
+- Format dates only with `@/lib/format/date`.
+
+| Need | Component; add a missing one with `pnpm dlx shadcn@latest add` |
+| --- | --- |
+| Date or time | `calendar popover` (DatePicker), `select` for the time |
+| Long list | `command popover` (Combobox); pick by name, never type an ID |
+| Short list | `select` |
+| File | `attachment input label` |
+| Choices | `checkbox`, `radio-group`, `switch` |
+| Disclosure | `collapsible`, `accordion` |
+| Scrolling panel | `scroll-area` |
+
 ## Changelog and features
 
 Two files record what is being built. Update both in the same change as the

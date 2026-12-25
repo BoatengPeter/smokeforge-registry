@@ -39,7 +39,7 @@ library only when a screen or a main-process capability needs it.
 | Virtualization | TanStack Virtual | Long Library lists render only visible rows. |
 | Charts | Recharts | Dashboard chart via the generated shadcn Chart wrapper. |
 | i18n | i18next + react-i18next | English locale ships; UI text uses translation keys. |
-| Dates | date-fns | Relative timestamps and local formatting. |
+| Dates | `Intl`, through `src/renderer/src/lib/format/date.ts` | The only formatter, in the project's locale and time zone. No date library. |
 | Drag and drop | dnd-kit | Dashboard cards and file drop surfaces. |
 | Motion | motion | Small route transitions; respect reduced motion. |
 
