@@ -1,0 +1,60 @@
+{{if .target_prefix}}# Before you go live
+
+This app is part of a workspace, which has one checklist for all its apps: the section
+[iOS app](../../DEPLOYMENT.md#ios-app) of the file at the root. Read the start of that
+file too, and add new items there.
+{{else}}# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+> **Release builds of the iOS app call `https://api.example.com`** until you change
+> `API_BASE_URL` in `project.yml`.
+
+<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+
+## iOS app
+
+- [ ] **Release builds call your production API.** Set `API_BASE_URL` for Staging and
+      Release in `project.yml`.
+      Check: install the TestFlight build and sign in.
+- [ ] **The app is signed by your team.** You need a paid Apple Developer account.
+      Keep certificates and profiles out of Git.
+      Check: Xcode archives the app and uploads it without a signing error.
+- [ ] **The bundle ID is yours, for good.** The App Store never lets you change it.
+      Check: the ID in `project.yml` is registered to your team.
+- [ ] **Each upload has a higher build number.** Raise `CURRENT_PROJECT_VERSION`, and
+      `MARKETING_VERSION` for a new version, in `project.yml`.
+      Check: App Store Connect accepts the upload.
+- [ ] **The store listing is complete.** Apple asks for a privacy policy, the App
+      Privacy answers, and a test account for the reviewers. An app with accounts must
+      also let people delete theirs, which this template does not have yet.
+      Check: App Store Connect lets you submit.
+- [ ] **The uploaded build was tested before everyone gets it.** The steps are in
+      [RELEASE.md](docs/RELEASE.md#checks).
+      Check: somebody outside the team used the TestFlight build.
+
+<!-- smokeforge:anchor deployment-ios -->
+{{end}}

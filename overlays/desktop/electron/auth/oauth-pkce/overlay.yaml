@@ -76,3 +76,24 @@ ops:
       anchor: auth-view
       marker: oauth:view
       content: '<OAuthView />'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Sign-in in the browser | done | [docs/OAUTH.md](docs/OAUTH.md) | OAuth with PKCE and a link back into the app |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-desktop
+      scope: project
+      content: |-
+        ### Sign-in in the browser
+
+        - [ ] **The packaged app knows your identity provider.** An installed app gets no
+              environment from you. Put `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and
+              `OIDC_REDIRECT_URI` into
+              `{{.target_prefix}}src/main/features/oauth/oauth-service.ts` as defaults. They
+              are not secret.
+              Check: sign in with the packaged app on another computer.
+        - [ ] **The link back into the app is your own.** Replace the scheme `smokeforge` with
+              one only your product uses, and register the full address with the identity
+              provider.
+              Check: the browser returns to your app, with no other version installed.

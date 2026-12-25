@@ -137,3 +137,27 @@ ops:
         Message bodies are never recorded. The worker and the scheduler export their own
         telemetry, with the same `OTEL_*` settings as the API. To tell the processes
         apart, set `OTEL_SERVICE_NAME` for each one.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Background jobs | done | [docs/QUEUE.md](docs/QUEUE.md) | RabbitMQ worker with retries and a dead-letter queue, and a scheduler |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Background jobs
+
+        - [ ] **`RABBITMQ_URL` has a user of its own, and RabbitMQ is private.** The user and
+              password `smokeforge` are for development. Use `amqps://` when RabbitMQ is on
+              another host.
+              Check: `rabbitmqctl list_users` shows neither `guest` nor `smokeforge`, and the
+              management page does not open from outside.
+        - [ ] **The worker and the scheduler run too.** They are programs of their own beside
+              the API, with the same settings. Run **one** scheduler, unless you add
+              `scheduler:leader`; two would start every job twice.
+              Check: each writes a log line at startup, and the heartbeat job appears in the
+              worker's log.
+        - [ ] **Somebody is told about failed jobs.** A job that fails too often lands in the
+              queue that `RABBITMQ_DLQ` names, and stays there.
+              Check: an alert fires when that queue is not empty.

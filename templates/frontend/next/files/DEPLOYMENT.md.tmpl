@@ -1,0 +1,68 @@
+{{if .target_prefix}}# Before you go live
+
+This app is part of a workspace, which has one checklist for all its apps: the section
+[Web app](../../DEPLOYMENT.md#web-app) of the file at the root. Read the start of that
+file too, and add new items there.
+{{else}}# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+> **Set the `NEXT_PUBLIC_` values where the web app is built.** `NEXT_PUBLIC_APP_URL`
+> and the others are fixed in the build. Without them the finished site has links to
+> `http://localhost:3000`, and setting them on the server later does not repair it.
+
+<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+
+## Web app
+
+- [ ] **`NEXT_PUBLIC_APP_URL` is the public `https://` address, in the build and on
+      the server.** Metadata, the sitemap, and same-origin checks use it.
+      Check: `curl -s https://www.example.com/sitemap.xml` lists your own domain.
+- [ ] **`NEXT_PUBLIC_APP_LOCALE` and `NEXT_PUBLIC_APP_TIME_ZONE` are right for your
+      visitors.** They are fixed in the build and decide how every date is shown.
+      Check: a date in the app has the format and the time zone you expect.
+- [ ] **The site has its own domain with TLS, behind a proxy or load balancer.** Set
+      `TRUSTED_PROXIES` to the addresses it connects from. The proxy must not add or
+      forward the headers `x-peer-address` and `x-peer-protocol`.
+      Check: the site opens over HTTPS, and the request log shows your own address as
+      `client.address`.
+- [ ] **The demo content is gone.** The landing page, its photographs, and its contact
+      address are placeholders. [The list](README.md#must-change-before-launch) is in
+      the README.
+      Check: read the public pages once from top to bottom.
+- [ ] **The platform watches the health check.** It is `/api/health`.
+      Check: `curl -s https://www.example.com/api/health` answers with status `ok`.
+- [ ] **Somebody is told when the site is down.** Use an outside monitor at least. The
+      `observability` feature adds metrics and alert rules, and
+      `error-tracking:sentry` reports unexpected errors.
+      Check: stop the site in staging and see the message arrive.
+- [ ] **You can go back.** Keep the previous build.
+      [HOSTING.md](docs/HOSTING.md#rollback) has the steps, all settings, and notes on
+      Docker, Node, and Vercel.
+      Check: you have put the previous build back once, in staging.
+
+<!-- smokeforge:anchor deployment-web -->
+{{end}}

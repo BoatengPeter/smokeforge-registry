@@ -34,14 +34,20 @@ changing architecture and [DESIGN.md](DESIGN.md) before visual work.
   `.agents/skills/swiftui-expert-skill/SKILL.md`.
 - Run `make ci` on macOS before claiming completion.
 
-## Changelog and features
+## Changelog, features, and deployment
 
-Two files record what is being built. Update both in the same change as the
-code, before reporting completion:
+Three files describe the project. Update them in the same change as the code,
+before reporting completion:
 
-- [FEATURES.md](FEATURES.md): the list of features, with status and where each
-  one lives. Read it first to learn what already exists.
+- [FEATURES.md](FEATURES.md): the finished features, and where each one lives. Read
+  it first to learn what already exists. Add a row only when a feature works and its
+  tests pass, and delete the row of a feature you remove. Planned work goes
+  elsewhere, such as the project's issues or roadmap.
 - [CHANGELOG.md](CHANGELOG.md): what changed, under `[Unreleased]`.
+- [DEPLOYMENT.md](DEPLOYMENT.md): what to do and check before going live. Update it
+  whenever a change alters deployment: a setting, a secret, a service, a domain, a
+  migration step, or anything else for whoever runs the app. Every item has a
+  `Check:` line, and secrets are named, never written down.
 
 Skip them only when nothing a user or operator would notice has changed, such
 as a refactor or a formatting fix.

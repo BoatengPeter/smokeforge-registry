@@ -72,3 +72,25 @@ ops:
         # Panics and unexpected errors are sent to this DSN. Nothing is sent while it
         # is empty: keep it so for local work and tests. See docs/ERROR_TRACKING.md.
   - env: {key: SENTRY_DSN, example: ""}
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Error tracking | done | [docs/ERROR_TRACKING.md](docs/ERROR_TRACKING.md) | Panics, unexpected errors, and failed jobs are sent to Sentry |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Error tracking
+
+        - [ ] **`SENTRY_DSN` is set where the app runs.** The worker and the scheduler need it
+              too, when you have them. Nothing is sent while it is empty.
+              Check: the startup log says `error tracking enabled`, and
+              [a test error]({{.target_prefix}}docs/ERROR_TRACKING.md#check-it) arrives in
+              Sentry.
+        - [ ] **Each release has its own version.** Set it with `version` in
+              `{{.target_prefix}}Cargo.toml`, so that Sentry shows which release brought an
+              error.
+              Check: the test error names the version you deployed.
+        - [ ] **Sentry tells a person.** Add an alert rule for new errors.
+              Check: the test error also reaches your mail or chat.

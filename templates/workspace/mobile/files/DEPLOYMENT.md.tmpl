@@ -1,0 +1,279 @@
+# Before you go live
+
+What to do and check before this project reaches its first real users, and again when
+a release changes one of these points. Each item says how to check that it is done.
+Settings are named here, never their values.
+
+Keep this file true: a change that adds a setting, a secret, a service, or a step for
+whoever runs the app also adds or alters an item here.
+
+{{if .workspace_api}}> **Do not skip `TRUSTED_PROXIES`.** When a load balancer, a proxy, or a web server
+> sits in front of the API and this setting is empty, the API sees one address for
+> everybody. All signed-out visitors then share **one** rate limit, and one busy
+> visitor or attacker can block sign-in for everyone.
+> [How to set it](apps/api/docs/API.md#behind-a-load-balancer-or-proxy).
+
+{{end}}{{if .workspace_web}}> **Set the `NEXT_PUBLIC_` values where the web app is built.** `NEXT_PUBLIC_APP_URL`
+> and the others are fixed in the build. Without them the finished site has links to
+> `http://localhost:3000`, and setting them on the server later does not repair it.
+
+{{end}}{{if .workspace_desktop}}{{if eq .workspace_desktop "desktop/electron"}}> **An installed desktop app does not read `.env`.** Until you change the default in
+> `apps/desktop/src/main/infra/config.ts`, every copy you ship calls
+> `http://localhost:8080`.
+
+{{else}}> **An installed desktop app calls `http://localhost:8080`, if it calls an API at
+> all.** The address and the switch are defaults in
+> `apps/desktop/crates/app/src/lib.rs`: change them before you ship.
+
+{{end}}{{end}}{{if .workspace_android}}> **Do not lose the Android signing key.** Without Play App Signing, an app whose key
+> is lost can never be updated again. Keep the keystore and its passwords in two
+> places, and never in Git.
+
+{{end}}{{if .workspace_ios}}> **Release builds of the iOS app call `https://api.example.com`** until you change
+> `API_BASE_URL` in `apps/ios/project.yml`.
+
+{{end}}<!-- smokeforge:anchor deployment-callouts -->
+
+## The project
+
+- [ ] **Choose a licence.** The generated project has no `LICENSE` file, so by default
+      nobody else may use the code. Add one, or say in the README that the code is
+      private. Read the licences of the packages you ship as well: many ask you to
+      name them.
+      Check: `ls LICENSE` finds the file, or the README says the code is private.
+- [ ] **Production secrets are new, and are not in Git.** The `.env` on your machine
+      is for development. Create other values for production and keep them in your
+      platform's secret store.
+      Check: `git log --all --oneline -- '*.env'` prints nothing.
+- [ ] **No placeholder is left.** Templates use `example.com` where only you know the
+      value.
+      Check: `git grep -n 'example\.com'` finds only tests, documents, and example
+      files.
+
+<!-- smokeforge:anchor deployment-project -->
+{{if .workspace_api}}
+## API
+
+{{if eq .workspace_api "rust/axum"}}- [ ] **`TRUSTED_PROXIES` lists every hop in front of the API.** The addresses the
+      proxy connects from, never `0.0.0.0/0`.
+      [The table and the rules](apps/api/docs/API.md#behind-a-load-balancer-or-proxy)
+      are in the API guide.
+      Check: from two networks,
+      `curl -s -o /dev/null -D - https://api.example.com/api/v1/ping` counts
+      `RateLimit-Remaining` down separately, and the request log shows each visitor's
+      own `client.address`.
+- [ ] **The API has its own domain with TLS, and only the proxy can reach it.** Set
+      `PUBLIC_BASE_URL` to the public `https://` address.
+      Check: `curl -I https://api.example.com/healthz` answers 200, and the API's own
+      port does not answer from outside.
+- [ ] **`APP_ENV` is `production`.** It turns on the production rules: JSON logs and
+      the header that keeps browsers on HTTPS.
+      Check: `curl -sI https://api.example.com/healthz` shows
+      `Strict-Transport-Security`.
+- [ ] **You decided who may read the API documentation.** The API serves `/docs` and
+      `/openapi.json` in production too. Block both at the proxy if they are not meant
+      for everyone.
+      Check: open `/docs` on the public address and see what you intended.
+- [ ] **The proxy waits longer than the API.** Its timeout must be longer than
+      `LONG_REQUEST_TIMEOUT_SECONDS`. Otherwise visitors get a dropped connection
+      instead of a clear error.
+      Check: compare the proxy's read timeout with the value of
+      `LONG_REQUEST_TIMEOUT_SECONDS`.
+- [ ] **`CORS_ALLOWED_ORIGINS` names only your own web origins.** Leave it empty when
+      no browser calls the API directly.
+      Check: a request with `Origin: https://other.example` gets no
+      `Access-Control-Allow-Origin` header back.
+- [ ] **Limits are shared when you run more than one instance.** Each process counts
+      on its own until you add the `cache:redis` feature.
+      Check: you run one instance, or `cache:redis` is in the `features` of the
+      `server started` log line.
+- [ ] **The platform watches the health checks.** `/healthz` says the process runs;
+      `/readyz` says it can serve requests.
+      Check: both answer 200, and the platform sends traffic only while `/readyz`
+      does.
+- [ ] **Somebody is told when the API is down.** Use an outside monitor on `/readyz`
+      at least. The `observability` feature adds metrics and alert rules, and
+      `error-tracking:sentry` reports unexpected errors.
+      Check: stop the API in staging and see the message arrive.
+- [ ] **You can go back.** Keep the previous release, and write migrations that it
+      still works with.
+      Check: you have put the previous release back once, in staging.{{else}}- [ ] **`TRUSTED_PROXIES` lists every hop in front of the API.** The addresses the
+      proxy connects from, never `0.0.0.0/0`.
+      [The table and the rules](apps/api/docs/API.md#behind-a-load-balancer-or-proxy)
+      are in the API guide.
+      Check: from two networks,
+      `curl -s -o /dev/null -D - https://api.example.com/api/v1/ping` counts
+      `RateLimit-Remaining` down separately, and the request log shows each visitor's
+      own `client.address`.
+- [ ] **The API has its own domain with TLS, and only the proxy can reach it.** Set
+      `PUBLIC_BASE_URL` to the public `https://` address.
+      Check: `curl -I https://api.example.com/healthz` answers 200, and the API's own
+      port does not answer from outside.
+- [ ] **`APP_ENV` is `production`.** It turns on the production rules: JSON logs, the
+      header that keeps browsers on HTTPS, and no public API documentation.
+      Check: `curl -sI https://api.example.com/healthz` shows
+      `Strict-Transport-Security`, and `/docs` answers 404.
+- [ ] **The proxy waits longer than the API.** Its timeout must be longer than
+      `WRITE_TIMEOUT`. Otherwise visitors get a dropped connection instead of a clear
+      error.
+      Check: compare the proxy's read timeout with the value of `WRITE_TIMEOUT`.
+- [ ] **`CORS_ALLOWED_ORIGINS` names only your own web origins.** Leave it empty when
+      no browser calls the API directly.
+      Check: a request with `Origin: https://other.example` gets no
+      `Access-Control-Allow-Origin` header back.
+- [ ] **Limits are shared when you run more than one instance.** Each process counts
+      on its own until you add the `cache:redis` feature.
+      Check: you run one instance, or `cache:redis` is in the `features` of the
+      `server started` log line.
+- [ ] **The platform watches the health checks.** `/healthz` says the process runs;
+      `/readyz` says it can serve requests.
+      Check: both answer 200, and the platform sends traffic only while `/readyz`
+      does.
+- [ ] **Somebody is told when the API is down.** Use an outside monitor on `/readyz`
+      at least. The `observability` feature adds metrics and alert rules, and
+      `error-tracking:sentry` reports unexpected errors.
+      Check: stop the API in staging and see the message arrive.
+- [ ] **You can go back.** Keep the previous release, and write migrations that it
+      still works with.
+      Check: you have put the previous release back once, in staging.{{end}}
+
+<!-- smokeforge:anchor deployment-api -->
+{{end}}{{if .workspace_web}}
+## Web app
+
+- [ ] **`NEXT_PUBLIC_APP_URL` is the public `https://` address, in the build and on
+      the server.** Metadata, the sitemap, and same-origin checks use it.
+      Check: `curl -s https://www.example.com/sitemap.xml` lists your own domain.
+- [ ] **`NEXT_PUBLIC_APP_LOCALE` and `NEXT_PUBLIC_APP_TIME_ZONE` are right for your
+      visitors.** They are fixed in the build and decide how every date is shown.
+      Check: a date in the app has the format and the time zone you expect.
+- [ ] **The site has its own domain with TLS, behind a proxy or load balancer.** Set
+      `TRUSTED_PROXIES` to the addresses it connects from. The proxy must not add or
+      forward the headers `x-peer-address` and `x-peer-protocol`.
+      Check: the site opens over HTTPS, and the request log shows your own address as
+      `client.address`.
+- [ ] **The demo content is gone.** The landing page, its photographs, and its contact
+      address are placeholders.
+      [The list](apps/web/README.md#must-change-before-launch) is in the README.
+      Check: read the public pages once from top to bottom.
+- [ ] **The platform watches the health check.** It is `/api/health`.
+      Check: `curl -s https://www.example.com/api/health` answers with status `ok`.
+- [ ] **Somebody is told when the site is down.** Use an outside monitor at least. The
+      `observability` feature adds metrics and alert rules, and
+      `error-tracking:sentry` reports unexpected errors.
+      Check: stop the site in staging and see the message arrive.
+- [ ] **You can go back.** Keep the previous build.
+      [HOSTING.md](apps/web/docs/HOSTING.md#rollback) has the steps, all settings, and
+      notes on Docker, Node, and Vercel.
+      Check: you have put the previous build back once, in staging.
+
+<!-- smokeforge:anchor deployment-web -->
+{{end}}{{if .workspace_desktop}}
+## Desktop app
+
+{{if eq .workspace_desktop "desktop/electron"}}- [ ] **The app calls your production API.** Change the default of `DESKTOP_API_URL`
+      in `apps/desktop/src/main/infra/config.ts` to the public `https://` address.
+      Skip this when the app uses no API.
+      Check: install the packaged app on another computer and sign in, or load data.
+- [ ] **The bundle ID and the name are yours, for good.** `appId` and `productName` in
+      `apps/desktop/electron-builder.yml`. A new ID later is a new app: it does not
+      update the old one or find its data.
+      Check: the packaged app shows your name, and `appId` is a domain you own,
+      reversed.
+- [ ] **macOS builds are signed and notarized.** You need an Apple Developer ID
+      certificate. [PACKAGING.md](apps/desktop/docs/PACKAGING.md#signing) says what
+      goes into the CI secrets.
+      Check: `spctl --assess --type execute --verbose <app>` answers `accepted`.
+- [ ] **Windows installers are signed.** An unsigned installer shows a warning that
+      stops many people.
+      Check: the installer's properties have a Digital Signatures tab with your name.
+- [ ] **Updates reach the installed copies.** Set a publish provider in
+      `apps/desktop/electron-builder.yml`, raise `version` in
+      `apps/desktop/package.json`, and follow
+      [UPDATES.md](apps/desktop/docs/UPDATES.md#release-requirements). Without it you
+      can never send a fix.
+      Check: an older signed build finds, downloads, and installs the new version.
+- [ ] **The packaged app works, not only the development one.** Build it on every
+      system you support.
+      Check: install each file from `dist` on a clean computer and open the app.{{else}}- [ ] **The app calls your production API.** An installed app gets no environment from
+      you. Change the defaults of `SMOKEFORGE_API_MODE` and `SMOKEFORGE_API_URL` in
+      `apps/desktop/crates/app/src/lib.rs`. Skip this when the app only works locally.
+      Check: install the package on another computer and sign in.
+- [ ] **The bundle ID and the name are yours, for good.** `identifier` and `name` in
+      `apps/desktop/Packager.toml`. A new ID later is a new app, and saved sign-ins
+      are not found.
+      Check: the installed app shows your name, and `identifier` is a domain you own,
+      reversed.
+- [ ] **Every system you support has its own package.** The template builds AppImage
+      and `.deb` on Linux. Add the macOS and Windows formats and build them there:
+      [PACKAGING.md](apps/desktop/docs/PACKAGING.md).
+      Check: `dist` has a package for each system.
+- [ ] **macOS builds are signed and notarized, and Windows installers are signed.**
+      Keep the certificates in CI secrets.
+      Check: on macOS, `spctl --assess --type execute --verbose <app>` answers
+      `accepted`; on Windows, the installer's properties have a Digital Signatures
+      tab.
+- [ ] **People can get a new version.** There is no automatic update
+      ([UPDATES.md](apps/desktop/docs/UPDATES.md)). Raise `version` in
+      `apps/desktop/Cargo.toml` for each release and tell people where to download it.
+      Check: installing the new package over the old one keeps the data.
+- [ ] **The packaged app works, not only `cargo run`.** Fonts, icons, and libraries
+      can be missing from a package.
+      Check: install it on a clean computer and open the app.{{end}}
+
+<!-- smokeforge:anchor deployment-desktop -->
+{{end}}{{if .workspace_android}}
+## Android app
+
+- [ ] **Release builds call your production API.** Pass
+      `-PreleaseApiBaseUrl=https://…` to Gradle, or change the default in
+      `apps/android/app/build.gradle.kts`. It is a placeholder until then. Staging has
+      `stagingApiBaseUrl`.
+      Check: install the release build on a phone and sign in.
+- [ ] **Release builds are signed with a key you keep.** The build reads
+      `SMOKE_KEYSTORE_PATH`, `SMOKE_KEYSTORE_PASSWORD`, `SMOKE_KEY_ALIAS`, and
+      `SMOKE_KEY_PASSWORD`. Turn on Play App Signing.
+      Check: `apksigner verify --print-certs <apk>` prints your certificate, and a
+      second person can open the saved copy of the key.
+- [ ] **The application ID is yours, for good.** Google Play never lets you change it.
+      Check: `applicationId` in `apps/android/app/build.gradle.kts` is a domain you
+      own, reversed.
+- [ ] **Each release has a higher `versionCode`.** Google Play refuses a number it has
+      seen.
+      Check: compare
+      `apps/android/build-logic/convention/src/main/kotlin/smoke.android.application.gradle.kts`
+      with the last release.
+- [ ] **The store listing is complete.** Google asks for a privacy policy, the data
+      safety form, and a test account for the reviewers. An app with accounts must
+      also let people delete theirs, which this template does not have yet.
+      Check: the Play Console shows no open task.
+- [ ] **The release build was tested before everyone gets it.** It is shrunk, so it
+      can fail where the debug build works. Then roll out in stages:
+      [RELEASE.md](apps/android/docs/RELEASE.md#release-checks).
+      Check: the internal test track has this exact build, and you used it.
+
+<!-- smokeforge:anchor deployment-android -->
+{{end}}{{if .workspace_ios}}
+## iOS app
+
+- [ ] **Release builds call your production API.** Set `API_BASE_URL` for Staging and
+      Release in `apps/ios/project.yml`.
+      Check: install the TestFlight build and sign in.
+- [ ] **The app is signed by your team.** You need a paid Apple Developer account.
+      Keep certificates and profiles out of Git.
+      Check: Xcode archives the app and uploads it without a signing error.
+- [ ] **The bundle ID is yours, for good.** The App Store never lets you change it.
+      Check: the ID in `apps/ios/project.yml` is registered to your team.
+- [ ] **Each upload has a higher build number.** Raise `CURRENT_PROJECT_VERSION`, and
+      `MARKETING_VERSION` for a new version, in `apps/ios/project.yml`.
+      Check: App Store Connect accepts the upload.
+- [ ] **The store listing is complete.** Apple asks for a privacy policy, the App
+      Privacy answers, and a test account for the reviewers. An app with accounts must
+      also let people delete theirs, which this template does not have yet.
+      Check: App Store Connect lets you submit.
+- [ ] **The uploaded build was tested before everyone gets it.** The steps are in
+      [RELEASE.md](apps/ios/docs/RELEASE.md#checks).
+      Check: somebody outside the team used the TestFlight build.
+
+<!-- smokeforge:anchor deployment-ios -->
+{{end}}

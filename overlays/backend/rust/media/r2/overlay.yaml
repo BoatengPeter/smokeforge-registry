@@ -9,3 +9,21 @@ ops:
       anchor: config-features
       marker: media-provider:r2-feature
       content: '"media-provider:r2",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Media storage on Cloudflare R2 | done | [docs/MEDIA_R2.md](docs/MEDIA_R2.md) | R2 through its S3 API; originals only, without resizing |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Cloudflare R2
+
+        - [ ] **The API uses R2, not the local storage.** `MEDIA_S3_ENDPOINT` and
+              `MEDIA_S3_PUBLIC_ENDPOINT` are your account's R2 address, and `MEDIA_S3_REGION`
+              is `auto`: [MEDIA_R2.md]({{.target_prefix}}docs/MEDIA_R2.md).
+              Check: an uploaded file appears in the bucket in the Cloudflare dashboard.
+        - [ ] **The R2 token reaches one bucket.** Give it read and write access to objects
+              there, and nothing else.
+              Check: the token's page in the Cloudflare dashboard names one bucket.

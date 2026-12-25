@@ -20,3 +20,7 @@ ops:
       anchor: tray-window-all-closed
       marker: tray:window-all-closed
       content: 'if (hasTray()) return;'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Tray icon | done | [docs/TRAY.md](docs/TRAY.md) | Open, add, and quit from the system tray |'

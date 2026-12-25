@@ -124,3 +124,30 @@ ops:
         The object key is never recorded, because it holds the owner's ID. Signing an
         upload or download URL makes no request, so it has no span, and the browser's
         own transfer is not traced.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Media uploads | done | [docs/MEDIA.md](docs/MEDIA.md) | Private S3-compatible storage with direct uploads and signed links that expire |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Media
+
+        - [ ] **The bucket is private and has keys of its own.** `MEDIA_S3_ACCESS_KEY` and
+              `MEDIA_S3_SECRET_KEY` may use this one bucket, `MEDIA_S3_BUCKET`, and nothing
+              else.
+              Check: a file's address without its signature is refused.
+        - [ ] **Browsers can reach the storage.** `MEDIA_S3_PUBLIC_ENDPOINT` is a public
+              `https://` address, and the bucket's CORS rules allow `PUT` from your web
+              origin.
+              Check: upload a picture from the public site and open it again.
+        - [ ] **Files are kept safe like the database.** Database backups do not contain them.
+              Turn on versioning, or copy the bucket.
+              Check: you brought back one deleted file.
+        - [ ] **Resizing is set up, or turned off.** The API makes links to imgproxy when
+              `MEDIA_IMGPROXY_BASE_URL`, `MEDIA_IMGPROXY_KEY`, and `MEDIA_IMGPROXY_SALT` have
+              values, and `.env.example` gives them some. Leave all three empty when you run
+              no imgproxy.
+              Check: asking for a resized picture gives the picture, or a clear error.

@@ -52,3 +52,23 @@ ops:
       anchor: config-features
       marker: scheduler:leader-feature
       content: '"scheduler:leader",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Scheduler failover | done | [docs/SCHEDULER.md](docs/SCHEDULER.md) | Several schedulers may run; a lease in Redis makes one of them active |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Scheduler failover
+
+        - [ ] **Two or more schedulers run, and one takes over.** The others wait until the
+              lease of `SCHEDULER_LEASE_TTL_SECONDS` has run out.
+              Check: stop the active one, and another starts its jobs within
+              `SCHEDULER_LEASE_TTL_SECONDS`.
+        - [ ] **Redis does not throw the lease away.** The development Redis drops any key
+              when its memory is full (`allkeys-lru`). In production use `noeviction`, or a
+              policy that spares this key.
+              Check: `redis-cli -u "$REDIS_URL" config get maxmemory-policy` shows the policy
+              you chose.

@@ -29,3 +29,7 @@ ops:
       anchor: config-features
       marker: data:tanstack-query-feature
       content: '"data:tanstack-query",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Data fetching | done | [docs/QUERY.md](docs/QUERY.md) | TanStack Query with typed keys and hooks |'

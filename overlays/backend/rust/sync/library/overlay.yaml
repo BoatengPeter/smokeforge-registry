@@ -38,3 +38,7 @@ ops:
       anchor: config-features
       marker: sync:library-feature
       content: '"sync:library",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Library sync | done | [docs/LIBRARY_SYNC.md](docs/LIBRARY_SYNC.md) | Library records and a change feed for clients that work offline |'

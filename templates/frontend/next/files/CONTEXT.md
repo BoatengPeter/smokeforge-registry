@@ -347,7 +347,8 @@ Rules:
 
 - `README.md` — setup, commands, configuration, deployment.
 - `docs/ARCHITECTURE.md` — code map, request flow, and change guide.
-- `DEPLOYMENT.md` — deployment checklist and environment matrix.
+- `DEPLOYMENT.md` — what to do and check before going live.
+- `docs/HOSTING.md` — environment matrix, Docker, Node, Vercel, and rollback.
 - `AGENTS.md` — agent mindmap and skill routing.
 - `CLAUDE.md` — Claude quick guide.
 - `CONTEXT.md` — this file: style, patterns, and the quality gate.

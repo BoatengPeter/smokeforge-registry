@@ -41,7 +41,9 @@ make ci
 - Keep pprof on the separate opt-in listener.
 - Run `make ci` before claiming completion.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

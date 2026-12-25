@@ -39,3 +39,10 @@ make media-logs
 make media-shell
 make media-down
 ```
+
+## Licence
+
+The MinIO server is licensed under AGPL-3.0. Running it unchanged asks nothing of your own
+code, which only talks to it over the S3 API. If you change MinIO, everyone who uses it over
+the network must be able to get your changed source code. Cloudflare R2
+(`media-provider:r2`) or another S3 service avoids the question.

@@ -96,7 +96,7 @@ func (l *rateLimiter) warnUnconfiguredProxy(c *gin.Context) {
 	l.proxyOnce.Do(func() {
 		logging.FromContext(c.Request.Context(), l.logger).Warn(
 			"requests arrive through a proxy but TRUSTED_PROXIES is not set; "+
-				"anonymous clients share one rate limit (see docs/DEPLOYMENT.md)",
+				"anonymous clients share one rate limit (see docs/API.md)",
 			zap.String("proxy", c.RemoteIP()),
 		)
 	})

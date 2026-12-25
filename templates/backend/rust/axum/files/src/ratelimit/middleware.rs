@@ -102,7 +102,7 @@ impl Limiter {
         {
             tracing::warn!(
                 "requests arrive through a proxy but TRUSTED_PROXIES is not set; \
-                 anonymous clients share one rate limit (see docs/DEPLOYMENT.md)"
+                 anonymous clients share one rate limit (see docs/API.md)"
             );
         }
     }

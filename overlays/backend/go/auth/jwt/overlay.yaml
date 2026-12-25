@@ -200,3 +200,37 @@ ops:
 
         Google is not sent a `traceparent`. Email over SMTP has no span: the semantic
         conventions define none for it.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Accounts and sign-in | done | [docs/AUTH.md](docs/AUTH.md) | Registration, password and Google sign-in, rotating refresh tokens, email confirmation, and password reset |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Accounts
+
+        - [ ] **`JWT_SECRET` is a new random value.** Create it with `openssl rand -hex 32`.
+              Whoever has it can sign in as anyone.
+              Check: the value in your secret store is not the one in `.env.example` or in
+              your own `.env`.
+        - [ ] **Refresh cookies travel over HTTPS only.** Set `COOKIE_SECURE=true`. In
+              production the API does not start without it.
+              Check: the `Set-Cookie` header of a sign-in contains `Secure`.
+        - [ ] **Email really arrives.** Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
+              `SMTP_PASSWORD`, and `EMAIL_FROM`. In production the API does not start without
+              `SMTP_HOST`, and with `REQUIRE_EMAIL_VERIFICATION=auto` nobody can sign in
+              before their address is confirmed.
+              Check: register with an outside address and receive the message.
+        - [ ] **Google sign-in is set up.** In production the API does not start without
+              `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Enter `GOOGLE_REDIRECT_URL` in
+              the Google console too: [AUTH.md]({{.target_prefix}}docs/AUTH.md#google-oauth).
+              Check: sign in with Google on the public address.
+        - [ ] **You know how the first administrator is made.** Nothing creates one. Every
+              account gets the role `user`, and the generated code gives no role extra rights.
+              Register the first account like any other, and change its `role` in the database
+              once your code uses roles. Do not run `make db-seed` against production:
+              `SEED_USER_EMAIL` and `SEED_USER_PASSWORD` are for a demo user on your machine.
+              Check: `SELECT email, role FROM users` shows only accounts you know, and neither
+              setting exists in production.

@@ -39,3 +39,17 @@ ops:
       anchor: config-features
       marker: search-sync:rabbitmq-feature
       content: '"search-sync:rabbitmq",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Search updates through the queue | done | [docs/SEARCH_SYNC.md](docs/SEARCH_SYNC.md) | Changes reach the search index as background jobs |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Search updates
+
+        - [ ] **The worker reaches Meilisearch.** It writes the index, so it needs
+              `SEARCH_URL` and `SEARCH_API_KEY` as well.
+              Check: change a record and find the new text.

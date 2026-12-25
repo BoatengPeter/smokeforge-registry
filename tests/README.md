@@ -77,17 +77,26 @@ adds `testing:e2e` (and `playwright.config.ts`) on Next.js and Electron, and
 leaves Go and egui projects without it. It needs a CLI that understands
 `stackRequires` (0.3.11+).
 
-`verify-agent-docs.sh` checks that every stack ships `CHANGELOG.md` and
-`FEATURES.md` and that its agent files link both. That part is static and needs no
-CLI. With `SMOKEFORGE_BIN` set it also runs the **link check**: it generates Next.js,
-`rust/axum`, every Go base, the fullstack workspace, and the monorepo, each backend
-with few and with many features, and fails when a relative `.md` link in any of them
-points at no file. It builds nothing. Without `SMOKEFORGE_BIN` it says that this part
-was skipped.
+`verify-agent-docs.sh` checks that every stack ships `CHANGELOG.md`, `FEATURES.md`, and
+`DEPLOYMENT.md`, that its agent files link all three, and that every overlay adds its
+row and its checklist items. That part is static and needs no CLI. With
+`SMOKEFORGE_BIN` set it also generates every stack and every kind of workspace, which
+together hold every feature on every base, and runs the two checkers below on them. A
+relative `.md` link that points at no file fails. It then breaks copies of the projects
+in eight ways, which the deployment check must notice, and proves that `add` followed
+by `remove` leaves `DEPLOYMENT.md` and `FEATURES.md` as they were. It builds nothing.
+Without `SMOKEFORGE_BIN` it says that this part was skipped.
 
 `check-doc-links.py PROJECT...` is the checker, and works on any project directory. It
 ignores code blocks and the agent skills, which are pinned copies. Each run of
 `verify-agent-docs.sh` first proves that the checker fails on a broken link.
+
+`check-deployment-docs.py REGISTRY [PROJECT...]` checks the two files. In `DEPLOYMENT.md`
+every item has a `Check:` line, every link, heading, and path exists, and every setting is
+one that the app's code reads and its `.env.example` lists, so renaming a setting fails
+until the checklist follows. In `FEATURES.md` every row is `done` and says where the
+feature lives. A secret of an overlay must have an item, and an overlay without items
+must be listed in `NOTHING_TO_DEPLOY`. It needs PyYAML.
 
 `verify-contract.sh` starts a generated Go API and a generated Rust API, runs
 the scenarios in `contract/run.py` against both, and fails on any difference a

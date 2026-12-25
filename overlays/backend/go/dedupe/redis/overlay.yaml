@@ -54,3 +54,18 @@ ops:
       anchor: config-features
       marker: dedupe:redis-feature
       content: '"dedupe:redis",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Job deduplication | done | [docs/DEDUPE.md](docs/DEDUPE.md) | A job that is delivered again within the time limit is not run again |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Job deduplication
+
+        - [ ] **`DEDUPE_TTL` is longer than a job can wait and be retried.** A job that comes
+              back later runs again. The same happens when Redis drops the key because its
+              memory is full.
+              Check: compare `DEDUPE_TTL` with the longest time a job stayed in the queue.

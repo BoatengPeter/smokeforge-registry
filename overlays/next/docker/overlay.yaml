@@ -23,3 +23,23 @@ ops:
         	docker compose $(COMPOSE_FILES) up --build
         docker-down:
         	docker compose $(COMPOSE_FILES) down
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Docker image | done | `Dockerfile` | Standalone server without root rights, and a Compose stack for development |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### Docker
+
+        - [ ] **The image is built with your public address.** The build does not see `.env`,
+              and the `Dockerfile` takes only the locale and the time zone. Add an `ARG` for
+              `NEXT_PUBLIC_APP_URL`, and for every other `NEXT_PUBLIC_` value you use, above
+              the build step, and pass it with `--build-arg`.
+              Check: `curl -s http://localhost:3000/sitemap.xml` from the running image lists
+              your own domain.
+        - [ ] **You deploy one image per release.** The public address is fixed in it, so
+              staging needs an image of its own.
+              Check: the image's tag names the release and the environment.

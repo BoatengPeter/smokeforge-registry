@@ -24,3 +24,7 @@ ops:
       anchor: state-end
       marker: data:tanstack-query-close
       content: '</QueryProvider>'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Data fetching | done | [docs/QUERY.md](docs/QUERY.md) | TanStack Query over the typed IPC |'

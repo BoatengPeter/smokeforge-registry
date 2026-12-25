@@ -40,3 +40,20 @@ ops:
 
         docker-down:
         	docker compose $(COMPOSE_FILES) down
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Docker image | done | [docs/DOCKER.md](docs/DOCKER.md) | Small image without root rights, and a Compose stack for development |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### Docker
+
+        - [ ] **You deploy one image per release.** Build it once, give it a version, and use
+              the same image in staging and production.
+              Check: `docker image ls --digests` shows the same digest on both.
+        - [ ] **The Compose files are not your production setup as they are.** They publish
+              the ports of the services and use development passwords.
+              Check: from outside, only the proxy's ports answer.

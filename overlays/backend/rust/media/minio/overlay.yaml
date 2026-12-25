@@ -40,3 +40,32 @@ ops:
       anchor: config-features
       marker: media-provider:minio-feature
       content: '"media-provider:minio",'
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Media storage on MinIO | done | [docs/MEDIA_MINIO.md](docs/MEDIA_MINIO.md) | MinIO, with resized images from imgproxy behind an nginx cache |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### MinIO
+
+        - [ ] **The licence of MinIO suits you.** The MinIO server is licensed under
+              **AGPL-3.0**. If you change it, everyone who uses it over the network must be
+              able to get your changed source code. `media-provider:r2`, or another S3
+              service, avoids the question.
+              Check: you run MinIO unchanged, or you publish your changes.
+        - [ ] **MinIO does not run with the development login.** The user and password
+              `minioadmin` come from `MEDIA_S3_ACCESS_KEY` and `MEDIA_S3_SECRET_KEY`: change
+              both, and keep the console private.
+              Check: signing in with `minioadmin` fails, and the console does not open from
+              outside.
+        - [ ] **`MEDIA_IMGPROXY_KEY` and `MEDIA_IMGPROXY_SALT` are new random values.** Create
+              each with `openssl rand -hex 32`, and give imgproxy the same ones. The example
+              values are public, so anybody could ask for any size and overload the server.
+              Check: a resized picture loads, and its address with one changed character is
+              refused.
+        - [ ] **`MEDIA_IMGPROXY_BASE_URL` is a public `https://` address.** It points at the
+              nginx cache, not at imgproxy.
+              Check: a resized picture loads on the public site.

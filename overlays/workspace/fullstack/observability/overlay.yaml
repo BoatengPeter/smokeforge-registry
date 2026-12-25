@@ -6,3 +6,7 @@ files: files
 ops:
   - addFiles:
       - {path: compose.override.observability.yaml, dest: compose.override.observability.yaml}
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Local Grafana for both apps | done | `compose.override.observability.yaml` | One container receives the traces and metrics of the web app and the API |'

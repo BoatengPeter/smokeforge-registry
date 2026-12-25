@@ -118,3 +118,17 @@ ops:
             return () => ipcRenderer.removeListener(libraryChannels.changed, handler);
           },
         },
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Local data | done | [docs/STORAGE.md](docs/STORAGE.md) | SQLite in the main process, with migrations, export, and backup |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-desktop
+      scope: project
+      content: |-
+        ### Local data
+
+        - [ ] **An update keeps the data.** Commit the files in `drizzle`; the app applies
+              them when it starts, and people cannot go back to an older version afterwards.
+              Check: install the new version over the old one and find the same records.

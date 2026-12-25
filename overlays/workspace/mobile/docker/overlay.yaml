@@ -5,3 +5,7 @@ ops:
   - addFiles:
       - path: docs/DOCKER.md
         dest: docs/DOCKER.md
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Docker | done | [docs/DOCKER.md](docs/DOCKER.md) | The API''s image and Compose files; the phone apps have none |'

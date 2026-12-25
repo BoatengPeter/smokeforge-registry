@@ -110,3 +110,17 @@ ops:
           conflicts: () => ipcRenderer.invoke(syncChannels.conflicts),
           resolve: (input) => ipcRenderer.invoke(syncChannels.resolve, input),
         },
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| Accounts and sign-in | done | [docs/AUTH.md](docs/AUTH.md) | Sign-in through the API; the main process keeps the tokens encrypted |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-desktop
+      scope: project
+      content: |-
+        ### Sign-in
+
+        - [ ] **A sign-in survives a restart on every system you support.** The refresh token
+              is saved only where the system can encrypt it. On Linux this needs a keyring.
+              Check: sign in with the packaged app, quit it, and open it again.

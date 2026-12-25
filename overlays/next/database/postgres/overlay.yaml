@@ -83,3 +83,26 @@ ops:
   - env:
       key: DATABASE_URL
       example: postgres://postgres:postgres@localhost:5432/app
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| PostgreSQL | done | `src/server/db` | Drizzle ORM with generated migrations |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-web
+      scope: project
+      content: |-
+        ### PostgreSQL
+
+        - [ ] **`DATABASE_URL` uses a role of its own, over an encrypted connection.** The
+              role owns this app's database and is not a superuser. Add `?sslmode=require`
+              when the database is on another host, and use a pooler on a serverless platform.
+              Check: `psql "$DATABASE_URL" -c 'SELECT rolsuper FROM pg_roles WHERE rolname = current_user'`
+              answers `f`.
+        - [ ] **Migrations run before each new version starts.** Run `make db-migrate` as a
+              step of the release, not when the app starts.
+              Check: the release stops when a migration fails.
+        - [ ] **The database has backups, and you restored one.** Turn on the automatic
+              backups of a managed database. The container in `compose.db.yaml` has none and
+              is for development.
+              Check: you restored a backup into another database and read a known row there.

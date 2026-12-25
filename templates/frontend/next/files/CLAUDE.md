@@ -31,7 +31,9 @@ This is a Next.js App Router application scaffolded by smokeforge.
 - Keep robots rules crawl-safe: do not block `/_next/`, CSS, JS, or images.
 - Run `lint`, `typecheck`, `test`, and `build` before claiming completion.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

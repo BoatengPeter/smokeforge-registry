@@ -40,7 +40,9 @@ Invoke `.agents/skills/kotlin-testing` before writing or changing tests. Invoke
 `.agents/skills/mobile-android-design` before changing Compose layouts, theme,
 navigation, accessibility, or adaptive behaviour.
 
-## Changelog and features
+## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and
-[CHANGELOG.md](CHANGELOG.md) in the same change as the code.
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

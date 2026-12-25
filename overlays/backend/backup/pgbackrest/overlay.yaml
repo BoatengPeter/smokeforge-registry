@@ -33,3 +33,52 @@ ops:
         The **PostgreSQL backup** dashboard shows the same numbers. To connect the scraper,
         and for what to do when an alert fires, see
         `docs/runbooks/postgres-backup-and-restore.md`.
+  - insertRow:
+      file: FEATURES.md
+      anchor: features
+      content: '| PostgreSQL backups | done | [docs/runbooks/postgres-backup-and-restore.md](docs/runbooks/postgres-backup-and-restore.md) | Encrypted, to any second of about the last seven days, with pgBackRest; includes alerts and a dashboard |'
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-callouts
+      marker: backup:pgbackrest-callout
+      scope: project
+      content: |-
+        > **Save `PGBACKREST_REPO1_CIPHER_PASS` in two places off the server.** Without it
+        > every backup is unreadable for good, and nobody can bring it back. The server that
+        > holds it is the one you would be restoring.
+  - insertBefore:
+      file: DEPLOYMENT.md
+      anchor: deployment-api
+      scope: project
+      content: |-
+        ### PostgreSQL backups
+
+        - [ ] **`PGBACKREST_REPO1_CIPHER_PASS` is saved in two places off the server.** At
+              least two people can open them, and the storage address and its keys are beside
+              it.
+              [Why, and how to change it]({{.target_prefix}}docs/runbooks/postgres-backup-and-restore.md#the-encryption-key-read-this-first).
+              Check: you restored on another computer with only what you saved.
+        - [ ] **The settings in `{{.target_prefix}}deploy/postgres/.env` are your own.** New
+              values for `POSTGRES_PASSWORD` and `POSTGRES_EXPORTER_PASSWORD`, and
+              `PGBACKREST_REPO1_S3_BUCKET` on another provider or in another region than the
+              server.
+              Check: the storage still exists when the server's account is closed.
+        - [ ] **The first backup is there.** Follow
+              [First deployment]({{.target_prefix}}docs/runbooks/postgres-backup-and-restore.md#first-deployment),
+              then run the health checks.
+              Check: `pgbackrest info` shows a backup of today, and `failed_count` does not
+              grow.
+        - [ ] **The metrics login can read statistics only.** The role `postgres_exporter` has
+              `pg_monitor` and reads no table of the app. Do not give the exporter the
+              superuser, and do not publish its port.
+              Check: `\du postgres_exporter` shows no `Superuser`, and port 9187 does not
+              answer from outside.
+        - [ ] **Somebody is told when backups stop.** Connect the alerts as
+              [Monitoring]({{.target_prefix}}docs/runbooks/postgres-backup-and-restore.md#monitoring)
+              says.
+              Check: the alert `PostgresWALArchiveFailing` is loaded in Prometheus, and a test
+              alert arrives.
+        - [ ] **A restore is practised.** Do
+              [the drill]({{.target_prefix}}docs/runbooks/postgres-backup-and-restore.md#quarterly-drill)
+              before the first real user, and every three months.
+              Check: the date of the last drill is written down.
