@@ -31,6 +31,9 @@ to the version and date, and start a new one.
   visible labels.
 - With the `storage:sqlite` feature: the Library's sort headers are shadcn/ui buttons
   with a hover state and a focus ring.
+- A packaged app no longer falls back to `http://localhost:8080`. `DESKTOP_API_URL` is
+  built in, also from `.env`, and `make package` stops while it is missing or points at
+  this computer. `none` means the app uses no API.
 
 ### Removed
 

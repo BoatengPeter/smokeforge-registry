@@ -2,7 +2,8 @@
 # Checks the UI rules and the date formatter of the Electron template: the rules agree
 # with the Next.js copy, ESLint and the tests of both pass on every standalone and
 # fullstack combination of features that CI generates, and an invalid locale or time
-# zone stops the build and the development server. verify-workspace.sh covers the
+# zone stops the build and the development server. It also checks that an app cannot be
+# packaged without the address of its API. verify-workspace.sh covers the
 # workspace combinations. The verify-desktop job runs the full quality gate.
 # Needs node, pnpm, and SMOKEFORGE_BIN.
 set -euo pipefail
@@ -66,6 +67,29 @@ for setting in VITE_APP_LOCALE=en_US VITE_APP_TIME_ZONE=Africa/Atlantis; do
     fi
   done
 done
+
+echo "== the app you package has the address of its API"
+# The generated .env names this computer. An empty value wins over it.
+for setting in DESKTOP_API_URL=http://localhost:8080 DESKTOP_API_URL=; do
+  if env "$setting" timeout 60 pnpm package:dir >"$TMP/package.log" 2>&1 ||
+    ! grep -q "Invalid environment.*DESKTOP_API_URL" "$TMP/package.log"; then
+    cat "$TMP/package.log" >&2
+    echo "pnpm package:dir did not stop on $setting, or did not name it" >&2
+    failed=1
+  else
+    echo "ok  package:dir $setting"
+  fi
+done
+# What `package` runs before electron-builder.
+if npm_lifecycle_event=package DESKTOP_API_URL=https://api.example.com \
+  node_modules/.bin/electron-vite build >"$TMP/package.log" 2>&1 &&
+  grep -rq 'https://api.example.com' out/main; then
+  echo "ok  https://api.example.com is in the app"
+else
+  cat "$TMP/package.log" >&2
+  echo "The build with a public API address failed or ignored it" >&2
+  failed=1
+fi
 
 [[ "$failed" == 0 ]] || exit 1
 echo "All Electron UI checks passed."

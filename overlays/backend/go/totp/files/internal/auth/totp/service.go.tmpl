@@ -32,13 +32,19 @@ var (
 // Service implements TOTP use cases and auth.SecondFactor.
 type Service struct {
 	queries *totpdb.Queries
+	cipher  *secretCipher
 }
 
 var _ auth.SecondFactor = (*Service)(nil)
 
-// NewService constructs the TOTP service.
-func NewService(db totpdb.DBTX) *Service {
-	return &Service{queries: totpdb.New(db)}
+// NewService constructs the TOTP service. The key encrypts the stored secrets.
+func NewService(db totpdb.DBTX, key string) (*Service, error) {
+	secrets, err := newSecretCipher(key)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Service{queries: totpdb.New(db), cipher: secrets}, nil
 }
 
 // Required reports whether the user has TOTP enabled.
@@ -89,7 +95,13 @@ func (s *Service) Verify(ctx context.Context, userID uuid.UUID, code string) err
 		return nil
 	}
 
-	if !totp.Validate(code, *state.TotpSecret) {
+	// Only now: a recovery code must work without the key.
+	secret, err := s.cipher.decrypt(userID, *state.TotpSecret)
+	if err != nil {
+		return err
+	}
+
+	if !totp.Validate(code, secret) {
 		return auth.ErrInvalidCode
 	}
 
@@ -116,10 +128,11 @@ func (s *Service) Begin(ctx context.Context, userID uuid.UUID, email string) (st
 	}
 
 	secret := key.Secret()
+	stored := s.cipher.encrypt(userID, secret)
 
 	if err := s.queries.SetTOTPSecret(ctx, totpdb.SetTOTPSecretParams{
 		ID:         userID,
-		TotpSecret: &secret,
+		TotpSecret: &stored,
 	}); err != nil {
 		return "", "", fmt.Errorf("store totp secret: %w", err)
 	}
@@ -142,7 +155,12 @@ func (s *Service) Enable(ctx context.Context, userID uuid.UUID, code string) ([]
 		return nil, ErrAlreadyEnabled
 	}
 
-	if !totp.Validate(code, *state.TotpSecret) {
+	secret, err := s.cipher.decrypt(userID, *state.TotpSecret)
+	if err != nil {
+		return nil, err
+	}
+
+	if !totp.Validate(code, secret) {
 		return nil, auth.ErrInvalidCode
 	}
 
@@ -150,6 +168,10 @@ func (s *Service) Enable(ctx context.Context, userID uuid.UUID, code string) ([]
 		return nil, fmt.Errorf("enable totp: %w", err)
 	}
 
+	return s.resetRecoveryCodes(ctx, userID)
+}
+
+func (s *Service) resetRecoveryCodes(ctx context.Context, userID uuid.UUID) ([]string, error) {
 	if err := s.queries.DeleteRecoveryCodes(ctx, userID); err != nil {
 		return nil, fmt.Errorf("reset recovery codes: %w", err)
 	}
@@ -201,6 +223,37 @@ func (s *Service) Disable(ctx context.Context, userID uuid.UUID, code string) er
 // Status reports whether TOTP is enabled for the user.
 func (s *Service) Status(ctx context.Context, userID uuid.UUID) (bool, error) {
 	return s.Required(ctx, userID)
+}
+
+func (s *Service) encryptStored(ctx context.Context) (int64, error) {
+	var encrypted int64
+
+	for {
+		rows, err := s.queries.ListPlaintextTOTPSecrets(ctx)
+		if err != nil {
+			return encrypted, fmt.Errorf("list readable totp secrets: %w", err)
+		}
+
+		if len(rows) == 0 {
+			return encrypted, nil
+		}
+
+		for _, row := range rows {
+			stored := s.cipher.encrypt(row.ID, *row.TotpSecret)
+
+			// A secret that changed in the meantime is left for the next round.
+			affected, err := s.queries.EncryptTOTPSecret(ctx, totpdb.EncryptTOTPSecretParams{
+				Encrypted: &stored,
+				ID:        row.ID,
+				Plaintext: row.TotpSecret,
+			})
+			if err != nil {
+				return encrypted, fmt.Errorf("encrypt totp secret: %w", err)
+			}
+
+			encrypted += affected
+		}
+	}
 }
 
 func (s *Service) consumeRecoveryCode(

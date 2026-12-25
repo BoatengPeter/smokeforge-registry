@@ -15,6 +15,7 @@ use {{.crate_name}}_core::LibraryDraft;
 pub(crate) use {{.crate_name}}_storage as storage;
 use {{.crate_name}}_storage::{Database, Paths, Settings, SettingsStore};
 
+mod api_config;
 pub mod commands;
 pub mod components;
 pub mod credentials;
@@ -36,6 +37,24 @@ use theme::{Contrast, ThemePreference, ThemeSettings};
 use welcome::{WelcomeOutcome, WelcomePage};
 
 rust_i18n::i18n!("locales");
+
+/// The address of the API, or `None` when the app works without one. The settings of
+/// the running app win over those it was built with, because an installed app gets no
+/// environment.
+///
+/// # Errors
+///
+/// Returns a message for the user when the API is on and its address is not usable.
+pub fn configured_api_url() -> Result<Option<String>, String> {
+    let mode = std::env::var("SMOKEFORGE_API_MODE").ok();
+    let url = std::env::var("SMOKEFORGE_API_URL").ok();
+
+    api_config::resolve(
+        mode.as_deref().or(option_env!("SMOKEFORGE_API_MODE")),
+        url.as_deref().or(option_env!("SMOKEFORGE_API_URL")),
+        !cfg!(debug_assertions),
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Pane {
@@ -217,17 +236,17 @@ impl DesktopApp {
     ///
     /// # Errors
     ///
-    /// Returns an error when paths, settings, migrations, or the database
-    /// cannot be initialized.
+    /// Returns an error when the API address is not usable, or when paths, settings,
+    /// migrations, or the database cannot be initialized.
     pub fn new(app_name: &str) -> anyhow::Result<Self> {
+        let api_url = configured_api_url().map_err(anyhow::Error::msg)?;
+        let api_mode = api_url.is_some();
         let paths = Paths::discover(app_name)?;
         let settings_store = SettingsStore::new(&paths.config);
         let settings = settings_store.load()?;
         rust_i18n::set_locale(&settings.locale);
         let logging_guard = logging::init(&paths.logs, "info");
         let database = Database::open(&paths.data.join("local.sqlite"))?;
-        let api_mode = std::env::var("SMOKEFORGE_API_MODE")
-            .is_ok_and(|value| matches!(value.as_str(), "api" | "1" | "true"));
         if !api_mode {
             database.seed_if_empty()?;
         }
@@ -242,8 +261,7 @@ impl DesktopApp {
             logging_guard,
             credentials::TokenStore::new("{{.bundle_id}}", "auth"),
             api_mode,
-            std::env::var("SMOKEFORGE_API_URL")
-                .unwrap_or_else(|_| "http://localhost:8080".to_owned()),
+            api_url.unwrap_or_default(),
         ))
     }
 
@@ -1007,5 +1025,20 @@ mod tests {
         assert!((app.settings.zoom - *theme::zoom::RANGE.end()).abs() < f32::EPSILON);
         app.dispatch(Action::SetZoom(0.1));
         assert!((app.settings.zoom - *theme::zoom::RANGE.start()).abs() < f32::EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod api_url_tests {
+    /// `tests/verify-desktop-api-url.sh` of the registry builds with an address and
+    /// runs without one. Otherwise there is nothing to compare.
+    #[test]
+    fn built_in_address_is_used() {
+        let built = option_env!("SMOKEFORGE_API_URL").filter(|url| !url.is_empty());
+        if let Some(url) = built
+            && std::env::var_os("SMOKEFORGE_API_URL").is_none()
+        {
+            assert_eq!(super::configured_api_url(), Ok(Some(url.to_owned())));
+        }
     }
 }

@@ -78,7 +78,7 @@ delivery fails closed. Never log OTPs in production.
 If the `docker` overlay was selected:
 
 ```bash
-make docker-build
+NEXT_PUBLIC_APP_URL=https://www.example.com make docker-build
 make docker-up
 ```
 
@@ -94,9 +94,10 @@ Then run migrations from your release job or a one-off container:
 docker compose run --rm web pnpm db:migrate
 ```
 
-The build does not see `.env`. Compose passes `NEXT_PUBLIC_APP_LOCALE` and
-`NEXT_PUBLIC_APP_TIME_ZONE` from it as build arguments; with plain `docker build`, use
-`--build-arg`.
+The build does not see `.env`. Compose passes `NEXT_PUBLIC_APP_URL`,
+`NEXT_PUBLIC_APP_LOCALE`, and `NEXT_PUBLIC_APP_TIME_ZONE` from it as build arguments; with
+plain `docker build`, use `--build-arg`. The build stops without `NEXT_PUBLIC_APP_URL`,
+because the address is fixed in the image.
 
 The image runs as a non-root user and includes a health check. Backing services
 are not started automatically by the app container.

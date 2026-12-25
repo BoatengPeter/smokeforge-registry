@@ -74,6 +74,26 @@ func (q *Queries) EnableTOTP(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const encryptTOTPSecret = `-- name: EncryptTOTPSecret :execrows
+UPDATE users
+SET totp_secret = $1
+WHERE id = $2 AND totp_secret = $3
+`
+
+type EncryptTOTPSecretParams struct {
+	Encrypted *string   `json:"encrypted"`
+	ID        uuid.UUID `json:"id"`
+	Plaintext *string   `json:"plaintext"`
+}
+
+func (q *Queries) EncryptTOTPSecret(ctx context.Context, arg EncryptTOTPSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, encryptTOTPSecret, arg.Encrypted, arg.ID, arg.Plaintext)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getRecoveryCode = `-- name: GetRecoveryCode :one
 SELECT id
 FROM totp_recovery_codes
@@ -108,6 +128,39 @@ func (q *Queries) GetTOTPState(ctx context.Context, id uuid.UUID) (GetTOTPStateR
 	var i GetTOTPStateRow
 	err := row.Scan(&i.TotpSecret, &i.TotpEnabled)
 	return i, err
+}
+
+const listPlaintextTOTPSecrets = `-- name: ListPlaintextTOTPSecrets :many
+SELECT id, totp_secret
+FROM users
+WHERE totp_secret NOT LIKE 'enc:%'
+ORDER BY id
+LIMIT 500
+`
+
+type ListPlaintextTOTPSecretsRow struct {
+	ID         uuid.UUID `json:"id"`
+	TotpSecret *string   `json:"totp_secret"`
+}
+
+func (q *Queries) ListPlaintextTOTPSecrets(ctx context.Context) ([]ListPlaintextTOTPSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listPlaintextTOTPSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlaintextTOTPSecretsRow
+	for rows.Next() {
+		var i ListPlaintextTOTPSecretsRow
+		if err := rows.Scan(&i.ID, &i.TotpSecret); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setTOTPSecret = `-- name: SetTOTPSecret :exec

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs ESLint, the lint fixtures, and the date formatter's tests on generated
+# Runs ESLint, the lint fixtures, and the date formatter's and API address's tests on generated
 # Electron projects: the UI rules of the template (lint/ui-rules.mjs) must pass with
 # every combination of features.
 #   tests/lint-electron.sh <project>...
@@ -19,7 +19,7 @@ if [[ ! -d "$installed/node_modules" ]]; then
   (cd "$installed" && pnpm install --prefer-offline --no-frozen-lockfile --ignore-scripts)
 fi
 
-tests=(tests/unit/ui-rules.test.ts tests/unit/format-date.test.ts)
+tests=(tests/unit/ui-rules.test.ts tests/unit/format-date.test.ts tests/unit/api-url.test.ts)
 failed=0
 fail() {
   echo "$1" >&2

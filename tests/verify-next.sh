@@ -2,9 +2,10 @@
 # Lints, tests, and type-checks a generated Next.js app with the features that add
 # unit tests of their own: observability, error tracking, and the auth BFF. Then it
 # lints every other combination of Next.js features that CI generates, and checks
-# that an invalid locale or time zone stops the build. The production build is
+# that an invalid locale or time zone stops the build, and that the Docker image needs
+# the public address. The production build is
 # covered by verify-contract.sh and verify-telemetry.sh.
-# Needs node, pnpm, and SMOKEFORGE_BIN.
+# Needs node, pnpm, docker, and SMOKEFORGE_BIN.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,5 +65,38 @@ for setting in NEXT_PUBLIC_APP_LOCALE=en_US NEXT_PUBLIC_APP_TIME_ZONE=Africa/Atl
   fi
   echo "ok  $setting"
 done
+
+echo "== the Docker image needs the public address"
+image="smokeforge-verify-next-$$"
+trap 'docker rm -f "$image" >/dev/null 2>&1 || true; docker rmi -f "$image" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
+cd "$TMP/docker-observability"
+if docker build --progress=plain -t "$image" . >"$TMP/image.log" 2>&1 || ! grep -q "NEXT_PUBLIC_APP_URL is not set" "$TMP/image.log"; then
+  cat "$TMP/image.log" >&2
+  echo "The image was built without NEXT_PUBLIC_APP_URL, or the error did not name it" >&2
+  exit 1
+fi
+echo "ok  no address, no image"
+docker build --progress=plain --build-arg NEXT_PUBLIC_APP_URL=https://www.example.org -t "$image" . >"$TMP/image.log" 2>&1 || {
+  cat "$TMP/image.log" >&2
+  exit 1
+}
+docker run -d --name "$image" -p 127.0.0.1:3100:3000 "$image" >/dev/null
+for _ in $(seq 30); do
+  if curl -fsS http://127.0.0.1:3100/sitemap.xml >"$TMP/sitemap.xml" 2>/dev/null; then break; fi
+  sleep 1
+done
+if ! grep -q 'https://www.example.org' "$TMP/sitemap.xml" || grep -q localhost "$TMP/sitemap.xml"; then
+  docker logs "$image" >&2
+  cat "$TMP/sitemap.xml" >&2
+  echo "The sitemap of the image does not use the public address" >&2
+  exit 1
+fi
+echo "ok  the image uses the address it was built with"
+# Compose passes the address from .env to the build as well as to the server.
+if [[ "$(docker compose config | grep -c 'NEXT_PUBLIC_APP_URL: http://localhost:3000')" -lt 2 ]]; then
+  docker compose config >&2
+  echo "Compose does not pass NEXT_PUBLIC_APP_URL to the build" >&2
+  exit 1
+fi
 
 echo "All Next.js template checks passed."

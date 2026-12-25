@@ -9,6 +9,12 @@ cargo install cargo-packager --version 0.11.0
 cargo packager --release
 ```
 
+An app that uses an API needs its address at build time. Without it the build stops:
+
+```bash
+SMOKEFORGE_API_MODE=api SMOKEFORGE_API_URL=https://api.example.com cargo packager --release
+```
+
 Before release:
 
 - Set `version` in the workspace package metadata.

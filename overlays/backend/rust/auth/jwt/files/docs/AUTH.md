@@ -4,6 +4,9 @@ JWT auth provides registration, login, refresh, logout, current-user,
 email-verification, password-reset, and Google OAuth endpoints. Passwords use
 Argon2id; refresh and one-time tokens are stored as SHA-256 hashes.
 
+`JWT_SECRET` must be at least 32 characters. In production the API does not start
+while it is the public value of `.env.example`.
+
 Verification and password-reset links are logged locally when `RESEND_API_KEY`
 or `EMAIL_FROM` is missing. With both configured, email is sent through Resend.
 Set `REQUIRE_EMAIL_VERIFICATION=true` to block unverified logins.

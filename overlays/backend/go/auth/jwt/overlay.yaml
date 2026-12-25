@@ -41,6 +41,7 @@ ops:
       - {path: internal/database/seed/users.go.tmpl, dest: internal/database/seed/users.go}
       - {path: cmd/seed/main.go.tmpl, dest: cmd/seed/main.go}
       - {path: internal/config/config_auth.go.tmpl, dest: internal/config/config_auth.go}
+      - {path: internal/config/config_auth_test.go, dest: internal/config/config_auth_test.go}
       - {path: docs/AUTH.md, dest: docs/AUTH.md}
   - addDependency: {file: go.mod, module: github.com/golang-jwt/jwt/v5, version: v5.3.1}
   - addDependency: {file: go.mod, module: golang.org/x/crypto, version: v0.59.0}
@@ -212,7 +213,8 @@ ops:
         ### Accounts
 
         - [ ] **`JWT_SECRET` is a new random value.** Create it with `openssl rand -hex 32`.
-              Whoever has it can sign in as anyone.
+              Whoever has it can sign in as anyone. In production the API does not start with
+              the public example value, but it cannot tell when you reuse another one.
               Check: the value in your secret store is not the one in `.env.example` or in
               your own `.env`.
         - [ ] **Refresh cookies travel over HTTPS only.** Set `COOKIE_SECURE=true`. In

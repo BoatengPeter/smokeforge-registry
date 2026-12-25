@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	// smokeforge:anchor migrate-imports
 	"{{.module_path}}/internal/config"
 	"{{.module_path}}/internal/database/migrator"
 )
@@ -31,6 +32,8 @@ func run() error {
 	if err := migrator.Up(context.Background(), cfg); err != nil {
 		return err
 	}
+
+	// smokeforge:anchor migrate-after
 
 	if _, err := fmt.Fprintln(os.Stdout, "migrations applied"); err != nil {
 		return fmt.Errorf("write output: %w", err)

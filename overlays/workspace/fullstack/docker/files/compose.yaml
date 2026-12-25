@@ -36,11 +36,13 @@ services:
       service: web
     build:
       context: ./apps/web
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
     env_file:
       - ./apps/web/.env
     environment:
       API_URL: http://api:8080
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
     depends_on:
       - api
 

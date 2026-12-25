@@ -6,6 +6,9 @@
 - `GET /openapi.json` — OpenAPI document.
 - `GET /docs` — Swagger UI.
 
+The last two follow `API_DOCS_ENABLED`: `auto` (the default) serves them everywhere but
+in production, `true` always, `false` never. When they are off they answer 404.
+
 Errors use RFC 9457 problem details with `application/problem+json`:
 
 ```json

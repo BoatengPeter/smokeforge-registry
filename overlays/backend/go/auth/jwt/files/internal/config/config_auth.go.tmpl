@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// publicExampleValue is what .env.example holds for each secret. Everybody can read it.
+const publicExampleValue = "replace-with-a-generated-32-byte-secret"
+
 func (c Config) validateAuth() error {
 	if err := c.validateAuthTokens(); err != nil {
 		return err
@@ -20,12 +23,26 @@ func (c Config) validateAuth() error {
 }
 
 func (c Config) validateAuthTokens() error {
-	if len(c.JWTSecret) < 32 {
-		return errors.New("jwt secret must be at least 32 characters")
+	if err := c.validateSecret("JWT_SECRET", c.JWTSecret); err != nil {
+		return err
 	}
 
+	// smokeforge:anchor auth-secrets-validation
 	if c.AccessTokenTTL <= 0 || c.RefreshTokenTTL <= 0 {
 		return errors.New("token lifetimes must be positive")
+	}
+
+	return nil
+}
+
+// validateSecret refuses a secret that is short or, in production, public.
+func (c Config) validateSecret(name, value string) error {
+	if len(value) < 32 {
+		return fmt.Errorf("%s must be at least 32 characters", name)
+	}
+
+	if c.IsProduction() && value == publicExampleValue {
+		return fmt.Errorf("%s is the public example value; create one with openssl rand -hex 32", name)
 	}
 
 	return nil

@@ -48,7 +48,8 @@ refresh sessions.
 ## Configuration
 
 `JWT_SECRET` must be at least 32 characters. The generator creates a local
-secret. Production must set `COOKIE_SECURE=true`, configure SMTP, and either
+secret. In production the API does not start while `JWT_SECRET` is the public value of
+`.env.example`. Production must set `COOKIE_SECURE=true`, configure SMTP, and either
 require verification explicitly or leave `REQUIRE_EMAIL_VERIFICATION=auto`,
 which requires it in production.
 
