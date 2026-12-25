@@ -65,8 +65,88 @@ Keep components focused: one clear purpose per file, feature code colocated unde
 `src/renderer/src/components`, and no barrel files. Separate data/container logic
 from presentation, avoid prop drilling deeper than three levels, and prefer
 composition over configuration. If a file starts handling routing, data access,
-forms, and presentation together, split it before adding more behavior. Use the
-shadcn CLI for primitives; never hand-write a shadcn component.
+forms, and presentation together, split it before adding more behavior.
+
+## UI components: shadcn first
+
+- **Never hand-write shadcn primitives.** Add them with the shadcn CLI:
+
+  ```bash
+  pnpm dlx shadcn@latest add <component> --yes
+  # npm: npx shadcn@latest add <component> --yes
+  # bun: bunx --bun shadcn@latest add <component> --yes
+  ```
+
+- **No native interactive controls** in the renderer, except `<input type="hidden">`.
+  Use `Button`, `Input`, `Textarea`, `Label`, `Select`, `Form`, and other
+  `@/components/ui/*` primitives instead of raw `<button>`, `<input>`, `<textarea>`,
+  `<label>`, `<select>`, dialogs, or checkboxes. `Input` with a native type such as
+  `date` or `checkbox` is still a native control.
+- For any control, look in `src/renderer/src/components/ui` first. If it is not there,
+  search the shadcn registry, then add what you find:
+
+  ```bash
+  pnpm dlx shadcn@latest search @shadcn -q "<control>"
+  pnpm dlx shadcn@latest view @shadcn/<component>
+  ```
+
+- Restyle every added component to this project's design system
+  ([DESIGN.md](DESIGN.md)): color tokens, radii, and focus rings, in light and dark.
+- Compose your own control only where shadcn has nothing, from its primitives, in
+  `src/renderer/src/components/ui`. `Segmented` and `ValueStepper` are such controls.
+- **Never install shadcn's `native-select`.** It is a styled `<select>`.
+- Semantic layout elements (`main`, `section`, `nav`, `header`, `form`, headings,
+  lists) remain normal HTML.
+
+### Which component to use
+
+| Need | Use | Add, unless it is installed |
+| --- | --- | --- |
+| A date | DatePicker: `Calendar` in a `Popover` | `pnpm dlx shadcn@latest add calendar popover` |
+| A time | `Select` with the times on offer, beside the DatePicker | Installed |
+| A choice from a long list | Combobox: `Command` in a `Popover`. The user picks by name and never types an ID | `Command` is installed; `pnpm dlx shadcn@latest add popover` |
+| A choice from a short list | `Select` | Installed |
+| A file | A file field: `Attachment` shows the file, and a visually hidden `Input type="file"` with a `Label` picks it | `Input` and `Label` are installed; `pnpm dlx shadcn@latest add attachment` |
+| Yes or no, or several of a few | `Checkbox` | `pnpm dlx shadcn@latest add checkbox` |
+| One of 2 to 4 short options, side by side | `Segmented` | Installed |
+| One of a few, all visible | `RadioGroup` | `pnpm dlx shadcn@latest add radio-group` |
+| A setting that applies at once | `Switch` | Installed |
+| One section that opens and closes | `Collapsible` | `pnpm dlx shadcn@latest add collapsible` |
+| Several such sections | `Accordion` | `pnpm dlx shadcn@latest add accordion` |
+| A sidebar or panel that scrolls | `ScrollArea` with a thin scrollbar | Installed |
+
+The shadcn `Calendar` formats its own labels. Pass it `locale` and `timeZone` from
+`@/lib/format/date`, and show the chosen date with `formatDate`.
+
+### What the linter enforces
+
+`lint/ui-rules.mjs` fails `make lint` on the native controls above, on
+`native-select`, and on date formatting outside `src/renderer/src/lib/format/date.ts`.
+Each message names the replacement and its command. `components/ui` is exempt, because
+the primitives wrap native elements. Never disable a rule to pass. A raw `<label>`
+breaks the rule too, but the linter does not report it.
+
+### Tables and scrolling
+
+- The window never scrolls. A page has one vertical scroll area: the shell's content
+  area (`app-shell.tsx`), or each pane of a split view such as the Library. Never nest
+  another vertical scroll box inside it.
+- A long table keeps its header row in view, and its first column too when it scrolls
+  sideways. Render only the visible rows with TanStack Virtual.
+- Pad the last column, so that no scrollbar covers its content.
+
+## Dates and times
+
+- Format every date with `src/renderer/src/lib/format/date.ts`: `formatDate`,
+  `formatTime`, `formatDateTime`, and `formatRelative`. It is the only place that may
+  call `Intl.DateTimeFormat` or `toLocale*String`. Do not add a date library for it.
+- The locale and the time zone belong to the project, not to the computer:
+  `VITE_APP_LOCALE` (default `en-US`) and `VITE_APP_TIME_ZONE` (default `UTC`), in
+  `.env` or the shell. They are fixed when the app is built.
+  `electron.vite.config.ts` checks them, so an invalid value stops `make build` and
+  `make dev`.
+- A date without a time (`"2026-03-01"`) keeps its day in every time zone.
+- Numbers: `new Intl.NumberFormat(locale)`, with `locale` from the same file.
 
 ## Routing
 

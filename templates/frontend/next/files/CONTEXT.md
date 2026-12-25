@@ -164,8 +164,11 @@ The shadcn `Calendar` formats its own labels. Pass it the locale and time zone f
 `native-select`, and on date formatting outside `src/lib/format/date.ts`. Each
 message names the replacement and its command. `src/components/ui` is exempt,
 because the primitives wrap native elements. Never disable a rule to pass.
-Raw `<button>` and `<label>` break the rule too, but the linter does not report
-them.
+A raw `<label>` breaks the rule too, but the linter does not report it.
+
+Two files of the landing page may use a raw `<button>`, because its design is
+finished: `src/components/services-carousel.tsx` and `src/components/site-menu.tsx`.
+Do not add a file to that list; use `Button`.
 
 ### Tables and scrolling
 

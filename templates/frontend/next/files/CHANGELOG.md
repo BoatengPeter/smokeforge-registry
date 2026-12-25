@@ -49,9 +49,10 @@ to the version and date, and start a new one.
   redacted as in the logs. See `docs/ERROR_TRACKING.md`.
 - With the `auth:bff` feature: accounts with two-factor authentication on can sign
   in. The sign-in screen asks for a code or a recovery code after the password.
-- `pnpm lint` fails on native controls (raw inputs, selects, textareas, checkboxes,
-  radios, file and date boxes, `<details>`, `<datalist>`) and on shadcn's
+- `pnpm lint` fails on native controls (raw buttons, inputs, selects, textareas,
+  checkboxes, radios, file and date boxes, `<details>`, `<datalist>`) and on shadcn's
   `native-select`. Each message names the shadcn component to use and its command.
+  Only the landing page's carousel and menu keep their own buttons.
 - One date and time formatter, `src/lib/format/date.ts`. `NEXT_PUBLIC_APP_LOCALE`
   (default `en-US`) and `NEXT_PUBLIC_APP_TIME_ZONE` (default `UTC`) set its output
   for the server and the browser. They are fixed at build time, and an invalid value

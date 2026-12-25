@@ -21,6 +21,7 @@ describe("native controls", () => {
     ["a raw input", "<input name='q' />", "shadcn@latest add input"],
     ["a raw text input", '<input type="text" />', "shadcn@latest add input"],
     ["a raw input with a computed type", "<input type={kind} />", "shadcn@latest add input"],
+    ["a button", "<button type='button' />", "shadcn@latest add button"],
     ["a select", "<select />", "shadcn@latest add select"],
     ["a textarea", "<textarea />", "shadcn@latest add textarea"],
     ["details", "<details />", "shadcn@latest add collapsible"],
@@ -61,7 +62,7 @@ describe("native controls", () => {
     ["a hidden input as an expression", '<input type={"hidden"} name="token" />'],
     ["shadcn Input", '<Input type="email" />'],
     ["shadcn Input for a file", '<Input type="file" />'],
-    ["shadcn controls", "<><Select /><Textarea /><Checkbox /><RadioGroup /></>"],
+    ["shadcn controls", "<><Button /><Select /><Textarea /><Checkbox /><RadioGroup /></>"],
     ["a comparison with a date kind", '<Input type={kind === "date" ? "text" : "email"} />'],
   ])("allows %s", async (_name, element) => {
     expect(await lint(jsx(element))).toEqual([]);
@@ -70,11 +71,24 @@ describe("native controls", () => {
   it("allows native elements inside the shadcn primitives", async () => {
     const code = [
       'import { NativeSelect } from "./native-select";',
-      jsx('<><NativeSelect /><input type="date" /><select /><textarea /><details /></>'),
+      jsx('<><NativeSelect /><button /><input type="date" /><select /><textarea /><details /></>'),
       'export const month = (date: Date) => date.toLocaleString("default", { month: "short" });',
     ].join("\n");
 
     expect(await lint(code, "src/components/ui/calendar.tsx")).toEqual([]);
+  });
+});
+
+describe("the landing page", () => {
+  const page = ["src/components/services-carousel.tsx", "src/components/site-menu.tsx"];
+
+  it.each(page)("allows a raw button in %s", async (filePath) => {
+    expect(await lint(jsx("<button type='button' />"), filePath)).toEqual([]);
+  });
+
+  it.each(page)("still rejects every other native control in %s", async (filePath) => {
+    expect(await lint(jsx("<select />"), filePath)).toHaveLength(1);
+    expect(await lint("export const text = new Date(0).toLocaleString();", filePath)).toHaveLength(1);
   });
 });
 

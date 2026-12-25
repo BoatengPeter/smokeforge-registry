@@ -195,6 +195,38 @@ jobs:
         run: ./tests/verify-next.sh
         working-directory: registry
 
+  verify-electron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: registry
+      - uses: actions/checkout@v7
+        with:
+          repository: BoatengPeter/smokeforge
+          ref: v0.4.0
+          path: cli
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Build smokeforge
+        run: go build -o "$GITHUB_WORKSPACE/bin/smokeforge" ./cmd/smokeforge
+        working-directory: cli
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.13.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: UI rules, date formatter, and settings of every Electron combination
+        env:
+          SMOKEFORGE_BIN: ${{ github.workspace }}/bin/smokeforge
+        run: ./tests/verify-electron.sh
+        working-directory: registry
+
   # One job per scenario, not per stack: the script compares the stacks of one run.
   # It starts the containers a scenario needs (PostgreSQL, MinIO, Redis, RabbitMQ,
   # Meilisearch) itself, because the scenarios start and stop them on purpose.
@@ -564,9 +596,7 @@ jobs:
         working-directory: /tmp/desktop-optional
         run: |
           pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile
-          make typecheck
-          make build
-
+          make lint typecheck test build
 
   verify-android:
     runs-on: ubuntu-latest

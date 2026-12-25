@@ -1,7 +1,6 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { formatDistanceToNow } from "date-fns";
 import type { ReactNode } from "react";
 import { ArrowUpRight, Database, Layers, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +14,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useLibraryStats } from "@renderer/features/library/library-hooks";
 import { useAppSettings } from "@renderer/lib/app-settings";
+import { formatRelative } from "@renderer/lib/format/date";
 
 const chartData = [
   { day: "Mon", items: 4 },
@@ -119,7 +119,7 @@ export function DashboardPage() {
                       <span className="min-w-0">
                         <span className="block truncate font-medium">{item.title}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {formatDistanceToNow(new Date(item.updatedAt), { addSuffix: true })}
+                          {formatRelative(item.updatedAt)}
                         </span>
                       </span>
                       <Badge className="capitalize" variant="outline">{t(`library.${item.status}`)}</Badge>

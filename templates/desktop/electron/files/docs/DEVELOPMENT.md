@@ -54,6 +54,9 @@ builds.
   it automatically.
 - **Changes to `.env` are ignored.** Environment is read at main-process start;
   rerun `make dev`.
+- **`make dev` or `make build` stops with "Invalid environment".** `VITE_APP_LOCALE`
+  or `VITE_APP_TIME_ZONE` in `.env` or the shell is not a known locale or IANA time
+  zone. The message names the value.
 
 ## Dock and taskbar icon
 

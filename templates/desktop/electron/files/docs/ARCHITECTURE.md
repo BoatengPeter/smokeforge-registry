@@ -45,6 +45,8 @@ flowchart LR
 | Renderer colors | `src/renderer/src/styles/globals.css`; native chrome in `src/shared/design-tokens.ts` |
 | New shell command | `src/shared/commands.ts` + native menu and renderer palette |
 | New renderer feature | `src/renderer/src/features/<feature>/` |
+| Date on a screen | `formatDate`, `formatTime`, `formatDateTime`, or `formatRelative` from `src/renderer/src/lib/format/date.ts` |
+| UI lint rules | `lint/ui-rules.mjs` |
 | Typed preferences | `src/main/infra/settings.ts` |
 | Durable local data | `src/main/storage/` (Drizzle, migrations, outbox) |
 | Offline sync | `src/main/features/sync/` + `storage/sync-bridge.ts` |
