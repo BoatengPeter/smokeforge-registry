@@ -9,6 +9,8 @@ locally and in your platform's secret manager in production.
 | --- | --- | --- |
 | `NEXT_PUBLIC_APP_URL` | yes | Public HTTPS origin; metadata, auth callbacks, sitemap. |
 | `NEXT_PUBLIC_API_URL` | no | Standalone frontend only. Leave unset for same-origin `/api`. |
+| `NEXT_PUBLIC_APP_LOCALE` | optional | Locale of dates and times; defaults to `en-US`. Set it for the build: a change needs a new one. |
+| `NEXT_PUBLIC_APP_TIME_ZONE` | optional | IANA time zone of dates and times; defaults to `UTC`. Set it for the build: a change needs a new one. |
 | `DATABASE_URL` | database overlay | Postgres connection string. |
 | `BETTER_AUTH_SECRET` | auth overlay | 32+ chars. Generate with `openssl rand -base64 32`. |
 | `BETTER_AUTH_URL` | auth overlay | Public HTTPS origin of the app. |
@@ -89,6 +91,10 @@ Then run migrations from your release job or a one-off container:
 ```bash
 docker compose run --rm web pnpm db:migrate
 ```
+
+The build does not see `.env`. Compose passes `NEXT_PUBLIC_APP_LOCALE` and
+`NEXT_PUBLIC_APP_TIME_ZONE` from it as build arguments; with plain `docker build`, use
+`--build-arg`.
 
 The image runs as a non-root user and includes a health check. Backing services
 are not started automatically by the app container.

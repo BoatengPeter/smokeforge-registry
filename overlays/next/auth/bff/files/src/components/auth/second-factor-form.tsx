@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useCompleteLogin } from "@/lib/query/hooks";
 
 const FIELDS = {
@@ -66,10 +69,11 @@ export function SecondFactorForm({ onSuccess, onRestart }: SecondFactorFormProps
       <p id={`${id}-help`} className="text-sm text-muted-foreground">
         {field.help}
       </p>
-      <label className="block text-sm font-medium">
-        {field.label}
-        <input
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-code`}>{field.label}</Label>
+        <Input
           key={mode}
+          id={`${id}-code`}
           ref={input}
           type="text"
           name="code"
@@ -80,38 +84,40 @@ export function SecondFactorForm({ onSuccess, onRestart }: SecondFactorFormProps
           onChange={(event) => setCode(event.target.value)}
           aria-invalid={login.error ? true : undefined}
           aria-describedby={login.error ? `${id}-help ${id}-error` : `${id}-help`}
-          className="mt-1 w-full rounded-md border bg-background px-3 py-2"
+          className="h-11"
         />
-      </label>
+      </div>
       {login.error ? (
-        <p id={`${id}-error`} role="alert" className="text-sm text-red-600">
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
           {login.error.message}
         </p>
       ) : null}
-      <button
+      <Button
         type="submit"
         disabled={login.isPending}
-        className="w-full rounded-md bg-foreground px-4 py-2 font-medium text-background disabled:opacity-50"
+        className="h-11 w-full"
       >
         {login.isPending ? "Verifying..." : "Verify"}
-      </button>
+      </Button>
       <div className="flex flex-wrap justify-between gap-x-4 text-sm text-muted-foreground">
-        <button
+        <Button
           type="button"
           disabled={login.isPending}
           onClick={switchMode}
-          className="min-h-11 underline disabled:opacity-50"
+          variant="link"
+          className="h-11 px-0 text-muted-foreground"
         >
           {field.switchLabel}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           disabled={login.isPending}
           onClick={() => onRestart()}
-          className="min-h-11 underline disabled:opacity-50"
+          variant="link"
+          className="h-11 px-0 text-muted-foreground"
         >
           Start over
-        </button>
+        </Button>
       </div>
     </form>
   );

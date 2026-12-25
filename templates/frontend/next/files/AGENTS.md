@@ -65,6 +65,32 @@ afterward.
 - When the state overlay is present, read shared client state through the
   per-request Zustand provider; never use module-level mutable request state.
 
+## UI rules
+
+`pnpm lint` enforces these; [CONTEXT.md](CONTEXT.md#ui-components-shadcn-first) has the
+details.
+
+- No native interactive controls, except hidden inputs. That includes `Input` with
+  `type="date"`, and shadcn's `native-select`, which is never installed.
+- For any control, search the shadcn registry first (`pnpm dlx shadcn@latest search`
+  and `view`), then add it with `shadcn add`. Compose your own only where shadcn has
+  nothing.
+- Restyle it to the project's design system: tokens, radii, focus rings, light and
+  dark.
+- A long table lets the page scroll, with a sticky header and first column. Never nest
+  a vertical scroll box inside the page.
+- Format dates only with `@/lib/format/date`.
+
+| Need | Add with `pnpm dlx shadcn@latest add` |
+| --- | --- |
+| Date or time | `calendar popover` (DatePicker), `select` for the time |
+| Long list | `command popover` (Combobox); pick by name, never type an ID |
+| Short list | `select` |
+| File | `attachment input label` |
+| Choices | `checkbox`, `radio-group`, `switch` |
+| Disclosure | `collapsible`, `accordion` |
+| Scrolling panel | `scroll-area` |
+
 ## Security
 
 - Never put secrets in `NEXT_PUBLIC_*` variables.

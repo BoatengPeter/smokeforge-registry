@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useRegister } from "@/lib/query/hooks";
 
 export function SignupForm() {
+  const id = useId();
   const router = useRouter();
   const register = useRegister();
   const [email, setEmail] = useState("");
@@ -21,41 +25,43 @@ export function SignupForm() {
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <label className="block text-sm font-medium">
-        Email
-        <input
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-email`}>Email</Label>
+        <Input
+          id={`${id}-email`}
           type="email"
           autoComplete="email"
           required
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className="mt-1 w-full rounded-md border bg-background px-3 py-2"
+          className="h-11"
         />
-      </label>
-      <label className="block text-sm font-medium">
-        Password
-        <input
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-password`}>Password</Label>
+        <Input
+          id={`${id}-password`}
           type="password"
           autoComplete="new-password"
           minLength={12}
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="mt-1 w-full rounded-md border bg-background px-3 py-2"
+          className="h-11"
         />
-      </label>
+      </div>
       {register.error ? (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-destructive">
           {register.error.message}
         </p>
       ) : null}
-      <button
+      <Button
         type="submit"
         disabled={register.isPending}
-        className="w-full rounded-md bg-foreground px-4 py-2 font-medium text-background disabled:opacity-50"
+        className="h-11 w-full"
       >
         {register.isPending ? "Creating account..." : "Create account"}
-      </button>
+      </Button>
       <p className="text-sm text-muted-foreground">
         Already registered?{" "}
         <Link href="/login" className="underline">

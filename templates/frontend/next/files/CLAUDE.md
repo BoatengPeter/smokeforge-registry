@@ -25,6 +25,8 @@ This is a Next.js App Router application scaffolded by smokeforge.
 - Authenticate and authorize inside every protected route handler.
 - Do not fetch user-controlled URLs server-side.
 - No mutable module-level request state.
+- No native controls: use shadcn/ui, and format dates with `@/lib/format/date`.
+  `lint` fails otherwise.
 - PostHog capture stays opt-in until consent.
 - Keep robots rules crawl-safe: do not block `/_next/`, CSS, JS, or images.
 - Run `lint`, `typecheck`, `test`, and `build` before claiming completion.

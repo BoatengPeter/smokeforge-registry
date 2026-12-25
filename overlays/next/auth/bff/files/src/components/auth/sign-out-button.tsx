@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { useLogout } from "@/lib/query/hooks";
 
 export function SignOutButton() {
@@ -8,15 +9,15 @@ export function SignOutButton() {
   const logout = useLogout();
 
   return (
-    <button
+    <Button
       type="button"
       disabled={logout.isPending}
       onClick={() =>
         logout.mutate({}, { onSuccess: () => router.replace("/login") })
       }
-      className="rounded-md border px-3 py-1.5 text-sm font-medium disabled:opacity-50"
+      variant="outline"
     >
       {logout.isPending ? "Signing out..." : "Sign out"}
-    </button>
+    </Button>
   );
 }
