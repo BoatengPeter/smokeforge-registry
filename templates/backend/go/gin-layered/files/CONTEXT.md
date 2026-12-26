@@ -49,9 +49,20 @@ Read the SKILL.md for every relevant area.
 | Viper config files or hot reload | `golang-spf13-viper` |
 | Swagger/OpenAPI docs | `golang-swagger` |
 | SQL schema, indexes, query plans | `sql-optimization-patterns`, `postgresql-optimization` |
+| Search visibility: endpoints, public files, environments | `search-indexing-policy` |
+| robots.txt syntax and AI crawlers | `robots-txt` |
 
 If a change crosses areas, invoke every relevant skill. Read the current
 `SKILL.md`; do not rely on memory.
+
+### Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before adding a route, page, public file, or API endpoint, or deploying to a new
+  environment, invoke the `search-indexing-policy` skill (Skill tool; without one, read
+  `.agents/skills/search-indexing-policy/SKILL.md`) and check the change against it.
+  This app is **private**: every response sends `X-Robots-Tag: noindex, nofollow`.
 
 ## Layered architecture
 

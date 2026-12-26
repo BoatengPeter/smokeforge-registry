@@ -25,6 +25,11 @@ add Swagger annotations to handlers. The OpenAPI YAML is the source of truth.
 Additive fields and endpoints stay in `v1`. Breaking request/response or
 semantic changes require a new `/api/v2` prefix and a parallel contract.
 
+## Search engines
+
+Every response sends `X-Robots-Tag: noindex, nofollow`, errors and `/docs` included, so
+search engines list nothing of the API.
+
 ## Errors
 
 Every error is `application/problem+json` (RFC 9457) with `type`, `title`,

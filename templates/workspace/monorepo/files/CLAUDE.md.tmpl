@@ -1,0 +1,51 @@
+# CLAUDE.md — generated workspace
+
+Read [AGENTS.md](AGENTS.md), [CONTEXT.md](CONTEXT.md), and
+[CONTEXT-MAP.md](CONTEXT-MAP.md) before changing code.
+
+## Selected apps
+
+<!-- smokeforge:anchor workspace-claude -->
+
+## Workspace skills
+
+- `.claude/skills/workspace-orchestration/SKILL.md`
+- `.claude/skills/api-contract/SKILL.md`
+- `.claude/skills/cross-client-testing/SKILL.md`
+- `.claude/skills/loading-and-empty-states/SKILL.md`
+- `.claude/skills/search-indexing-policy/SKILL.md`
+- `.claude/skills/robots-txt/SKILL.md`
+- Matt Pocock's planning and engineering skills under `.claude/skills/`
+  (`wayfinder`, `grill-with-docs`, `to-spec`, `to-tickets`, `triage`,
+  `implement` and the rest): see "Planning and engineering workflow" in
+  `AGENTS.md`.
+
+## Skills to invoke first
+
+Load these before you start the work, not after it:
+
+- Before building or reviewing any screen that fetches data (a list, table, dashboard,
+  record, or search), invoke the `loading-and-empty-states` skill (Skill tool; without
+  one, read `.agents/skills/loading-and-empty-states/SKILL.md`) and apply it: render all
+  six states, in every client.{{if or .workspace_web (eq .workspace_desktop "desktop/electron")}}
+  Its `REACT.md` is for {{if .workspace_web}}`apps/web`{{if eq .workspace_desktop "desktop/electron"}} and {{end}}{{end}}{{if eq .workspace_desktop "desktop/electron"}}`apps/desktop`{{end}} only.{{end}}
+- Before adding a route, page, public file, or API endpoint, or deploying to a new
+  environment, invoke the `search-indexing-policy` skill (Skill tool; without one, read
+  `.agents/skills/search-indexing-policy/SKILL.md`) and check the change against it.
+{{if .workspace_web}}  `apps/web` is **{{.search_visibility}}**: {{if eq .search_visibility "public"}}a page meant to be found goes into its sitemap.{{else}}search engines list nothing of it, and it has no sitemap.{{end}}
+{{end}}{{if .workspace_api}}  `apps/api` is **private**: every response sends `X-Robots-Tag: noindex, nofollow`.
+{{end}}
+## Rules
+
+- Read the selected app's own `AGENTS.md`, `CONTEXT.md`, and skills first.
+- Keep app-specific code, docs, and skills inside the app.
+- Keep root guidance limited to cross-client behavior and workspace commands.
+- Run `make test` or `make ci` when changing more than one client.
+- Never persist or log tokens, passwords, or server secrets.
+
+## Changelog, features, and deployment
+
+Read [FEATURES.md](FEATURES.md) before starting. Update it and
+[CHANGELOG.md](CHANGELOG.md) in the same change as the code. FEATURES.md lists
+finished features only. When the change alters deployment, update
+[DEPLOYMENT.md](DEPLOYMENT.md) too.

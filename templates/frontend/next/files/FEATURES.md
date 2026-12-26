@@ -16,4 +16,5 @@ change that finishes, alters, or removes a feature.
 | Log baseline | done | [README.md](README.md#logging) | JSON lines on stdout, `X-Request-ID` on every response and on `withApi` log lines, startup and shutdown lines, one request line per `withApi` request (`LOG_REQUESTS`), deep redaction, unexpected errors with stack |
 | UI rules in the linter | done | `lint/ui-rules.mjs` | No native controls (raw `<button>` included, except in two landing page files), no `native-select`, and no date formatting outside the shared formatter; which component to add instead is in [CONTEXT.md](CONTEXT.md#which-component-to-add) |
 | Date and time formatting | done | `src/lib/format/date.ts` | Date, time, date-time, and relative, in the project's `NEXT_PUBLIC_APP_LOCALE` and `NEXT_PUBLIC_APP_TIME_ZONE` |
+| Search visibility | done | `next.config.ts` | Headers, robots metadata, and `robots.txt` say whether search engines may list the app. See [HOSTING.md](docs/HOSTING.md#search-visibility) |
 <!-- smokeforge:anchor features -->

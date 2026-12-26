@@ -55,6 +55,15 @@ End an unexpected failure with `AppError::internal`: it is reported when the
 `error-tracking` feature is present. Say what failed, and never put a secret or
 personal data in the text.
 
+## Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before adding a route, page, public file, or API endpoint, or deploying to a new
+  environment, invoke the `search-indexing-policy` skill (Skill tool; without one, read
+  `.agents/skills/search-indexing-policy/SKILL.md`) and check the change against it.
+  This app is **private**: every response sends `X-Robots-Tag: noindex, nofollow`.
+
 ## Project-scoped skills
 
 Read the matching `SKILL.md` under `.agents/skills` and `.claude/skills` before
@@ -66,6 +75,8 @@ changing code:
 - `rust-async-patterns` — Tokio, async traits, cancellation, and concurrency.
 - `rust-testing` — unit, integration, async, property, and coverage patterns.
 - `rust-patterns` — ownership, errors, traits, and domain module structure.
+- `search-indexing-policy` — what search engines may list, and how to make that true.
+- `robots-txt` — robots.txt syntax and AI crawler rules.
 
 `skills-lock.json` records sources and content hashes.
 

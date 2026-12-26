@@ -196,6 +196,7 @@ async fn framework_errors_are_problem_details() {
         response.headers()[header::X_CONTENT_TYPE_OPTIONS],
         "nosniff"
     );
+    assert_eq!(response.headers()["x-robots-tag"], "noindex, nofollow");
     assert_problem(
         response,
         StatusCode::INTERNAL_SERVER_ERROR,

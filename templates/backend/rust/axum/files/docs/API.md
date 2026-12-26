@@ -28,6 +28,11 @@ Errors use RFC 9457 problem details with `application/problem+json`:
 `X-Request-ID` response header is also set. Success responses are normal JSON
 bodies and use `crate::response` helpers where helpful.
 
+## Search engines
+
+Every response sends `X-Robots-Tag: noindex, nofollow`, errors and `/docs` included, so
+search engines list nothing of the API.
+
 ## Errors
 
 Every error is `application/problem+json` (RFC 9457) with `type`, `title`,

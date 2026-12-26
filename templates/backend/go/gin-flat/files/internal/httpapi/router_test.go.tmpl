@@ -292,6 +292,10 @@ func TestRouterRecovery(t *testing.T) {
 	if response.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("security headers missing from recovery response")
 	}
+
+	if response.Header().Get("X-Robots-Tag") != "noindex, nofollow" {
+		t.Fatal("X-Robots-Tag missing from recovery response")
+	}
 }
 
 func TestRouterSecurityHeaders(t *testing.T) {
@@ -308,6 +312,7 @@ func TestRouterSecurityHeaders(t *testing.T) {
 		"X-Frame-Options":        "DENY",
 		"Referrer-Policy":        "no-referrer",
 		"Permissions-Policy":     "camera=(), microphone=(), geolocation=()",
+		"X-Robots-Tag":           "noindex, nofollow",
 	}
 	for header, want := range expected {
 		if got := response.Header().Get(header); got != want {

@@ -175,6 +175,13 @@ tests/                                 # contract/build matrix
 - App Router; `route.ts` Route Handlers are the backend.
 - Tailwind 4, Jest, Zod, Pino.
 - Metadata API, OpenGraph image, sitemap, robots.
+- `search_visibility` decides what search engines may list. `public` is a website with a
+  sitemap; its staging builds set `SEARCH_NOINDEX=true`. `private` sends noindex
+  everywhere and has no sitemap. The default `auto` is public for a project on its own
+  and private in a workspace (from `target_prefix`), because one template has one default.
+  The workspace roots declare the variable too, with `private` as its default. A template
+  cannot leave a file out, so the path of `sitemap.ts` renders to a test in a private app.
+- The Go and Rust APIs always send `X-Robots-Tag: noindex, nofollow`.
 - Overlays: Postgres/Drizzle, Better Auth/RHF, Zustand, TanStack Query,
   API JWT BFF, Playwright E2E, PostHog, Docker, CI. `ci` requires `testing:e2e` on Next.js and
   Electron (manifest `stackRequires`), so CI always runs Playwright there.
@@ -197,6 +204,12 @@ workspace roots) ships Matt Pocock's planning and engineering skills (`wayfinder
 copied from one pinned commit of
 [mattpocock/skills](https://github.com/mattpocock/skills) and recorded in each
 `skills-lock.json`.
+
+`loading-and-empty-states` (Next.js, Electron, and the `monorepo` and `fullstack` roots)
+and `search-indexing-policy` (Next.js, Go, Rust, and every root, with `robots-txt` beside
+it) have no upstream repository: `skills-lock.json` records them as `local`, with a hash.
+Each has a note in `AGENTS.md`, `CLAUDE.md`, and `CONTEXT.md` that says when to invoke it.
+`tests/check-skills.py` checks the copies, the hashes, and the notes.
 
 ## Release format
 

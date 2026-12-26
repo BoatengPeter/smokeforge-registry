@@ -4,3 +4,7 @@ variables:
     prompt: Package manager
     default: pnpm
     choices: [pnpm, npm, bun]
+  - name: search_visibility
+    prompt: May search engines list the web app?
+    default: private
+    choices: [private, public]

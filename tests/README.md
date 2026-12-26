@@ -20,9 +20,11 @@ Docker, CI, and Rust skill files.
 `verify-next.sh` lints, unit-tests, and type-checks a generated Next.js app with
 `observability`, `error-tracking:sentry`, and `auth:bff`. The unit tests include the
 fixtures that prove each UI lint rule fires. It then lints every other combination of
-Next.js features that CI generates, and checks that an invalid `NEXT_PUBLIC_APP_LOCALE`
-or `NEXT_PUBLIC_APP_TIME_ZONE` stops the build. It also builds the Docker image, which must
-fail without `NEXT_PUBLIC_APP_URL` and use it when it is given. When a script starts to generate a new
+Next.js features that CI generates, and checks that an invalid `NEXT_PUBLIC_APP_LOCALE`,
+`NEXT_PUBLIC_APP_TIME_ZONE`, or `SEARCH_NOINDEX` stops the build. It also builds the Docker
+image, which must fail without `NEXT_PUBLIC_APP_URL` and use it when it is given. It runs
+that image, and one built with `SEARCH_NOINDEX=true`, through
+`contract/search_visibility.py`. When a script starts to generate a new
 combination, add it to the list there.
 
 `lint-next.sh PROJECT...` runs ESLint on generated Next.js projects, with one install for
@@ -87,7 +89,7 @@ leaves Go and egui projects without it. It needs a CLI that understands
 `DEPLOYMENT.md`, that its agent files link all three, and that every overlay adds its
 row and its checklist items. That part is static and needs no CLI. With
 `SMOKEFORGE_BIN` set it also generates every stack and every kind of workspace, which
-together hold every feature on every base, and runs the two checkers below on them. A
+together hold every feature on every base, and runs the checkers below on them. A
 relative `.md` link that points at no file fails. It then breaks copies of the projects
 in eight ways, which the deployment check must notice, and proves that `add` followed
 by `remove` leaves `DEPLOYMENT.md` and `FEATURES.md` as they were. It builds nothing.
@@ -103,6 +105,18 @@ one that the app's code reads and its `.env.example` lists, so renaming a settin
 until the checklist follows. In `FEATURES.md` every row is `done` and says where the
 feature lives. A secret of an overlay must have an item, and an overlay without items
 must be listed in `NOTHING_TO_DEPLOY`. It needs PyYAML.
+
+`check-skills.py REGISTRY [PROJECT...]` checks `loading-and-empty-states` and
+`search-indexing-policy`. Both copies are the pinned version byte for byte,
+`skills-lock.json` records them, `robots-txt` ships beside the second, and `AGENTS.md`,
+`CLAUDE.md`, and `CONTEXT.md` each have a note that names the skill and says to invoke it.
+
+`check-search-visibility.py public|private PROJECT...` checks that the code, the agent
+notes, the checklist, and the documents of a generated Next.js app agree on its search
+visibility, and that a private app mentions no sitemap it does not have.
+`contract/search_visibility.py URL public|private|staging` checks a running app: headers,
+robots meta tag, `robots.txt`, and `sitemap.xml`. `verify-next.sh` runs it on the public
+and staging images, and `verify-propagation.sh` on the private web app of a workspace.
 
 `verify-contract.sh` starts a generated Go API and a generated Rust API, runs
 the scenarios in `contract/run.py` against both, and fails on any difference a

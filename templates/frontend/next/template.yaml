@@ -7,3 +7,9 @@ variables:
   - name: site_description
     prompt: Site description
     default: A modern web application built with Next.js.
+  # A web app on its own is a website; one in a workspace is the front end of an app.
+  # auto resolves to one of the other two where the files are rendered.
+  - name: search_visibility
+    prompt: "Search engines (auto: public for a site on its own, private in a workspace)"
+    default: auto
+    choices: [auto, public, private]

@@ -1,6 +1,7 @@
 """Checks that one request through a workspace's web app is one trace that
 spans web and API, that a third party never sees that trace, and that the web
-app exports what is pending when it is stopped.
+app exports what is pending when it is stopped. It also checks that this web app, like
+every one in a workspace, asks search engines not to list it.
 
 Usage: propagation.py WEB_DIR API_DIR
 
@@ -21,6 +22,7 @@ import sys
 import threading
 import time
 
+import search_visibility
 from otlp import Receiver
 
 WEB_DIR, API_DIR = sys.argv[1:]
@@ -178,6 +180,9 @@ try:
         for path in ("/api/contract/wrapped", "/api/contract/plain")
         for name, headers in (("no traceparent", {}), ("incoming traceparent", caller))
     }
+    # This is the one workspace whose web app CI builds and runs, and such an app is
+    # private by default, so its search visibility is checked here too.
+    problems += search_visibility.problems(f"http://127.0.0.1:{WEB_PORT}", "private")
 finally:
     for process in processes:
         stop(process)

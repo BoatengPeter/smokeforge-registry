@@ -203,6 +203,11 @@ pub fn app_with_features(
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("permissions-policy"),
             HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        ))
+        // An API has nothing for a search engine to list.
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
         ));
     // Inside the request span, so the line carries request_id, and outside
     // every other layer, so it sees the final status. LOG_REQUESTS=false

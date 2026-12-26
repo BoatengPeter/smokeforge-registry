@@ -6,6 +6,9 @@ Root skills cover workspace-wide work only:
   load app-local skills.
 - `api-contract`: auth, error, DTO, and environment consistency across clients.
 - `cross-client-testing`: verification matrix and failure triage.
+- `loading-and-empty-states`: the states of every screen that fetches data.
+- `search-indexing-policy`: what search engines may list of the web app and the API.
+  `robots-txt` has the syntax it points to.
 - Matt Pocock's planning and engineering skills (`setup-matt-pocock-skills`,
   `wayfinder`, `grill-with-docs`, `grilling`, `grill-me`, `domain-modeling`,
   `to-spec`, `to-tickets`, `triage`, `implement`, `tdd`, `code-review`,

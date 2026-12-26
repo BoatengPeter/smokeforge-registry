@@ -1,0 +1,18 @@
+{{$private := or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix) -}}
+import type { MetadataRoute } from "next";
+{{if not $private}}import { site } from "@/lib/site";
+{{end}}
+{{if $private}}// Crawlers are let in, because they must fetch a page to read its noindex.
+{{end}}export default function robots(): MetadataRoute.Robots {
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: "/",
+        disallow: ["/api/"],
+      },
+    ],
+{{if not $private}}    sitemap: `${site.url}/sitemap.xml`,
+    host: site.url,
+{{end}}  };
+}

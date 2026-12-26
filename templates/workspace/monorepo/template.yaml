@@ -3,3 +3,7 @@ variables:
   - name: package_manager
     prompt: Package manager for web and desktop clients
     default: pnpm
+  - name: search_visibility
+    prompt: May search engines list the web app?
+    default: private
+    choices: [private, public]

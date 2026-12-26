@@ -47,9 +47,19 @@ changing an area:
 - `web-design-guidelines` — accessibility and interaction review.
 - `animation-vocabulary` — motion naming.
 - `zustand` — local UI state when selected.
+- `loading-and-empty-states` — first load, empty, failed, refreshing, and saving states.
 
 Invoke the matching skill before starting work. Read the skill; do not guess its
 rules.
+
+### Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before building or reviewing any screen that fetches data (a list, table, dashboard,
+  record, or search), invoke the `loading-and-empty-states` skill (Skill tool; without
+  one, read `.agents/skills/loading-and-empty-states/SKILL.md`) and apply it: render all
+  six states.
 
 ## UI component engineering
 

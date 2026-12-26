@@ -108,7 +108,8 @@ Telemetry
   skipped.
 - `Recovery` uses `gin.CustomRecovery`, logs the panic, its stack, and the route
   pattern, and returns an RFC 9457 500 response.
-- `SecurityHeaders` sets defensive browser headers; HSTS is added in production.
+- `SecurityHeaders` sets defensive browser headers, and `X-Robots-Tag: noindex, nofollow`
+  so that search engines list nothing of the API; HSTS is added in production.
 - `CORS` handles preflight and actual cross-origin requests before body or rate
   limiting so browser clients can read those errors.
 - `BodyLimit` rejects oversized bodies, declared or cut off while reading.

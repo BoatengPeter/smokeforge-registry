@@ -7,6 +7,15 @@ payload, and run `make lint typecheck test build` before reporting completion.
 In the renderer, use shadcn/ui instead of native controls, and format dates with
 `@/lib/format/date`; `make lint` fails otherwise.
 
+## Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before building or reviewing any screen that fetches data (a list, table, dashboard,
+  record, or search), invoke the `loading-and-empty-states` skill (Skill tool; without
+  one, read `.agents/skills/loading-and-empty-states/SKILL.md`) and apply it: render all
+  six states.
+
 ## Changelog, features, and deployment
 
 Read [FEATURES.md](FEATURES.md) before starting. Update it and

@@ -100,6 +100,15 @@ document into the Swagger UI contract.
 - Keep refresh cookies Secure, HttpOnly, and SameSite=Lax in production.
 - Require explicit CSRF protection for cookie-authenticated refresh/logout.
 
+## Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before adding a route, page, public file, or API endpoint, or deploying to a new
+  environment, invoke the `search-indexing-policy` skill (Skill tool; without one, read
+  `.agents/skills/search-indexing-policy/SKILL.md`) and check the change against it.
+  This app is **private**: every response sends `X-Robots-Tag: noindex, nofollow`.
+
 ## Project-scoped skills
 
 Read the matching `SKILL.md` under `.agents/skills` and `.claude/skills` before
@@ -111,8 +120,8 @@ Base skills installed:
 `golang-documentation`, `golang-design-patterns`,
 `golang-structs-interfaces`, `golang-performance`, `golang-concurrency`,
 `golang-lint`, `golang-benchmark`, `golang-troubleshooting`,
-`golang-spf13-viper`, `golang-swagger`, `sql-optimization-patterns`, and
-`postgresql-optimization`.
+`golang-spf13-viper`, `golang-swagger`, `sql-optimization-patterns`,
+`postgresql-optimization`, `search-indexing-policy`, and `robots-txt`.
 
 <!-- smokeforge:anchor feature-skills -->
 
