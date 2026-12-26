@@ -125,7 +125,7 @@ generate fullstack --kind fullstack --backend go/gin-flat --frontend next "${eve
   --feature backup:wal-g --feature media-provider:minio "${go[@]}" "${web[@]}" & pids+=($!)
 generate fullstack-rust --kind fullstack --backend rust/axum --frontend next "${auth[@]}" --feature auth:bff \
   "${rust[@]}" "${web[@]}" & pids+=($!)
-generate fullstack-public --kind fullstack --backend go/gin-flat --frontend next --feature docker \
+generate fullstack-public --kind fullstack --backend go/gin-flat --frontend next --feature database:postgres --feature docker \
   --var search_visibility=public "${go[@]}" "${web[@]}" & pids+=($!)
 generate fullstack-desktop --kind fullstack --preset fullstack-api --backend go/gin-layered --frontend next \
   --desktop electron "${go[@]}" "${web[@]}" "${ids[@]}" & pids+=($!)
