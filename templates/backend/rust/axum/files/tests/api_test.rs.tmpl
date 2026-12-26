@@ -134,6 +134,7 @@ async fn security_headers_are_present() {
         .unwrap();
 
     let headers = response.headers();
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     assert_eq!(
         headers
             .get(header::X_CONTENT_TYPE_OPTIONS)

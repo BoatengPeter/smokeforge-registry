@@ -2,8 +2,8 @@
 # Lints, tests, and type-checks a generated Next.js app with the features that add
 # unit tests of their own: observability, error tracking, and the auth BFF. Then it
 # lints every other combination of Next.js features that CI generates, and checks
-# that an invalid locale or time zone stops the build, and that the Docker image needs
-# the public address. The production build is
+# that an invalid locale, time zone, or search flag stops the build, and that the Docker image needs
+# the public address and tells search engines what it should. The production build is
 # covered by verify-contract.sh and verify-telemetry.sh.
 # Needs node, pnpm, docker, and SMOKEFORGE_BIN.
 set -euo pipefail
@@ -52,8 +52,8 @@ generate session-all fullstack observability docker ci:github analytics:posthog 
 "$ROOT/tests/lint-next.sh" "$TMP/next" "$TMP"/{base,observability,sentry,sentry-observability,docker-observability} \
   "$TMP"/{ci,bff,bff-observability,bff-zustand,session,session-ci,session-all}
 
-echo "== an invalid locale or time zone stops the build"
-for setting in NEXT_PUBLIC_APP_LOCALE=en_US NEXT_PUBLIC_APP_TIME_ZONE=Africa/Atlantis; do
+echo "== an invalid locale, time zone, or search flag stops the build"
+for setting in NEXT_PUBLIC_APP_LOCALE=en_US NEXT_PUBLIC_APP_TIME_ZONE=Africa/Atlantis SEARCH_NOINDEX=yes; do
   if env "$setting" pnpm build >"$TMP/build.log" 2>&1; then
     echo "The build accepted $setting" >&2
     exit 1
@@ -92,6 +92,22 @@ if ! grep -q 'https://www.example.org' "$TMP/sitemap.xml" || grep -q localhost "
   exit 1
 fi
 echo "ok  the image uses the address it was built with"
+python3 "$ROOT/tests/contract/search_visibility.py" http://127.0.0.1:3100 public
+docker rm -f "$image" >/dev/null
+
+echo "== a staging image asks search engines not to list it"
+docker build --progress=plain --build-arg NEXT_PUBLIC_APP_URL=https://staging.example.org \
+  --build-arg SEARCH_NOINDEX=true -t "$image" . >"$TMP/image.log" 2>&1 || {
+  cat "$TMP/image.log" >&2
+  exit 1
+}
+docker run -d --name "$image" -p 127.0.0.1:3100:3000 "$image" >/dev/null
+for _ in $(seq 30); do
+  if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+python3 "$ROOT/tests/contract/search_visibility.py" http://127.0.0.1:3100 staging
+
 # Compose passes the address from .env to the build as well as to the server.
 if [[ "$(docker compose config | grep -c 'NEXT_PUBLIC_APP_URL: http://localhost:3000')" -lt 2 ]]; then
   docker compose config >&2

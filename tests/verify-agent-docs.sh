@@ -26,6 +26,7 @@ while IFS= read -r template; do
     fail "$stack: needs DEPLOYMENT.md, titled 'Before you go live'"
 
   for agent_file in AGENTS.md CLAUDE.md; do
+    [[ -f "$files/$agent_file" ]] || agent_file+=.tmpl
     for document in CHANGELOG.md FEATURES.md DEPLOYMENT.md; do
       grep -q "($document)" "$files/$agent_file" || fail "$stack: $agent_file must link $document"
     done
@@ -40,6 +41,7 @@ for minio in "$ROOT"/overlays/backend/*/media/minio; do
   grep -q 'AGPL-3.0' "$minio/files/docs/MEDIA_MINIO.md" || fail "${minio#"$ROOT"/}: MEDIA_MINIO.md must name the AGPL-3.0"
 done
 "$ROOT/tests/check-deployment-docs.py" "$ROOT" || failed=1
+"$ROOT/tests/check-skills.py" "$ROOT" || failed=1
 
 if [[ "$failed" -ne 0 ]]; then
   echo "Agent document checks failed." >&2
@@ -96,6 +98,8 @@ pids=()
 generate next-frontend --kind frontend --stack next --preset frontend "${web[@]}" & pids+=($!)
 generate next-fullstack --kind frontend --stack next --preset fullstack --feature observability --feature docker \
   --feature ci:github --feature analytics:posthog --feature error-tracking:sentry "${web[@]}" & pids+=($!)
+generate next-private --kind frontend --stack next --preset frontend --feature docker \
+  --var search_visibility=private "${web[@]}" & pids+=($!)
 for stack in go/gin-flat go/gin-layered go/gin-hexagonal go/gin-ddd rust/axum; do
   if [[ "$stack" == rust/* ]]; then variables=("${rust[@]}"); else variables=("${go[@]}"); fi
   generate "${stack//\//-}" --kind backend --stack "$stack" --preset api-custom "${variables[@]}" & pids+=($!)
@@ -121,6 +125,8 @@ generate fullstack --kind fullstack --backend go/gin-flat --frontend next "${eve
   --feature backup:wal-g --feature media-provider:minio "${go[@]}" "${web[@]}" & pids+=($!)
 generate fullstack-rust --kind fullstack --backend rust/axum --frontend next "${auth[@]}" --feature auth:bff \
   "${rust[@]}" "${web[@]}" & pids+=($!)
+generate fullstack-public --kind fullstack --backend go/gin-flat --frontend next --feature docker \
+  --var search_visibility=public "${go[@]}" "${web[@]}" & pids+=($!)
 generate fullstack-desktop --kind fullstack --preset fullstack-api --backend go/gin-layered --frontend next \
   --desktop electron "${go[@]}" "${web[@]}" "${ids[@]}" & pids+=($!)
 generate fullstack-mobile --kind fullstack --backend go/gin-ddd --mobile android/compose --mobile ios/swiftui \
@@ -133,6 +139,13 @@ for pid in "${pids[@]}"; do wait "$pid"; done
 
 "$ROOT/tests/check-doc-links.py" "$TMP"/projects/*
 "$ROOT/tests/check-deployment-docs.py" "$ROOT" "$TMP"/projects/*
+"$ROOT/tests/check-skills.py" "$ROOT" "$TMP"/projects/*
+
+# A standalone web app is public and one in a workspace is private, unless
+# search_visibility says otherwise.
+"$ROOT/tests/check-search-visibility.py" public "$TMP"/projects/{next-frontend,next-fullstack,fullstack-public}
+"$ROOT/tests/check-search-visibility.py" private \
+  "$TMP"/projects/{next-private,fullstack,fullstack-rust,fullstack-desktop,monorepo,monorepo-gpui}
 
 # The checker must notice each kind of drift. Every change below breaks one thing.
 mkdir "$TMP/drift"
