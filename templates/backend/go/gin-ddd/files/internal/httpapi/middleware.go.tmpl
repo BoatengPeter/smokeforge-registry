@@ -198,6 +198,8 @@ func SecurityHeaders(production bool) gin.HandlerFunc {
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		// An API has nothing for a search engine to list.
+		c.Header("X-Robots-Tag", "noindex, nofollow")
 
 		if production {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")

@@ -119,6 +119,20 @@
       "skillPath": "skills/productivity/grill-me/SKILL.md",
       "commit": "5da0a4333732cf4228a9a8cdb3559d0032ae96ef",
       "installMode": "copy"
+    },
+    "search-indexing-policy": {
+      "source": "smokeforge-registry",
+      "sourceType": "local",
+      "skillPath": ".agents/skills/search-indexing-policy/SKILL.md",
+      "computedHash": "24b3376aad5308a914a72d8b81e156b63a3d8e57f35c1cff6142833bfff0a861",
+      "installMode": "copy"
+    },
+    "robots-txt": {
+      "source": "kostja94/marketing-skills",
+      "sourceType": "github",
+      "skillPath": "skills/seo/technical/robots/SKILL.md",
+      "computedHash": "56ef41b856d5e56c24c850e59b27899825b7fe62f2cefb7d03a53b0f2090b225",
+      "installMode": "copy"
     }
   }
 }

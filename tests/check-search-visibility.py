@@ -13,7 +13,7 @@ import re
 import sys
 
 SKIPPED = {".git", ".agents", ".claude", "node_modules", ".next", ".smokeforge"}
-NO_SITEMAP = re.compile(r"\bno[ -]`?sitemap|sitemap\.xml.*\b404\b|existsSync", re.I)
+NO_SITEMAP = re.compile(r"\bno[ -]`?sitemap|sitemap\.xml.*\b404\b", re.I)
 
 
 def read(path):
@@ -62,6 +62,8 @@ def check(kind, project):
         for directory, names, files in os.walk(project):
             names[:] = [name for name in names if name not in SKIPPED]
             for name in files:
+                if name == "no-sitemap.test.ts":
+                    continue
                 path = os.path.join(directory, name)
                 for number, line in enumerate(read(path).splitlines(), 1):
                     if "SEARCH_NOINDEX" in line or ("sitemap" in line.lower() and not NO_SITEMAP.search(line)):

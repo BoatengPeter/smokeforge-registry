@@ -1,0 +1,45 @@
+# Workspace context
+
+This is a composable monorepo. The API, when present, owns persistence and
+authentication. Each client owns its native UI, session lifecycle, and platform
+storage.
+
+## Boundaries
+
+- The API owns persistence, authorization, and background work.
+- Clients never connect directly to the database or hold server secrets.
+- Web browser code uses same-origin BFF routes; it does not receive raw refresh
+  tokens.
+- Desktop tokens stay in the trusted main process.
+- Android tokens use encrypted storage; iOS tokens use Keychain.
+- Cross-client changes require checking every affected app guide and updating
+  `CONTEXT-MAP.md` when responsibilities change.
+- Root skills cover workspace orchestration and shared API contracts. Platform
+  skills stay in each app.
+
+## Skills to invoke first
+
+Load these before you start the work, not after it:
+
+- Before building or reviewing any screen that fetches data (a list, table, dashboard,
+  record, or search), invoke the `loading-and-empty-states` skill (Skill tool; without
+  one, read `.agents/skills/loading-and-empty-states/SKILL.md`) and apply it: render all
+  six states, in every client.{{if or .workspace_web (eq .workspace_desktop "desktop/electron")}}
+  Its `REACT.md` is for {{if .workspace_web}}`apps/web`{{if eq .workspace_desktop "desktop/electron"}} and {{end}}{{end}}{{if eq .workspace_desktop "desktop/electron"}}`apps/desktop`{{end}} only.{{end}}
+- Before adding a route, page, public file, or API endpoint, or deploying to a new
+  environment, invoke the `search-indexing-policy` skill (Skill tool; without one, read
+  `.agents/skills/search-indexing-policy/SKILL.md`) and check the change against it.
+{{if .workspace_web}}  `apps/web` is **{{.search_visibility}}**: {{if eq .search_visibility "public"}}a page meant to be found goes into its sitemap.{{else}}search engines list nothing of it, and it has no sitemap.{{end}}
+{{end}}{{if .workspace_api}}  `apps/api` is **private**: every response sends `X-Robots-Tag: noindex, nofollow`.
+{{end}}
+## Commands
+
+```bash
+make install
+make test
+make ci
+```
+
+## Client rules
+
+<!-- smokeforge:anchor workspace-context -->

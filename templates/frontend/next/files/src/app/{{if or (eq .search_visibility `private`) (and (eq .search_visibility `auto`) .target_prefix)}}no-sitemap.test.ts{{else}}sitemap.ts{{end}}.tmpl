@@ -1,0 +1,23 @@
+{{$private := or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix) -}}
+{{if $private}}/** @jest-environment node */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+// Search engines may list nothing of this app. See docs/HOSTING.md, "Search visibility".
+it.each(["src/app/sitemap.ts", "src/app/sitemap.xml", "public/sitemap.xml"])("has no %s", (path) => {
+  expect(existsSync(join(process.cwd(), path))).toBe(false);
+});
+{{else}}import type { MetadataRoute } from "next";
+import { site } from "@/lib/site";
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  return [
+    {
+      url: site.url,
+      lastModified: new Date(),
+      changeFrequency: "monthly",
+      priority: 1,
+    },
+  ];
+}
+{{end}}

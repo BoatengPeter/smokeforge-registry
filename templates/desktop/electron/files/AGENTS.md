@@ -50,12 +50,22 @@ docs/           architecture, security, packaging
 - `web-design-guidelines`
 - `animation-vocabulary`
 - `zustand` when state is selected
+- `loading-and-empty-states`
 
 `skills-lock.json` records the sources and content hashes. Use
 `npx skills add https://github.com/addyosmani/agent-skills --skill frontend-ui-engineering`
 to refresh the component-engineering skill. Read it before writing renderer
 components; keep feature files modular and avoid one-file screens that mix
 routing, data, forms, and presentation.
+
+## Skills to invoke first
+
+Load this one before you start the work, not after it:
+
+- Before building or reviewing any screen that fetches data (a list, table, dashboard,
+  record, or search), invoke the `loading-and-empty-states` skill (Skill tool; without
+  one, read `.agents/skills/loading-and-empty-states/SKILL.md`) and apply it: render all
+  six states.
 
 ## UI rules
 

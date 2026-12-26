@@ -7,7 +7,7 @@ ops:
         dest: Dockerfile
       - path: .dockerignore
         dest: .dockerignore
-      - path: compose.yaml
+      - path: compose.yaml.tmpl
         dest: compose.yaml
   - insertAfter:
       file: Makefile
@@ -39,8 +39,10 @@ ops:
               Compose passes the value of `.env`, which is `http://localhost:3000` at first.
               Add an `ARG` to the `Dockerfile` for every other `NEXT_PUBLIC_` value you use,
               above the build step.
-              Check: `curl -s http://localhost:3000/sitemap.xml` from the running image lists
-              your own domain.
+              {{if or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix)}}Check: `curl -s http://localhost:3000/ | grep -o 'og:url" content="[^"]*'` shows
+              your own domain, from the running image.{{else}}Check: `curl -s http://localhost:3000/sitemap.xml` from the running image lists
+              your own domain.{{end}}
         - [ ] **You deploy one image per release.** The public address is fixed in it, so
-              staging needs an image of its own.
+              staging needs an image of its own{{if or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix)}}{{else}}, built with
+              `--build-arg SEARCH_NOINDEX=true`{{end}}.
               Check: the image's tag names the release and the environment.

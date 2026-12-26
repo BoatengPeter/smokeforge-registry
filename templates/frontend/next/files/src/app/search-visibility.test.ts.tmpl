@@ -1,0 +1,77 @@
+{{$private := or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix) -}}
+/** @jest-environment node */
+import { metadata } from "./layout";
+import robots from "./robots";
+{{if not $private}}import sitemap from "./sitemap";
+import { site } from "@/lib/site";
+{{end}}
+jest.mock("@/components/providers", () => ({ Providers: () => null }));
+
+/** The X-Robots-Tag of each header rule in next.config.ts. */
+async function searchHeaders() {
+  jest.resetModules();
+  const { default: config } = await import("../../next.config");
+  const rules = (await config.headers?.()) ?? [];
+
+  return rules.map(({ source, headers }) => [
+    source,
+    headers.find(({ key }) => key === "X-Robots-Tag")?.value,
+  ]);
+}
+
+{{if $private}}describe("a private app", () => {
+  it("sends noindex on every response", async () => {
+    expect(await searchHeaders()).toEqual([["/(.*)", "noindex, nofollow"]]);
+  });
+
+  it("puts noindex on every page", () => {
+    expect(metadata.robots).toEqual({ index: false, follow: false });
+  });
+
+  it("lets crawlers in, so that they can read the noindex", () => {
+    expect(robots()).toEqual({ rules: [{ userAgent: "*", allow: "/", disallow: ["/api/"] }] });
+  });
+});
+{{else}}describe("a public app", () => {
+  const { SEARCH_NOINDEX } = process.env;
+
+  afterEach(() => {
+    if (SEARCH_NOINDEX === undefined) {
+      delete process.env.SEARCH_NOINDEX;
+    } else {
+      process.env.SEARCH_NOINDEX = SEARCH_NOINDEX;
+    }
+  });
+
+  it.each(["", "false"])("sends no noindex with SEARCH_NOINDEX=%j", async (flag) => {
+    process.env.SEARCH_NOINDEX = flag;
+
+    expect(await searchHeaders()).toEqual([["/(.*)", undefined]]);
+  });
+
+  it("sends noindex on every response of a staging build", async () => {
+    process.env.SEARCH_NOINDEX = "true";
+
+    expect(await searchHeaders()).toEqual([["/(.*)", "noindex, nofollow"]]);
+  });
+
+  it("stops the build on any other flag", async () => {
+    process.env.SEARCH_NOINDEX = "yes";
+
+    await expect(searchHeaders()).rejects.toThrow("SEARCH_NOINDEX");
+  });
+
+  it("lets its pages be listed", () => {
+    expect(metadata.robots).toBeUndefined();
+  });
+
+  it("names its sitemap in robots.txt", () => {
+    expect(robots()).toEqual({
+      rules: [{ userAgent: "*", allow: "/", disallow: ["/api/"] }],
+      sitemap: `${site.url}/sitemap.xml`,
+      host: site.url,
+    });
+    expect(sitemap()).toEqual([expect.objectContaining({ url: site.url })]);
+  });
+});
+{{end}}

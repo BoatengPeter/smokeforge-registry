@@ -65,6 +65,10 @@ whoever runs the app also adds or alters an item here.
       no browser calls the API directly.
       Check: a request with `Origin: https://other.example` gets no
       `Access-Control-Allow-Origin` header back.
+- [ ] **Search engines list nothing of the API.** Every response sends
+      `X-Robots-Tag: noindex, nofollow`, in staging too. No proxy or CDN may remove it.
+      Check: `curl -sI https://api.example.com/healthz | grep -i x-robots-tag` shows
+      `noindex, nofollow`.
 - [ ] **Limits are shared when you run more than one instance.** Each process counts
       on its own until you add the `cache:redis` feature.
       Check: you run one instance, or `cache:redis` is in the `features` of the

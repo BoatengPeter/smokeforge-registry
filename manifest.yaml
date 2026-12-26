@@ -44,17 +44,17 @@ stacks:
     kind: frontend
     name: Next.js
     template: templates/frontend/next
-    variables: [package_manager, site_description]
+    variables: [package_manager, site_description, search_visibility]
   - id: workspace/fullstack
     kind: fullstack
     name: Fullstack workspace
     template: templates/workspace/fullstack
-    variables: [package_manager]
+    variables: [package_manager, search_visibility]
   - id: workspace/monorepo
     kind: workspace
     name: Composable workspace
     template: templates/workspace/monorepo
-    variables: [package_manager]
+    variables: [package_manager, search_visibility]
   - id: android/compose
     kind: mobile
     name: Android (Compose)

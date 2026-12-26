@@ -39,9 +39,12 @@ whoever runs the app also adds or alters an item here.
 ## Web app
 
 - [ ] **`NEXT_PUBLIC_APP_URL` is the public `https://` address, in the build and on
-      the server.** Metadata, the sitemap, and same-origin checks use it.
+      the server.** {{if eq .search_visibility "private"}}Metadata and same-origin checks use it.
+      Check: `curl -s https://www.example.com/ | grep -o 'og:url" content="[^"]*'` shows
+      your own domain.
+{{else}}Metadata, the sitemap, and same-origin checks use it.
       Check: `curl -s https://www.example.com/sitemap.xml` lists your own domain.
-- [ ] **`NEXT_PUBLIC_APP_LOCALE` and `NEXT_PUBLIC_APP_TIME_ZONE` are right for your
+{{end}}- [ ] **`NEXT_PUBLIC_APP_LOCALE` and `NEXT_PUBLIC_APP_TIME_ZONE` are right for your
       visitors.** They are fixed in the build and decide how every date is shown.
       Check: a date in the app has the format and the time zone you expect.
 - [ ] **The site has its own domain with TLS, behind a proxy or load balancer.** Set
@@ -53,7 +56,28 @@ whoever runs the app also adds or alters an item here.
       address are placeholders. [The list](README.md#must-change-before-launch) is in
       the README.
       Check: read the public pages once from top to bottom.
-- [ ] **The platform watches the health check.** It is `/api/health`.
+{{if eq .search_visibility "private"}}- [ ] **Search engines list what you intend.** The web app is **private**: every
+      response asks them not to list it, and there is no sitemap.
+      Check: `curl -sI https://www.example.com/ | grep -i x-robots-tag` shows
+      `noindex, nofollow`, `curl -s https://www.example.com/robots.txt` disallows
+      `/api/` only, and
+      `curl -sI https://www.example.com/sitemap.xml` answers 404.
+- [ ] **Staging is not listed.** It sends the same header as production, so there is
+      nothing to set. Put a password in front of it too, where the host allows it.
+      Check: `curl -sI https://staging.example.com/ | grep -i x-robots-tag` shows
+      `noindex, nofollow`.
+{{else}}- [ ] **Search engines list what you intend.** The web app is **public**: every page
+      meant to be found is in `src/app/sitemap.ts`, and a page with no value in
+      results, such as sign-in, has a noindex of its own.
+      Check: `curl -sI https://www.example.com/ | grep -i x-robots-tag` prints nothing,
+      `curl -s https://www.example.com/robots.txt` names the sitemap, and
+      `curl -s https://www.example.com/sitemap.xml` lists every public page.
+- [ ] **Staging is not listed.** Build it with `SEARCH_NOINDEX=true`, and never build
+      production with it: the flag is fixed in the build. Put a password in front of
+      staging too, where the host allows it.
+      Check: `curl -sI https://staging.example.com/ | grep -i x-robots-tag` shows
+      `noindex, nofollow`, and the same command prints nothing for production.
+{{end}}- [ ] **The platform watches the health check.** It is `/api/health`.
       Check: `curl -s https://www.example.com/api/health` answers with status `ok`.
 - [ ] **Somebody is told when the site is down.** Use an outside monitor at least. The
       `observability` feature adds metrics and alert rules, and

@@ -1,3 +1,4 @@
+{{$private := or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix) -}}
 # {{.project_name}}
 
 {{.site_description}}
@@ -104,11 +105,12 @@ The smokeforge generator writes `.env` from `.env.example`. Never commit
 
 | Variable | Required | Used by | Notes |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_APP_URL` | yes | Metadata, OpenGraph, sitemap, robots | Absolute app URL. Defaults to `http://localhost:3000` for local development. |
+| `NEXT_PUBLIC_APP_URL` | yes | Metadata, OpenGraph{{if not $private}}, sitemap, robots{{end}} | Absolute app URL. Defaults to `http://localhost:3000` for local development. |
 | `NEXT_PUBLIC_API_URL` | no | API client | External API origin for standalone apps. Leave unset for same-origin `/api` routes. Must be an absolute URL. |
 | `NEXT_PUBLIC_APP_LOCALE` | no | Dates and times | Locale such as `en-GB`; defaults to `en-US`. Fixed when the app is built; an invalid value stops the build. |
 | `NEXT_PUBLIC_APP_TIME_ZONE` | no | Dates and times | IANA time zone such as `Africa/Accra`; defaults to `UTC`. Fixed when the app is built; an invalid value stops the build. |
-| `DATABASE_URL` | database overlay | Drizzle | Postgres connection string. Use `@localhost` for local dev and `@db` inside Docker Compose. |
+{{if not $private}}| `SEARCH_NOINDEX` | staging | Search visibility | `true` makes every response ask search engines not to list the site; defaults to `false`. Fixed when the app is built, so never build production with it. |
+{{end}}| `DATABASE_URL` | database overlay | Drizzle | Postgres connection string. Use `@localhost` for local dev and `@db` inside Docker Compose. |
 | `BETTER_AUTH_SECRET` | auth overlay | Better Auth | Generate with `openssl rand -base64 32`. Never commit it. |
 | `BETTER_AUTH_URL` | auth overlay | Better Auth | Absolute app origin used for auth callbacks. |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | no | Better Auth | Comma-separated additional origins if the app is served elsewhere. |
@@ -149,9 +151,14 @@ overlays are selected. Analytics must not capture until the user opts in.
 
 ## Metadata and SEO
 
-`src/app/layout.tsx` uses the Metadata API. `opengraph-image.tsx`, `sitemap.ts`,
+{{if $private}}`src/app/layout.tsx` uses the Metadata API, and `opengraph-image.tsx` provides the
+image of shared links. The app is private to search engines: every response and every
+page says noindex, and there is no sitemap. `robots.ts` blocks `/api/` only, because a
+crawler must fetch a page to read its noindex.
+{{else}}`src/app/layout.tsx` uses the Metadata API. `opengraph-image.tsx`, `sitemap.ts`,
 and `robots.ts` provide social images and crawl rules. `robots.ts` blocks
 `/api/` but keeps `/_next/`, CSS, JS, and images crawlable.
+{{end}}See [Search visibility](docs/HOSTING.md#search-visibility).
 
 ## Authentication
 

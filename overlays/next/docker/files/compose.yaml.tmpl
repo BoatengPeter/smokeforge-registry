@@ -1,0 +1,27 @@
+{{$private := or (eq .search_visibility "private") (and (eq .search_visibility "auto") .target_prefix) -}}
+services:
+  web:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-}
+        NEXT_PUBLIC_APP_LOCALE: ${NEXT_PUBLIC_APP_LOCALE:-en-US}
+        NEXT_PUBLIC_APP_TIME_ZONE: ${NEXT_PUBLIC_APP_TIME_ZONE:-UTC}
+{{if not $private}}        SEARCH_NOINDEX: ${SEARCH_NOINDEX:-}
+{{end}}    env_file:
+      - .env
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
